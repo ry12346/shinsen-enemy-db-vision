@@ -648,7 +648,7 @@ export function createSimulator(deps) {
         <label class="field"><span class="field-label">家門属性バフLv</span><select data-sim-field="${side}.team.clan">${CLAN_BUFF.map((v, n) => `<option value="${n}" ${team.clan === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v, 0)}` : "なし"}</option>`).join("")}</select></label>`}
       </div>
       ${tier ? `<p class="muted sim-troop-note">Tier測定は研究所と同じく、両軍とも兵種Lvは「3人の特性＋5」、勢力属性バフLv10（${pctText(FACTION_BUFF[10])}）・家門属性バフLv3（${pctText(CLAN_BUFF[3], 0)}）で測ります。${hasHero ? `この編成の兵種Lvは${tierTroopLevel}です。` : ""}</p>` : ""}
-      ${hasHero && !land && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}${troop.want < troop.traits ? `・3人の特性だけでLv${troop.traits}になります` : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[team.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[team.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}</p>` : ""}
+      ${hasHero && !land && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}${troop.want < troop.traits ? `・3人の特性だけでLv${troop.traits}になります` : ""}${troop.want > troop.cap ? `・Lv${troop.want}には兵種大将の特性（兵種と凸の条件）が必要なので、Lv${troop.cap}で計算します` : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[team.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[team.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}</p>` : ""}
       ${orderLine}
       ${notes}
       <div class="sim-slots">${team.members.map(slot).join("")}</div>
