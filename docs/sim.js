@@ -261,7 +261,7 @@ export function createSimulator(deps) {
       ${sources}
       <div class="sim-row2">
         <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOP_NAMES.map((t) => `<option ${team.troopType === t ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label class="field"><span class="field-label">基礎の兵種Lv</span><input data-sim-field="${side}.team.troopLevel" type="number" min="0" max="10" inputmode="numeric" value="${escapeAttr(team.troopLevel)}" /></label>
+        <label class="field"><span class="field-label">兵舎Lv</span><input data-sim-field="${side}.team.troopLevel" type="number" min="0" max="10" inputmode="numeric" value="${escapeAttr(team.troopLevel)}" /></label>
       </div>
       <p class="muted sim-troop-note">部隊の兵種Lv ${armyLevelText(team)}${team.troopLevelTotal != null ? `（戦報・編成の値 ${team.troopLevelTotal} を使用 <button type="button" class="link-button" data-action="sim-clear-total" data-side="${side}">計算に戻す</button>）` : ""}</p>
       <div>
@@ -276,7 +276,7 @@ export function createSimulator(deps) {
     const level = armyTroopLevel(team, units);
     const traits = units.reduce((sum, u) => sum + (u.troopLevelBonus || 0), 0);
     if (team.troopLevelTotal != null) return `${level}`;
-    return `${level}（基礎${team.troopLevel}＋特性${traits}${level < team.troopLevel + traits ? "、上限で切り捨て" : ""}）`;
+    return `${level}（兵舎Lv${team.troopLevel}＋特性${traits}${level < team.troopLevel + traits ? "、上限で切り捨て" : ""}）`;
   }
 
   function sourceSelectHtml(side, options, label) {
