@@ -1,6 +1,6 @@
-import { createSimulator } from "./sim.js?v=2.5.0";
+import { createSimulator } from "./sim.js?v=2.6.0";
 
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.6.0";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_CONSULTATION_DRAFT_PREFIX = "shinsen-formation-consultation-draft-v1:";
 // 提供された日本版ゲーム設定（2026-09-23）を元にした効果分類273件。真戦データ帳と同じ分類を使用。

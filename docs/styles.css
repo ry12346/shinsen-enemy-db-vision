@@ -5295,3 +5295,5 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
   .sim-stats { grid-template-columns: repeat(2, 1fr); }
   .battle-review .battle-troop-row { grid-template-columns: 1fr 1fr; }
 }
+.sim-log-line em { font-style: normal; font-weight: 700; opacity: .85; margin-right: 4px; }
+.sim-troop-note { margin: 0 0 8px; font-size: .85rem; }
