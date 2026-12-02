@@ -422,7 +422,7 @@ small,
   width: min(100%, var(--content-width));
   transform: translateX(-50%);
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--nav-count, 6), minmax(0, 1fr));
   min-height: calc(var(--nav-height) + env(safe-area-inset-bottom));
   padding: 7px 7px env(safe-area-inset-bottom);
   background: rgba(17, 24, 35, 0.96);

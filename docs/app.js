@@ -1334,17 +1334,18 @@ function reviewUpload() {
 }
 
 function navHtml(active) {
+  // 戦報登録（v2.5.0）・使用状況（v2.7.0）は管理者だけ
+  const admin = state.member?.role === "admin";
   const items = [
     ["enemies", "⌕", "敵一覧"],
-    // 戦報の画像取り込みは管理者だけ（v2.5.0）
-    ...(state.member?.role === "admin" ? [["upload", "＋", "戦報登録"]] : []),
+    ...(admin ? [["upload", "＋", "戦報登録"]] : []),
     ["sim", "⚔", "模擬戦"],
     ["formations", "◇", "編成"],
-    ["usage", "▥", "使用状況"],
+    ...(admin ? [["usage", "▥", "使用状況"]] : []),
     ["settings", "⚙", "設定"],
   ];
   return `
-    <nav class="bottom-nav" aria-label="主要メニュー">
+    <nav class="bottom-nav" aria-label="主要メニュー" style="--nav-count:${items.length}">
       ${items
         .map(
           ([view, icon, label]) => `
