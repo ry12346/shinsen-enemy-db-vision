@@ -1,7 +1,6 @@
-import { createSimulator } from "./sim.js?v=2.7.0";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.7.0";
+import { createSimulator } from "./sim.js?v=2.6.1";
 
-const APP_VERSION = "2.7.0";
+const APP_VERSION = "2.6.1";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_CONSULTATION_DRAFT_PREFIX = "shinsen-formation-consultation-draft-v1:";
 // 提供された日本版ゲーム設定（2026-09-23）を元にした効果分類273件。真戦データ帳と同じ分類を使用。
@@ -3434,7 +3433,6 @@ function newFormationDraft() {
       tactic1Name: "",
       tactic2QookkaId: "",
       tactic2Name: "",
-      bingxue: null,
     })),
   };
 }
@@ -3464,7 +3462,6 @@ function cloneFormationForEdit(formation) {
       tactic1Name: member.tactic1Name || "",
       tactic2QookkaId: member.tactic2QookkaId || "",
       tactic2Name: member.tactic2Name || "",
-      bingxue: cleanBingxue(member.bingxue),
     });
   }
   return draft;
@@ -3524,7 +3521,6 @@ function formationSummaryMembers(formation) {
         ${member.tactic1Name ? `<span>${escapeHtml(member.tactic1Name)}</span>` : ""}
         ${member.tactic2Name ? `<span>${escapeHtml(member.tactic2Name)}</span>` : ""}
       </div>
-      ${member.bingxue?.direction ? `<div class="formation-summary-bingxue"><span>兵学</span>${escapeHtml(bingxueText(member.bingxue))}</div>` : ""}
     </div>`).join("");
 }
 
@@ -3562,7 +3558,6 @@ function formationHistoryMembersHtml(snapshot) {
     return `<div class="formation-history-member">
       <div class="formation-history-general"><span>${escapeHtml(formationMemberRole(Number(member.slot)))}</span><strong>${escapeHtml(member.generalName || "未設定")}</strong></div>
       <div class="formation-history-tactics"><span>第1 ${escapeHtml(tactic1 || "未設定")}</span><span>第2 ${escapeHtml(tactic2 || "未設定")}</span></div>
-      ${member?.bingxue?.direction ? `<div class="formation-history-bingxue">兵学 ${escapeHtml(bingxueText(member.bingxue))}</div>` : ""}
     </div>`;
   }).join("")}</div>`;
 }
@@ -4132,29 +4127,6 @@ function tacticDndSlotHtml({ context, formationIndex = null, member, field, labe
   </div>`;
 }
 
-// 兵学（系統・主兵法・副兵法）。候補は研究所の武将データ（ri/ri-heroes.json）から
-function formationBingxueBoxHtml(member) {
-  if (!member?.generalName) return "";
-  if (!riHeroesReady()) {
-    loadRiHeroes()
-      .then(() => { if (state.view === "formation-edit") refreshFormationBingxueBoxes(); })
-      .catch(() => {});
-    return `<div class="formation-bingxue" data-formation-bingxue-box="${member.slot}"><div class="formation-bingxue-head"><strong>兵学</strong><small>候補を読み込み中...</small></div></div>`;
-  }
-  const attr = (field) => `data-formation-bingxue="${member.slot}" data-bingxue-field="${escapeAttr(field)}"`;
-  return `<div class="formation-bingxue" data-formation-bingxue-box="${member.slot}">
-    <div class="formation-bingxue-head"><strong>兵学</strong><small>${escapeHtml(bingxueText(member.bingxue) || "未設定")}</small></div>
-    ${bingxueEditorHtml({ options: bingxueOptionsFor(member.generalName), value: member.bingxue, attr, escapeHtml, escapeAttr })}
-  </div>`;
-}
-
-function refreshFormationBingxueBoxes() {
-  for (const box of document.querySelectorAll("[data-formation-bingxue-box]")) {
-    const member = state.formationDraft?.members?.find((row) => Number(row.slot) === Number(box.dataset.formationBingxueBox));
-    if (member) box.outerHTML = formationBingxueBoxHtml(member);
-  }
-}
-
 function memberEditorHtml(member) {
   const general = state.myInventory?.generals?.find((row) => row.qookkaId === member.generalQookkaId);
   const expanded = Boolean(member.generalName) && formationTacticPanelExpanded(member.slot);
@@ -4162,7 +4134,7 @@ function memberEditorHtml(member) {
     <section class="formation-member-editor ${expanded ? "tactics-open" : ""}">
       <div class="member-editor-title"><span>${escapeHtml(formationMemberRole(member.slot))}</span>${general ? `<strong>${escapeHtml(consultationDupeText(general))}</strong>` : ""}</div>
       <div class="selected-general-display ${member.generalName ? "selected" : ""}" data-action="toggle-formation-tactic-panel" data-slot="${member.slot}" data-dnd-type="general" data-dnd-context="my" data-dnd-drop-type="general" draggable="${member.generalName ? "true" : "false"}" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
-        <div class="selected-general-main"><span>${member.generalName ? escapeHtml(member.generalName) : "武将未選択"}</span>${general?.inherentTacticName ? `<small>固有：${escapeHtml(general.inherentTacticName)}</small>` : ""}${!expanded && member.bingxue?.direction ? `<small>兵学：${escapeHtml(bingxueText(member.bingxue))}</small>` : ""}</div>
+        <div class="selected-general-main"><span>${member.generalName ? escapeHtml(member.generalName) : "武将未選択"}</span>${general?.inherentTacticName ? `<small>固有：${escapeHtml(general.inherentTacticName)}</small>` : ""}</div>
         ${member.generalName ? dndHandleHtml(`${member.generalName}をドラッグして移動`) : ""}
         ${member.generalName ? `<span class="tactic-panel-chevron">${expanded ? "▲" : "▼"}</span>` : ""}
       </div>
@@ -4174,7 +4146,6 @@ function memberEditorHtml(member) {
         <button type="button" class="search-choice-button tactic-batch-choice ${(member.tactic1Name || member.tactic2Name) ? "selected" : ""}" data-action="open-formation-picker" data-kind="tactic" data-slot="${member.slot}" data-field="tactics">
           <span><b>${(member.tactic1Name || member.tactic2Name) ? "戦法を変更" : "戦法を選択"}</b><small>第1・第2戦法をまとめて選択</small></span><small>選択 ›</small>
         </button>
-        ${formationBingxueBoxHtml(member)}
       </div>` : ""}
     </section>`;
 }
@@ -7151,17 +7122,6 @@ document.addEventListener("focusout", () => {
 document.addEventListener("change", async (event) => {
   const target = event.target;
   if (state.view === "sim" && (await simulator.handleChange(target))) return;
-  const bingxueSlot = target?.dataset?.formationBingxue;
-  if (bingxueSlot && state.formationDraft) {
-    const member = state.formationDraft.members?.find((row) => Number(row.slot) === Number(bingxueSlot));
-    if (member) {
-      member.bingxue = updateBingxue(member.bingxue, target.dataset.bingxueField, target.value, bingxueOptionsFor(member.generalName));
-      scheduleFormationDraftSave();
-      const box = document.querySelector(`[data-formation-bingxue-box="${CSS.escape(bingxueSlot)}"]`);
-      if (box) box.outerHTML = formationBingxueBoxHtml(member);
-    }
-    return;
-  }
   if (target?.hasAttribute?.("data-battle-save") && state.draft) {
     state.draft.battle = normalizeBattleDraft(state.draft.battle);
     state.draft.battle.save = Boolean(target.checked);
@@ -7990,7 +7950,6 @@ document.addEventListener("click", async (event) => {
           member.generalQookkaId = ""; member.generalName = "";
           member.tactic1QookkaId = ""; member.tactic1Name = "";
           member.tactic2QookkaId = ""; member.tactic2Name = "";
-          member.bingxue = null;
           continue;
         }
         if (member.tactic1QookkaId && !ownedTactics.has(member.tactic1QookkaId)) { member.tactic1QookkaId = ""; member.tactic1Name = ""; }
@@ -8359,7 +8318,7 @@ document.addEventListener("click", async (event) => {
         if (!id) return { slot, generalQookkaId:"", generalName:"", tactic1QookkaId:"", tactic1Name:"", tactic2QookkaId:"", tactic2Name:"" };
         const general = generals.find((row) => row.qookkaId === id);
         const old = oldById.get(id);
-        return { slot, generalQookkaId:id, generalName:general?.name || old?.generalName || "", tactic1QookkaId:old?.tactic1QookkaId || "", tactic1Name:old?.tactic1Name || "", tactic2QookkaId:old?.tactic2QookkaId || "", tactic2Name:old?.tactic2Name || "", bingxue:old?.bingxue ?? null };
+        return { slot, generalQookkaId:id, generalName:general?.name || old?.generalName || "", tactic1QookkaId:old?.tactic1QookkaId || "", tactic1Name:old?.tactic1Name || "", tactic2QookkaId:old?.tactic2QookkaId || "", tactic2Name:old?.tactic2Name || "" };
       });
     } else {
       const member = state.formationDraft.members?.find((row) => Number(row.slot) === Number(picker.slot));
