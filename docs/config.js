@@ -4,5 +4,5 @@ window.SHINSEN_DB_CONFIG = {
   supabaseUrl: "https://rxjmylwuhbbauelagetg.supabase.co",
   supabasePublishableKey: "sb_publishable_Nq03pu0AD1N7BHpUoadMJg_7pLCe06O",
   functionName: "api",
-  appTitle: "敵部隊データベース",
+  appTitle: "真戦 作戦室",
 };

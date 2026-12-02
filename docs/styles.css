@@ -5247,3 +5247,51 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
     overflow-y: auto;
   }
 }
+
+/* ---------------- v2.5.0 模擬戦・戦闘結果 ---------------- */
+.sim-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.sim-tabs button { flex: 1 1 auto; min-height: 44px; }
+.sim-team .sim-slots { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.sim-slot { border: 1px solid rgba(216, 179, 95, .25); border-radius: 12px; padding: 10px; display: grid; gap: 6px; }
+.sim-slot-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.sim-row2 { display: grid; gap: 8px; grid-template-columns: 1fr 1fr; }
+.sim-row3 { display: grid; gap: 8px; grid-template-columns: 1fr 1fr 1fr; align-items: end; }
+.sim-slot input, .sim-slot select, .sim-row2 input, .sim-row2 select, .sim-row3 input, .sim-row3 select { width: 100%; min-width: 0; }
+.sim-skill-line { font-size: .85rem; }
+.sim-interpret summary { cursor: pointer; font-size: .85rem; }
+.sim-interpret-row { display: grid; gap: 2px; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, .06); font-size: .85rem; }
+.sim-interpret-row small { display: block; line-height: 1.5; }
+.sim-actions { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 3; flex-wrap: wrap; }
+.sim-actions button { flex: 1 1 140px; min-height: 48px; }
+.sim-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+.sim-stats div { display: grid; text-align: center; padding: 8px 4px; border-radius: 10px; background: rgba(255, 255, 255, .04); }
+.sim-stats strong { font-size: 1.25rem; }
+.sim-stats span { font-size: .75rem; opacity: .8; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.sim-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.sim-table th, .sim-table td { padding: 6px; border-bottom: 1px solid rgba(255, 255, 255, .08); text-align: left; vertical-align: top; white-space: nowrap; }
+.sim-table td small { display: block; }
+.sim-table tr.sim-a td:first-child { border-left: 3px solid #4f8cff; }
+.sim-table tr.sim-b td:first-child { border-left: 3px solid #e05a5a; }
+.sim-log { display: grid; gap: 6px; margin-top: 10px; }
+.sim-log summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+.sim-log-line { font-size: .82rem; line-height: 1.5; padding: 3px 0 3px 8px; border-left: 3px solid transparent; }
+.sim-log-line span { font-weight: 700; margin-right: 6px; }
+.sim-log-line.sim-a { border-left-color: #4f8cff; }
+.sim-log-line.sim-b { border-left-color: #e05a5a; }
+.sim-candidate { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
+.sim-team-line { font-size: .85rem; line-height: 1.5; word-break: break-all; }
+.sim-land-team { display: grid; gap: 4px; margin-top: 8px; font-size: .85rem; }
+.sim-land-team small { display: block; opacity: .8; }
+.sim-check { display: flex; gap: 8px; align-items: center; }
+.sim-footnote { font-size: .75rem; margin-top: 16px; }
+.battle-review .battle-troop-row { display: grid; gap: 8px; grid-template-columns: repeat(3, 1fr); align-items: end; }
+.battle-review .battle-troop-row > span { grid-column: 1 / -1; font-size: .85rem; opacity: .85; }
+.battle-save-toggle { display: flex; gap: 8px; align-items: center; }
+.battle-save-toggle input[type="checkbox"], .sim-check input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; flex: none; padding: 0; }
+.battle-ally summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+@media (max-width: 520px) {
+  .sim-row3 { grid-template-columns: 1fr 1fr; }
+  .sim-stats { grid-template-columns: repeat(2, 1fr); }
+  .battle-review .battle-troop-row { grid-template-columns: 1fr 1fr; }
+}
