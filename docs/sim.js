@@ -5,14 +5,19 @@
 //   Tier測定  … tier0・tier05 のテンプレそれぞれと300戦（100戦ずつ）、兵種相性あり、結果をまとめて T0〜T3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は陣営・家門連携と兵舎Lvが0、戦闘中の凸ボーナスなし
-import * as RI from "./ri/ri-core.js?v=2.6.1";
+//   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
+//              （研究所のテンプレの「行動順」と同じく、相手を1だけ上回る分を振る）
+import * as RI from "./ri/ri-core.js?v=2.7.0";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.7.0";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
 const TROOP_ALIAS = { 兵器: "器械", 馬: "騎兵", 弓: "弓兵" };
 const ROLES = ["main", "vice1", "vice2"];
 const ROLE_LABEL = { main: "大将", vice1: "副将1", vice2: "副将2" };
-const FOCUS = { auto: "自動", 武勇: "武勇", 知略: "知略", 統率: "統率", 速度: "速度", "統率＋魅力": "統率＋魅力" };
+// ポイントの振り先（読み込んだテンプレなどは「読み込んだ値のまま」も選べる）
+const FOCUS = ["武勇", "知略", "統率", "速度"];
+const SPEED_ORDER = { "": "未指定", first: "最初に行動", second: "2番目に行動" };
 const TIER_OPTIONS = ["tier0", "tier05", "tier1", "tier15", "tier2", "tier3"];
 const TIER_LABEL = { tier0: "Tier0", tier05: "Tier0.5", tier1: "Tier1", tier15: "Tier1.5", tier2: "Tier2", tier3: "Tier3" };
 const TIER_RUNS = 300; // 研究所と同じ（1テンプレあたり）
@@ -21,7 +26,7 @@ const TIER_TEMPLATE_TIERS = new Set(["tier0", "tier05"]);
 const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
 
 function blankMember() {
-  return { hero: "", level: 50, bt: 0, skills: ["", ""], troops: 10000, focus: "auto", bingxue: null, stats: null };
+  return { hero: "", level: 50, bt: 0, skills: ["", ""], troops: 10000, focus: "auto", speedOrder: "", bingxue: null, stats: null };
 }
 
 export function blankTeam(name = "") {
@@ -31,7 +36,10 @@ export function blankTeam(name = "") {
 function cloneTeam(team) {
   const t = JSON.parse(JSON.stringify(team ?? blankTeam()));
   t.members = [0, 1, 2].map((i) => ({ ...blankMember(), ...(t.members?.[i] ?? {}) }));
-  for (const m of t.members) m.skills = [m.skills?.[0] ?? "", m.skills?.[1] ?? ""];
+  for (const m of t.members) {
+    m.skills = [m.skills?.[0] ?? "", m.skills?.[1] ?? ""];
+    if (!(m.speedOrder in SPEED_ORDER)) m.speedOrder = "";
+  }
   t.troopType = TROOP_ALIAS[t.troopType] ?? t.troopType;
   if (!TROOPS.includes(t.troopType)) t.troopType = "騎兵";
   for (const [key, max, def] of [["barracks", 10, 5], ["faction", 7, 7], ["clan", 3, 3]]) {
@@ -121,11 +129,11 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.6.1`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.7.0`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
-    const [heroes, templates] = await Promise.all([get("ri-heroes.json"), get("ri-templates.json")]);
+    const [heroes, templates] = await Promise.all([loadRiHeroes(), get("ri-templates.json")]);
     sim.heroes = heroes;
     sim.heroMap = RI.fo(heroes);
     sim.skillMap = RI.fo(sim.skills);
@@ -167,13 +175,82 @@ export function createSimulator(deps) {
   const riData = () => ({ heroes: sim.heroes, skills: sim.skills });
   const emptyBingxue = () => ({ direction: "", major: null, minors: [] });
 
-  // 編集用の編成 → 研究所の編成（lineup）
-  function focusText(hero, focus) {
-    if (focus && focus !== "auto" && focus !== "keep") return focus;
-    return Number(hero?.stats?.val ?? 0) >= Number(hero?.stats?.int ?? 0) ? "武勇" : "知略";
+  // ポイントの振り先。未選択（以前の「自動」）は武勇と知略の高いほう、以前の「統率＋魅力」は統率
+  function focusOf(hero, m) {
+    if (m.focus === "keep" && m.stats) return "keep";
+    if (FOCUS.includes(m.focus)) return m.focus;
+    if (m.focus === "統率＋魅力") return "統率";
+    const base = hero ? RI.$a(hero) : null;
+    return base && base.int > base.val ? "知略" : "武勇";
   }
 
-  function toLineup(team) {
+  // 能力値（Lv50）。速度順を選んだ武将は、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ。
+  // 研究所のテンプレの「行動順」（co）と同じく、後ろの武将から順に決め、相手を1だけ上回る分を振る。
+  // 戦闘中の速度の増減（戦法・兵学）は含めない。連携・兵種Lvの上昇は3人とも同じ割合なので順番は変わらない。
+  function teamStats(team) {
+    const rows = team.members.map((m, i) => {
+      const hero = heroOf(m.hero);
+      const bt = Math.max(0, Math.min(5, Number(m.bt) || 0));
+      return { m, i, hero, bt, focus: focusOf(hero, m), base: hero ? RI.$a(hero) : null, free: hero ? RI.Ka(hero, bt) : 0 };
+    });
+    const live = rows.filter((r) => r.hero);
+    const who = (r) => ROLE_LABEL[ROLES[r.i]];
+    const notes = [];
+    const pick = (order) => {
+      const list = live.filter((r) => r.m.speedOrder === order);
+      for (const r of list.filter((x) => x.focus === "keep")) notes.push(`${who(r)}は能力値が読み込んだ値のままなので、速度順は使っていません（ポイントの振り先を選ぶと使えます）。`);
+      const usable = list.filter((r) => r.focus !== "keep");
+      for (const r of usable.slice(1)) notes.push(`「${SPEED_ORDER[order]}」が${who(usable[0])}と${who(r)}で重なっているので、${who(usable[0])}を優先しました。`);
+      return usable[0] ?? null;
+    };
+    const first = pick("first");
+    const second = pick("second");
+    const spdPoints = new Map();
+    const speedOf = (r) => (r.focus === "keep" ? Number(r.m.stats?.spd ?? 0) : r.base.spd + (r.focus === "速度" ? r.free : spdPoints.get(r) ?? 0));
+    const need = (r, target) => {
+      const gap = target - r.base.spd;
+      return Math.min(r.free, gap < 0 ? 0 : Math.floor(gap + 1e-6) + 1);
+    };
+    if (second && second.focus !== "速度") {
+      const rest = live.filter((r) => r !== second && r !== first).map(speedOf).sort((a, b) => a - b);
+      // 最初に動く武将を決めていなければ、残り2人のうち遅いほうだけを上回る
+      const target = first ? rest[rest.length - 1] : rest.length >= 2 ? rest[0] : undefined;
+      spdPoints.set(second, target === undefined ? 0 : need(second, target));
+    }
+    if (first && first.focus !== "速度") {
+      const rest = live.filter((r) => r !== first).map(speedOf);
+      spdPoints.set(first, rest.length ? need(first, Math.max(...rest)) : 0);
+    }
+    const stats = rows.map((r) => {
+      if (!r.hero) return null;
+      if (r.focus === "keep") return { ...r.m.stats };
+      return RI.oo(r.hero, r.focus, r.bt, undefined, r.focus !== "速度" && spdPoints.has(r) ? spdPoints.get(r) : null);
+    });
+    // 結果の確認（同じ速度は先に動けるとは限らないので「届いていない」扱い）
+    const ahead = (r) => live.filter((x) => x !== r && stats[x.i].spd >= stats[r.i].spd);
+    if (first && ahead(first).length) {
+      const top = ahead(first).sort((a, b) => stats[b.i].spd - stats[a.i].spd)[0];
+      notes.push(`${who(first)}は速度に全部振っても最初に行動できません（${who(top)}の速度${Math.round(stats[top.i].spd)}に届きません）。`);
+    }
+    if (second && live.length >= 3) {
+      const n = ahead(second).length;
+      if (n === 0) notes.push(`${who(second)}は速度に振らなくても最初に行動します。`);
+      else if (n >= 2) notes.push(`${who(second)}は速度に全部振っても2番目に行動できません。`);
+    }
+    const order = [...live].sort((a, b) => stats[b.i].spd - stats[a.i].spd || a.i - b.i);
+    return {
+      stats,
+      notes,
+      order: order.map((r) => ({ index: r.i, role: who(r), spd: stats[r.i].spd })),
+      spdPoints: rows.map((r) => (!r.hero || r.focus === "keep" ? null : r.focus === "速度" ? r.free : spdPoints.get(r) ?? 0)),
+      free: rows.map((r) => r.free),
+      focus: rows.map((r) => r.focus),
+      ranked: new Set([first?.i, second?.i].filter((x) => x != null)),
+    };
+  }
+
+  // 編集用の編成 → 研究所の編成（lineup）
+  function toLineup(team, computed = teamStats(team)) {
     const lineup = { name: team.name || "編成", troopType: team.troopType };
     team.members.forEach((m, i) => {
       const hero = heroOf(m.hero);
@@ -183,7 +260,7 @@ export function createSimulator(deps) {
             hero,
             skill1: skillOf(m.skills[0]),
             skill2: skillOf(m.skills[1]),
-            stats: m.stats && m.focus === "keep" ? { ...m.stats } : RI.oo(hero, focusText(hero, m.focus), bt),
+            stats: computed.stats[i],
             level: Math.max(1, Math.min(50, Number(m.level) || 50)),
             breakthrough: bt,
             bingxue: m.bingxue ? JSON.parse(JSON.stringify(m.bingxue)) : emptyBingxue(),
@@ -288,7 +365,7 @@ export function createSimulator(deps) {
     const list = [];
     for (const t of sim.builtinTemplates) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
-      list.push({ id: `builtin:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: "標準", lineup: () => builtinToLineup(t) });
+      list.push({ id: `builtin:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: "標準", foci: (t.members ?? []).map((m) => m.stat_focus ?? ""), lineup: () => builtinToLineup(t) });
     }
     for (const t of sim.templates) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
@@ -454,15 +531,36 @@ export function createSimulator(deps) {
     return sim.datalists;
   }
 
-  function teamEditorHtml(side, title, sources, { land = false } = {}) {
+  // 兵学：内容の表示と、開くと変えられる入力欄
+  function bingxueBoxHtml(side, i, open = false) {
+    const m = sim.teams[side].members[i];
+    const hero = heroOf(m.hero);
+    if (!hero) return "";
+    const text = bingxueText(m.bingxue);
+    const attr = (field) => `data-sim-bingxue="${side}.${i}" data-bingxue-field="${escapeAttr(field)}"`;
+    return `<div class="sim-bingxue" data-sim-bingxue-box="${side}.${i}">
+      <div class="sim-skill-line"><span class="muted">兵学</span> ${escapeHtml(text || "未設定")}</div>
+      <details class="sim-bingxue-edit" ${open ? "open" : ""}><summary>兵学を${text ? "変更" : "設定"}</summary>
+        ${bingxueEditorHtml({ options: hero.bingxue && Object.keys(hero.bingxue).length ? hero.bingxue : null, value: m.bingxue, attr, escapeHtml, escapeAttr })}
+      </details>
+    </div>`;
+  }
+
+  function teamEditorHtml(side, title, sources, { land = false, tier = false } = {}) {
     const team = sim.teams[side];
-    const lineup = toLineup(team);
-    const troopLevel = lineup.main?.hero ? RI.ql(lineup, [], team.barracks) : null;
+    const computed = teamStats(team);
+    const lineup = toLineup(team, computed);
+    const barracks = tier ? RI.IG().barracksLevel : team.barracks;
+    const troopLevel = lineup.main?.hero ? RI.ql(lineup, [], barracks) : null;
     const slot = (m, i) => {
       const hero = heroOf(m.hero);
       const unique = hero ? label(skillOf(hero.unique_skill)) || hero.unique_skill || "" : "";
       const f = (key) => `data-sim-field="${side}.${i}.${key}"`;
       const stats = lineup[ROLES[i]]?.stats;
+      const focus = computed.focus[i];
+      const rank = computed.order.findIndex((o) => o.index === i) + 1;
+      const spd = computed.spdPoints[i];
+      const spdNote = spd == null ? "" : computed.ranked.has(i) || (focus === "速度" && spd) ? `・速度に${spd}／${computed.free[i]}振り` : "";
       const missing = [m.skills[0] && !skillOf(m.skills[0]) ? m.skills[0] : "", m.skills[1] && !skillOf(m.skills[1]) ? m.skills[1] : ""].filter(Boolean);
       return `<div class="sim-slot">
         <div class="sim-slot-head"><strong>${ROLE_LABEL[ROLES[i]]}</strong>${m.hero && !hero ? `<span class="badge danger">データにない武将</span>` : ""}${missing.length ? `<span class="badge danger">データにない戦法：${escapeHtml(missing.join("・"))}</span>` : ""}</div>
@@ -475,20 +573,29 @@ export function createSimulator(deps) {
         <div class="sim-skill-line"><span class="muted">固有</span> ${escapeHtml(unique || "—")}</div>
         <label class="field"><span class="field-label">第1戦法</span><input ${f("skill0")} list="sim-skill-list" value="${escapeAttr(m.skills[0])}" placeholder="戦法名" autocomplete="off" /></label>
         <label class="field"><span class="field-label">第2戦法</span><input ${f("skill1")} list="sim-skill-list" value="${escapeAttr(m.skills[1])}" placeholder="戦法名" autocomplete="off" /></label>
-        <label class="field"><span class="field-label">自由ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", "読み込んだ値のまま"]] : []), ...Object.entries(FOCUS)].map(([k, v]) => `<option value="${escapeAttr(k)}" ${m.focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
-        ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${m.bingxue?.direction ? `<br />兵学 ${escapeHtml(m.bingxue.direction)}` : ""}</small>` : ""}
+        <label class="field"><span class="field-label">ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", "読み込んだ値のまま"]] : []), ...FOCUS.map((k) => [k, k])].map(([k, v]) => `<option value="${escapeAttr(k)}" ${focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
+        <label class="field"><span class="field-label">速度順</span><select ${f("speedOrder")}>${Object.entries(SPEED_ORDER).map(([k, v]) => `<option value="${escapeAttr(k)}" ${(m.speedOrder || "") === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
+        ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${rank && computed.order.length > 1 ? `（${rank}番目に行動${spdNote}）` : ""}</small>` : ""}
+        ${bingxueBoxHtml(side, i)}
       </div>`;
     };
+    const orderLine = computed.order.length > 1
+      ? `<p class="muted sim-troop-note">開始時の行動順：${computed.order.map((o) => `${escapeHtml(o.role)}（速度${Math.round(o.spd)}）`).join(" → ")}<br /><small>戦法・兵学による戦闘中の速度の増減は含みません。</small></p>`
+      : "";
+    const notes = computed.notes.length ? `<div class="notice warning">${computed.notes.map(escapeHtml).join("<br />")}</div>` : "";
     return `<div class="card sim-team">
       <div class="card-header"><div><h2>${escapeHtml(title)}</h2><small>${escapeHtml(team.members.map((m) => m.hero || "未設定").join("・"))}</small></div></div>
       ${sources}
       <div class="sim-row4">
         <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOPS.map((t) => `<option value="${t}" ${team.troopType === t ? "selected" : ""}>${troopLabel(t)}</option>`).join("")}</select></label>
-        ${land ? "" : `<label class="field"><span class="field-label">兵舎Lv</span><input data-sim-field="${side}.team.barracks" type="number" min="0" max="10" inputmode="numeric" value="${escapeAttr(team.barracks)}" /></label>
+        ${land || tier ? "" : `<label class="field"><span class="field-label">兵舎Lv</span><input data-sim-field="${side}.team.barracks" type="number" min="0" max="10" inputmode="numeric" value="${escapeAttr(team.barracks)}" /></label>
         <label class="field"><span class="field-label">陣営連携Lv</span><input data-sim-field="${side}.team.faction" type="number" min="0" max="7" inputmode="numeric" value="${escapeAttr(team.faction)}" /></label>
         <label class="field"><span class="field-label">家門連携Lv</span><input data-sim-field="${side}.team.clan" type="number" min="0" max="3" inputmode="numeric" value="${escapeAttr(team.clan)}" /></label>`}
       </div>
-      ${troopLevel != null && !land ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troopLevel}（兵舎Lv${team.barracks}＋3人の特性、上限10）</p>` : ""}
+      ${tier ? `<p class="muted sim-troop-note">Tier測定は研究所と同じく、両軍とも兵舎Lv${RI.IG().barracksLevel}・陣営連携Lv${RI.IG().factionLinkLevel}・家門連携Lv${RI.IG().clanLinkLevel}で測ります。</p>` : ""}
+      ${troopLevel != null && !land ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troopLevel}（兵舎Lv${barracks}＋3人の特性、上限10）</p>` : ""}
+      ${orderLine}
+      ${notes}
       <div class="sim-slots">${team.members.map(slot).join("")}</div>
     </div>`;
   }
@@ -522,7 +629,9 @@ export function createSimulator(deps) {
     team.troopType = TROOP_FROM_APP[f.troopType] || "騎兵";
     [1, 2, 3].forEach((slot, i) => {
       const m = (f.members ?? []).find((x) => Number(x.slot) === slot) ?? {};
-      team.members[i] = { ...blankMember(), hero: m.generalName || "", skills: [m.tactic1Name || "", m.tactic2Name || ""] };
+      // 凸は所持武将の凸数（マイ編成の dupeCount）
+      const bt = Math.max(0, Math.min(5, Math.trunc(Number(m.dupeCount) || 0)));
+      team.members[i] = { ...blankMember(), hero: m.generalName || "", bt, skills: [m.tactic1Name || "", m.tactic2Name || ""], bingxue: cleanBingxue(m.bingxue) };
     });
     return cloneTeam(team);
   }
@@ -650,9 +759,10 @@ export function createSimulator(deps) {
     const templates = tierTemplates();
     const tier = sim.tier;
     return `
-      ${teamEditorHtml("A", "測定する編成", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"))}
+      ${teamEditorHtml("A", "測定する編成", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"), { tier: true })}
       <div class="card">
-        <div class="card-header"><div><h2>Tier測定</h2><small>Tier0・Tier0.5のテンプレ${templates.length}編成と、それぞれ${TIER_RUNS}戦</small></div></div>
+        <div class="card-header"><div><h2>Tier測定</h2><small>Tier0・Tier0.5の完凸テンプレ${templates.length}編成と、それぞれ${TIER_RUNS}戦</small></div></div>
+        ${templates.length ? `<details class="sim-tier-templates"><summary>相手のテンプレ${templates.length}編成の中身（凸・振り先・戦法・兵学）</summary>${templates.map(tierTemplateHtml).join("")}</details>` : ""}
         <label class="field sim-check"><input type="checkbox" data-sim-field="tierSubmit" ${sim.tierSubmit ? "checked" : ""} /> <span>T0・T0.5、または勝率70%以上なら「テンプレ候補」として管理者に送る</span></label>
         <button type="button" class="primary-button" style="width:100%" data-action="sim-tier-run" ${sim.busy || !templates.length ? "disabled" : ""}>${sim.busy ? escapeHtml(sim.progress || "測定中...") : "測定する"}</button>
       </div>
@@ -669,6 +779,26 @@ export function createSimulator(deps) {
           .map((r) => `<tr><td>${escapeHtml(r.name)}<small class="muted">${escapeHtml(r.source)}</small></td><td>${pct(r.winRate)}</td><td>${Number(r.exchange).toFixed(2)}</td></tr>`)
           .join("")}</tbody></table></div>
       </div>` : ""}`;
+  }
+
+  // Tier測定の相手1編成ぶん：武将・凸・振り先・戦法・兵学
+  function tierTemplateHtml(t) {
+    let lineup;
+    try {
+      lineup = t.lineup();
+    } catch {
+      return "";
+    }
+    const members = ROLES.map((role, i) => {
+      const m = lineup[role];
+      if (!m?.hero) return "";
+      const skills = [m.skill1, m.skill2].filter(Boolean).map(label).join("・") || "戦法なし";
+      const focus = t.foci?.[i] ? `・${t.foci[i]}` : "";
+      return `<div class="sim-team-line"><strong>${ROLE_LABEL[role]}</strong> ${escapeHtml(label(m.hero))}（${m.breakthrough ?? 0}凸${escapeHtml(focus)}）${escapeHtml(skills)}<br /><span class="muted">兵学 ${escapeHtml(bingxueText(m.bingxue) || "なし")}</span></div>`;
+    }).join("");
+    const tier = TIER_LABEL[t.tier] ?? t.tier ?? "";
+    const name = tier && !String(t.name).startsWith(tier) ? `${tier} ${t.name}` : t.name;
+    return `<div class="sim-candidate"><div><strong>${escapeHtml(name)}</strong> <small class="muted">${escapeHtml(t.source)}・${escapeHtml(troopLabel(lineup.troopType))}</small></div>${members}</div>`;
   }
 
   function adminHtml() {
@@ -794,14 +924,18 @@ export function createSimulator(deps) {
       const m = team.members[Number(index)];
       if (!m) return false;
       if (key === "hero") {
-        m.hero = target.value.trim();
-        m.stats = null;
-        m.bingxue = null;
-        if (m.focus === "keep") m.focus = "auto";
+        const hero = target.value.trim();
+        if (hero !== m.hero) {
+          m.hero = hero;
+          m.stats = null;
+          m.bingxue = null;
+          if (m.focus === "keep") m.focus = "auto";
+        }
       } else if (key === "level") m.level = Math.max(1, Math.min(50, Number(target.value) || 50));
       else if (key === "bt") m.bt = Number(target.value) || 0;
       else if (key === "troops") m.troops = Math.max(1, Math.min(10000, Number(target.value) || 10000));
       else if (key === "focus") m.focus = target.value;
+      else if (key === "speedOrder") m.speedOrder = target.value in SPEED_ORDER ? target.value : "";
       else if (key === "skill0") m.skills[0] = target.value.trim();
       else if (key === "skill1") m.skills[1] = target.value.trim();
     }
@@ -821,9 +955,21 @@ export function createSimulator(deps) {
       renderBody();
       return true;
     }
+    if (target.dataset.simBingxue) {
+      const [side, index] = target.dataset.simBingxue.split(".");
+      const m = sim.teams[side]?.members[Number(index)];
+      const hero = m ? heroOf(m.hero) : null;
+      if (!hero) return true;
+      m.bingxue = updateBingxue(m.bingxue, target.dataset.bingxueField, target.value, hero.bingxue);
+      persist();
+      // 入力欄を開いたまま、この武将の兵学の欄だけ描き直す
+      const box = document.querySelector(`[data-sim-bingxue-box="${CSS.escape(target.dataset.simBingxue)}"]`);
+      if (box) box.outerHTML = bingxueBoxHtml(side, Number(index), true);
+      return true;
+    }
     if (target.dataset.simField) {
       handleField(target);
-      if (/\.(hero|skill0|skill1|bt|focus|troopType|barracks)$/.test(target.dataset.simField)) {
+      if (/\.(hero|skill0|skill1|bt|focus|speedOrder|troopType|barracks|faction|clan)$/.test(target.dataset.simField)) {
         const y = window.scrollY;
         renderBody();
         window.scrollTo({ top: y });
