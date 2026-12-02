@@ -1,0 +1,250 @@
+"""研究所（真戦シミュレーター）の計算部分に、真戦データ帳のデータを合わせて、作戦室用のファイルを作る。
+
+  py -3 build_ri_data.py <source_dir> <databook_data_dir> <out_dir>
+
+source_dir（研究所のビルド済みファイルから取り出したもの）
+  ri-core.base.js   計算部分（extract.html で生成）
+  ri-heroes.json    研究所の武将データ
+  ri-growth.json    研究所の Lv1・成長値の表
+  ri-templates.json 研究所の組み込みテンプレ
+databook_data_dir  真戦データ帳の data/（heroes.json, skills.json）
+out_dir            作戦室の docs/ri/
+
+方針
+- 能力値（Lv1・成長値、Lv50）は真戦データ帳を正とする。
+- 研究所の武将・戦法の名前（name_jp）は計算の中で名前を使って個別処理しているので変えない。
+  データ帳の名前は aliases と dname（画面に出す名前）に入れる。
+- 研究所にない武将・戦法（PK3 など）は、データ帳の値から研究所の形式で作る。戦法は研究所の汎用処理
+  （ダメージ率・回復率・持続ダメージ・制御などの項目）で動く。
+"""
+import json
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+src, databook, out = (Path(a) for a in sys.argv[1:4])
+out.mkdir(parents=True, exist_ok=True)
+
+ri_heroes = json.loads((src / "ri-heroes.json").read_text(encoding="utf-8"))
+ri_growth = json.loads((src / "ri-growth.json").read_text(encoding="utf-8"))
+ri_templates = json.loads((src / "ri-templates.json").read_text(encoding="utf-8"))
+core = (src / "ri-core.base.js").read_text(encoding="utf-8")
+db_heroes = json.loads((databook / "heroes.json").read_text(encoding="utf-8"))
+db_skills = json.loads((databook / "skills.json").read_text(encoding="utf-8"))
+
+# 計算部分の中の戦法データ（ja）を取り出す
+m = re.search(r"var ja=JSON\.parse\(`", core)
+assert m, "ja not found"
+start = m.end()
+end = core.index("`)", start)
+ESC = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
+
+
+def cook(body):
+    res, i = [], 0
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and i + 1 < len(body):
+            n = body[i + 1]
+            if n == "u":
+                res.append(chr(int(body[i + 2:i + 6], 16))); i += 6; continue
+            if n == "x":
+                res.append(chr(int(body[i + 2:i + 4], 16))); i += 4; continue
+            res.append(ESC.get(n, n)); i += 2; continue
+        res.append(c); i += 1
+    return "".join(res)
+
+
+ri_skills = json.loads(cook(core[start:end]))
+
+VARIANTS = str.maketrans({"縣": "県", "髙": "高", "濱": "浜", "邊": "辺", "邉": "辺", "澤": "沢", "齋": "斎", "齊": "斉", "嶋": "島", "國": "国",
+                          "條": "条", "與": "与", "瀧": "滝", "會": "会", "龍": "竜", "鐵": "鉄", "櫻": "桜", "圓": "円", "廣": "広", "壽": "寿",
+                          "攝": "摂", "實": "実", "眞": "真", "德": "徳", "惠": "恵", "黑": "黒", "賴": "頼", "淺": "浅", "隆": "隆", "・": "", " ": ""})
+
+
+def norm(s):
+    return unicodedata.normalize("NFKC", str(s or "")).translate(VARIANTS).strip()
+
+
+def names_of(x):
+    return [n for n in [x.get("name_jp"), x.get("name"), *(x.get("aliases") or [])] if n]
+
+
+# ------------------------------------------------------------------ 武将
+STAT_MAP = {"lea": "tou", "val": "bu", "int": "chi", "pol": "sei", "cha": "mi", "spd": "spd"}
+ri_hero_by = {}
+for h in ri_heroes:
+    for n in names_of(h):
+        ri_hero_by.setdefault(norm(n), h)
+
+TROOP = {"足軽": "足軽", "騎兵": "騎兵", "弓兵": "弓兵", "鉄砲": "鉄砲", "兵器": "器械", "器械": "器械"}
+
+
+def affinity_of(effect):
+    m = re.search(r"部隊の((?:足軽|騎兵|弓兵|鉄砲|兵器|器械)(?:[・と](?:足軽|騎兵|弓兵|鉄砲|兵器|器械))*)レベル(?:が)?\s*\+?\s*(\d+)", effect or "")
+    if not m:
+        return None
+    cap = re.search(r"レベル上限(?:が)?\s*\+?\s*(\d+)", effect)
+    return {"troop_types": [TROOP[t] for t in re.split(r"[・と]", m.group(1))], "level": int(m.group(2)),
+            "level_cap_bonus": int(cap.group(1)) if cap else 0}
+
+
+matched_h, added_h, growth = 0, [], dict(ri_growth)
+db_by_name = {}
+for d in db_heroes:
+    db_by_name[d["name"]] = d
+    h = ri_hero_by.get(norm(d["name"]))
+    st = d.get("stats") or {}
+    level1 = {k: st[v][0] for k, v in STAT_MAP.items() if v in st}
+    grow = {k: st[v][1] for k, v in STAT_MAP.items() if v in st}
+    lv50 = {k: round(level1[k] + grow[k] * 49, 2) for k in level1}
+    if h:
+        matched_h += 1
+        h["dname"] = d["name"]
+        if d["name"] not in names_of(h):
+            h.setdefault("aliases", []).append(d["name"])
+        if len(level1) == 6:  # データ帳を正とする
+            for n in {h.get("name_jp"), h.get("name"), d["name"]} - {None}:
+                growth[n] = {"level1": level1, "growth": grow}
+            h["stats"] = lv50
+        continue
+    # 研究所にない武将：データ帳から作る
+    if len(level1) != 6:
+        continue
+    traits = []
+    for i, t in enumerate(d.get("traits") or []):
+        tr = {"name": t["name"], "name_jp": t["name"], "description": t["effect"], "description_jp": t["effect"], "rank": "S" if i == 0 else "A",
+              "active": True, "sim_level": str([0, 1, 3, 5][i] if i < 4 else i)}
+        aff = affinity_of(t["effect"])
+        if aff:
+            tr["affinity"] = aff
+        traits.append(tr)
+    hero = {
+        "name": d["name"], "name_jp": d["name"], "dname": d["name"], "rarity": d.get("star") or 5, "cost": d.get("cost") or 5,
+        "faction": d.get("faction") or "群雄", "faction_jp": d.get("faction") or "群雄",
+        "clan": re.sub(r"家$", "", d.get("family") or ""), "clan_jp": re.sub(r"家$", "", d.get("family") or ""),
+        "gender": "", "portrait": "", "detail_url": "", "unique_skill": d.get("uniqueSkill") or "", "teachable_skill": "", "assembly_skill": "",
+        "stats": lv50, "traits": traits, "bingxue": {}, "cfg_id": d.get("id"), "sim_id": f"d{d.get('id')}", "source": "databook",
+    }
+    for n in {d["name"]}:
+        growth[n] = {"level1": level1, "growth": grow}
+    ri_heroes.append(hero)
+    added_h.append(d["name"])
+
+# ------------------------------------------------------------------ 戦法
+ri_skill_by = {}
+for s in ri_skills:
+    for n in names_of(s):
+        ri_skill_by.setdefault(norm(n), s)
+
+TYPE = {"能動": ("主動", "active", "beforeAction"), "受動": ("被動", "passive", "preparationTurn"), "指揮": ("指揮", "command", "preparationTurn"),
+        "突撃": ("突撃", "assault", "afterNormalAttack"), "兵種": ("兵種", "troop", "preparationTurn"), "陣法": ("陣法", "formation", "preparationTurn")}
+CONTROL = ["威圧", "混乱", "無策", "封撃", "挑発", "牽制", "疲弊", "回復不可", "武器破壊"]
+DOTS = ["火傷", "水攻め", "中毒", "消沈", "潰走"]
+
+
+def lv10(text, pat):
+    m = re.search(pat, text)
+    if not m:
+        return None
+    return float(m.group(2) or m.group(1))
+
+
+def generic_skill(d):
+    desc = (d.get("desc") or "").split("大将技")[0]
+    kind = d.get("kind") or "能動"
+    typ, cat, trig = TYPE.get(kind, TYPE["能動"])
+    rate = re.findall(r"([\d.]+)%", d.get("rate") or "")
+    prob = float(rate[-1]) / 100 if rate else (1.0 if kind != "能動" and kind != "突撃" else None)
+    dmg = lv10(desc, r"ダメージ率\s*([\d.]+)%(?:→([\d.]+)%)?") or lv10(desc, r"([\d.]+)%(?:→([\d.]+)%)?の(?:兵刃|計略)ダメージ")
+    heal = lv10(desc, r"回復率\s*([\d.]+)%(?:→([\d.]+)%)?")
+    dtype = ""
+    pos = {k: desc.find(k + "ダメージ") for k in ("兵刃", "計略")}
+    found = [k for k, v in pos.items() if v >= 0]
+    if found:
+        dtype = min(found, key=lambda k: pos[k])
+    dot_name = next((w for w in DOTS if w in desc), "")
+    dot_rate = None
+    if dot_name:
+        m = re.search(re.escape(dot_name) + r"[^（]{0,4}（[^）]*?ダメージ率\s*([\d.]+)%(?:→([\d.]+)%)?", desc)
+        dot_rate = float(m.group(2) or m.group(1)) if m else None
+    control = next((w for w in CONTROL if re.search(w + r"[^。]{0,12}(付与|状態)", desc)), "")
+    turns = re.search(r"(\d+)ターンの間", desc)
+    prep = re.search(r"(\d+)ターンの準備", desc)
+    tags = [t for t, ok in (("damage", dmg), ("heal", heal), ("dot", dot_name), ("control", control),
+                            ("buff", re.search(r"上昇|増加", desc)), ("debuff", re.search(r"低下|減少", desc))) if ok]
+    s = {
+        "name": d["name"], "name_jp": d["name"], "dname": d["name"], "type": typ, "rarity": d.get("grade") or "A",
+        "target": d.get("target") or "", "target_jp": d.get("target") or "", "activation_rate": d.get("rate") or "",
+        "description": d.get("desc") or "", "description_jp": d.get("desc") or "", "brief_description_jp": d.get("summary") or "",
+        "commander_description": "", "commander_description_jp": "", "vars": {},
+        "source_hero": (d.get("owners") or [""])[0], "unique_hero": (d.get("owners") or [""])[0] if d.get("source") == "固有戦法" else "",
+        "is_unique": d.get("source") == "固有戦法", "is_teachable": bool(d.get("teachers")), "is_fixed": d.get("source") == "固有戦法",
+        "is_event_skill": "事件" in (d.get("source") or ""), "icon": "", "tags": tags, "battle_tags": tags,
+        "cfg_id": d.get("id"), "sim_id": f"d{d.get('id')}", "probability": prob, "category": cat, "category_jp": kind,
+        "battle_type": "bravery" if dtype == "兵刃" else "strategy" if dtype == "計略" else "",
+        "damage_type": dtype, "damage_rate_max": dmg, "heal_rate_max": heal,
+        "dot_name": dot_name, "dot_rate_max": dot_rate, "dot_turns": int(turns.group(1)) if dot_name and turns else None,
+        "control_type": control, "control_turns": int(turns.group(1)) if control and turns else None,
+        "buff_types": "", "debuff_types": "", "effect_value": "", "trigger": trig, "troops": d.get("troops") or [],
+        "source": "databook",
+    }
+    if kind == "能動":
+        s["battle"] = {"type": typ, "trigger": trig, "rate": prob if prob is not None else 0.35, "prepTurns": int(prep.group(1)) if prep else 0}
+    return s
+
+
+# データ帳と研究所で表記が違う同じ戦法（固有戦法の持ち主などで確認したもの）。データ帳の名前 → 研究所の name_jp
+SKILL_ALIASES = {
+    "水の如し": "如水",
+    "まろばし": "転",
+    "無刀取り": "無刀取",
+    "豊後の戦神": "豊後の戦陣",
+    "懐刀の謀臣": "懐刀謀臣",
+    "伝馬疾駆": "伝馬疾馳",
+    "捨て身の采配": "義無反顧",
+    "騙し討ち": "騙討",
+    "威風凜々": "威風凛凛",
+    "荷駄崩し": "荷駄崩",
+}
+for dname, ri_name in SKILL_ALIASES.items():
+    s = ri_skill_by.get(norm(ri_name))
+    assert s, f"alias target missing: {ri_name}"
+    ri_skill_by[norm(dname)] = s
+
+matched_s, added_s = 0, []
+for d in db_skills:
+    s = ri_skill_by.get(norm(d["name"]))
+    if s:
+        matched_s += 1
+        s["dname"] = d["name"]
+        if d["name"] not in names_of(s):
+            s.setdefault("aliases", []).append(d["name"])
+        continue
+    ri_skills.append(generic_skill(d))
+    added_s.append(d["name"])
+
+# ------------------------------------------------------------------ 書き出し
+def as_template_literal(obj):
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return text.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
+
+
+core = core[:start] + as_template_literal(ri_skills) + core[end:]
+fa = re.search(r"var Fa=\{.*?\};\n", core, re.S)
+assert fa, "Fa not found"
+core = core[:fa.start()] + "var Fa=JSON.parse(`" + as_template_literal(growth) + "`);\n" + core[fa.end():]
+header = ("// 研究所（真戦シミュレーター）の計算部分（ビルド済みファイルから復元）。tools/ri-restore/build_ri_data.py で生成。\n"
+          "// 能力値は真戦データ帳を正とし、研究所にない武将・戦法はデータ帳から研究所の形式で追加している。\n")
+core += "export { ja as RI_SKILLS };\n"
+(out / "ri-core.js").write_text(header + core.split("\n", 1)[1], encoding="utf-8")
+(out / "ri-heroes.json").write_text(json.dumps(ri_heroes, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+(out / "ri-templates.json").write_text(json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+report = {
+    "heroes": {"ri": len(ri_heroes) - len(added_h), "matched": matched_h, "added": added_h},
+    "skills": {"ri": len(ri_skills) - len(added_s), "matched": matched_s, "added": added_s},
+    "databookHeroesWithoutStats": [d["name"] for d in db_heroes if not d.get("stats") and not ri_hero_by.get(norm(d["name"]))],
+}
+(out / "ri-build-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+print(json.dumps({k: (v if not isinstance(v, dict) else {kk: (vv if not isinstance(vv, list) else len(vv)) for kk, vv in v.items()}) for k, v in report.items()}, ensure_ascii=False))

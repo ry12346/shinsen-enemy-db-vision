@@ -1,9 +1,13 @@
-const CACHE_NAME = "shinsen-enemy-db-v61-frontend-v2419";
+const CACHE_NAME = "shinsen-enemy-db-v63-frontend-v260";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=2.4.19",
-  "./app.js?v=2.4.19",
+  "./styles.css?v=2.6.0",
+  "./app.js?v=2.6.0",
+  "./sim.js?v=2.6.0",
+  "./ri/ri-core.js?v=2.6.0",
+  "./ri/ri-heroes.json?v=2.6.0",
+  "./ri/ri-templates.json?v=2.6.0",
   "./config.js",
   "./manifest.webmanifest",
   "./robots.txt",
@@ -36,7 +40,7 @@ self.addEventListener("fetch", (event) => {
     url.pathname.endsWith(name),
   );
   const isNavigation = event.request.mode === "navigate";
-  const isVersionedCore = url.searchParams.has("v") && ["app.js", "styles.css"].some((name) => url.pathname.endsWith(name));
+  const isVersionedCore = url.searchParams.has("v") && ["app.js", "styles.css", "sim.js", "ri-core.js", "ri-heroes.json", "ri-templates.json"].some((name) => url.pathname.endsWith(name));
   const isShellAsset = APP_SHELL.some((path) => path !== "./" && new URL(path, self.registration.scope).href === url.href)
     && !isCoreFile;
   const isPinnedModule = url.hostname === "cdn.jsdelivr.net" && /\/npm\/.*@\d+\.\d+\.\d+[^/]*\//.test(url.pathname);

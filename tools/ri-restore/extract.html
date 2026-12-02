@@ -1,0 +1,146 @@
+<!doctype html><meta charset="utf-8"><title>extract</title><pre id="out">loading</pre>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/acorn/8.11.3/acorn.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/acorn-walk/8.3.2/walk.min.js"></script>
+<script>
+// 研究所のビルド済み index.html から、トップレベルの宣言と依存関係を取り出す（ローカル作業用）
+window.RI = {};
+(async () => {
+  const html = await fetch('/ri/index.html').then(r => r.text());
+  const OPEN = '<scr' + 'ipt type="module" crossorigin>';
+  const start = html.indexOf(OPEN) + OPEN.length;
+  const end = html.indexOf('</scr' + 'ipt>', start);
+  const code = html.slice(start, end);
+  const ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
+  const decls = [];   // {names, start, end, kind, refs}
+  const byName = new Map();
+  const topNames = new Set();
+  const collectPatternNames = (p, out) => {
+    if (!p) return;
+    if (p.type === 'Identifier') out.push(p.name);
+    else if (p.type === 'ObjectPattern') p.properties.forEach(q => collectPatternNames(q.value ?? q.argument, out));
+    else if (p.type === 'ArrayPattern') p.elements.forEach(q => collectPatternNames(q, out));
+    else if (p.type === 'RestElement') collectPatternNames(p.argument, out);
+    else if (p.type === 'AssignmentPattern') collectPatternNames(p.left, out);
+  };
+  for (const node of ast.body) {
+    if (node.type === 'ImportDeclaration') {
+      for (const s of node.specifiers) { topNames.add(s.local.name); decls.push({ names: [s.local.name], start: node.start, end: node.end, kind: 'import', source: node.source.value, node }); }
+    } else if (node.type === 'VariableDeclaration') {
+      for (const d of node.declarations) {
+        const names = []; collectPatternNames(d.id, names);
+        names.forEach(n => topNames.add(n));
+        decls.push({ names, start: d.start, end: d.end, kind: node.kind, node: d });
+      }
+    } else if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') {
+      topNames.add(node.id.name); decls.push({ names: [node.id.name], start: node.start, end: node.end, kind: node.type, node });
+    } else {
+      decls.push({ names: [], start: node.start, end: node.end, kind: node.type, node });
+    }
+  }
+  // スコープを考慮して、トップレベルの名前への参照だけを集める
+  const patternNames = (p) => { const out = []; collectPatternNames(p, out); return out; };
+  const hoistedVars = (body) => {
+    // 関数本体の var 宣言と関数宣言（入れ子の関数の中は見ない）
+    const out = [];
+    const visit = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) { n.forEach(visit); return; }
+      if (n.type === 'FunctionDeclaration') { if (n.id) out.push(n.id.name); return; }
+      if (n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression' || n.type === 'ClassExpression' || n.type === 'ClassDeclaration') { if (n.type === 'ClassDeclaration' && n.id) out.push(n.id.name); return; }
+      if (n.type === 'VariableDeclaration') { n.declarations.forEach(d => out.push(...patternNames(d.id))); n.declarations.forEach(d => visit(d.init)); return; }
+      for (const k in n) if (k !== 'type' && k !== 'start' && k !== 'end' && n[k] && typeof n[k] === 'object') visit(n[k]);
+    };
+    visit(body);
+    return out;
+  };
+  const blockLexical = (stmts) => {
+    const out = [];
+    for (const s of stmts) {
+      if (s.type === 'VariableDeclaration' && s.kind !== 'var') s.declarations.forEach(d => out.push(...patternNames(d.id)));
+      if ((s.type === 'ClassDeclaration' || s.type === 'FunctionDeclaration') && s.id) out.push(s.id.name);
+    }
+    return out;
+  };
+  const refsOf = (root) => {
+    const refs = new Set();
+    const scopes = [];
+    const bound = (name) => scopes.some(sc => sc.has(name));
+    const walkPattern = (p) => {
+      if (!p) return;
+      if (p.type === 'AssignmentPattern') { walkPattern(p.left); walk(p.right); }
+      else if (p.type === 'ObjectPattern') p.properties.forEach(q => { if (q.type === 'RestElement') walkPattern(q.argument); else { if (q.computed) walk(q.key); walkPattern(q.value); } });
+      else if (p.type === 'ArrayPattern') p.elements.forEach(walkPattern);
+      else if (p.type === 'RestElement') walkPattern(p.argument);
+      else if (p.type === 'MemberExpression') walk(p);
+      // Identifier の宣言は参照ではない
+    };
+    const fn = (n) => {
+      const names = new Set();
+      if (n.type === 'FunctionExpression' && n.id) names.add(n.id.name);
+      n.params.forEach(p => patternNames(p).forEach(x => names.add(x)));
+      if (n.body.type === 'BlockStatement') hoistedVars(n.body.body).forEach(x => names.add(x));
+      scopes.push(names);
+      n.params.forEach(walkPattern);
+      if (n.body.type === 'BlockStatement') block(n.body); else walk(n.body);
+      scopes.pop();
+    };
+    const block = (b) => {
+      scopes.push(new Set(blockLexical(b.body)));
+      b.body.forEach(walk);
+      scopes.pop();
+    };
+    const walk = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      switch (n.type) {
+        case 'Identifier': if (!bound(n.name) && topNames.has(n.name)) refs.add(n.name); return;
+        case 'FunctionDeclaration': case 'FunctionExpression': case 'ArrowFunctionExpression': fn(n); return;
+        case 'BlockStatement': block(n); return;
+        case 'StaticBlock': scopes.push(new Set(blockLexical(n.body))); n.body.forEach(walk); scopes.pop(); return;
+        case 'MemberExpression': walk(n.object); if (n.computed) walk(n.property); return;
+        case 'Property': if (n.computed) walk(n.key); walk(n.value); return;
+        case 'MethodDefinition': case 'PropertyDefinition': if (n.computed) walk(n.key); walk(n.value); return;
+        case 'VariableDeclarator': walkPattern(n.id); walk(n.init); return;
+        case 'CatchClause': scopes.push(new Set(n.param ? patternNames(n.param) : [])); if (n.param) walkPattern(n.param); walk(n.body); scopes.pop(); return;
+        case 'ForStatement': case 'ForInStatement': case 'ForOfStatement': {
+          const names = n.init?.type === 'VariableDeclaration' && n.init.kind !== 'var' ? n.init.declarations.flatMap(d => patternNames(d.id))
+            : n.left?.type === 'VariableDeclaration' && n.left.kind !== 'var' ? n.left.declarations.flatMap(d => patternNames(d.id)) : [];
+          scopes.push(new Set(names));
+          for (const k of ['init', 'test', 'update', 'left', 'right', 'body']) if (n[k]) walk(n[k]);
+          scopes.pop(); return;
+        }
+        case 'ClassDeclaration': case 'ClassExpression': scopes.push(new Set(n.id ? [n.id.name] : [])); walk(n.superClass); walk(n.body); scopes.pop(); return;
+        case 'LabeledStatement': walk(n.body); return;
+        case 'BreakStatement': case 'ContinueStatement': return;
+        case 'AssignmentExpression': if (n.left.type === 'Identifier') walk(n.left); else walkPattern(n.left); walk(n.right); return;
+        case 'ImportExpression': walk(n.source); return;
+        case 'MetaProperty': return;
+        default:
+          for (const k in n) if (k !== 'type' && k !== 'start' && k !== 'end' && n[k] && typeof n[k] === 'object') walk(n[k]);
+      }
+    };
+    walk(root);
+    return refs;
+  };
+  for (const d of decls) {
+    const refs = d.kind === 'import' ? new Set() : refsOf(d.node);
+    d.names.forEach(n => refs.delete(n));
+    d.refs = [...refs];
+    d.size = d.end - d.start;
+    for (const n of d.names) byName.set(n, d);
+  }
+  Object.assign(window.RI, { code, ast, decls, byName, topNames });
+  // 指定した名前から、必要な宣言を全部たどる
+  window.RI.closure = (roots, stop = new Set()) => {
+    const seen = new Set(); const stack = [...roots];
+    while (stack.length) {
+      const n = stack.pop(); if (seen.has(n) || stop.has(n)) continue; seen.add(n);
+      const d = byName.get(n); if (!d) continue;
+      d.refs.forEach(r => stack.push(r));
+    }
+    return seen;
+  };
+  window.RI.declAt = (pos) => decls.find(d => d.start <= pos && pos < d.end);
+  document.getElementById('out').textContent = `ready: ${decls.length} decls, ${topNames.size} names, code ${code.length}`;
+})().catch(e => { document.getElementById('out').textContent = 'error ' + e.stack; });
+</script>

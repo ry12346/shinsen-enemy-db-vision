@@ -1,4 +1,6 @@
-const APP_VERSION = "2.4.19";
+import { createSimulator } from "./sim.js?v=2.6.0";
+
+const APP_VERSION = "2.6.0";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_CONSULTATION_DRAFT_PREFIX = "shinsen-formation-consultation-draft-v1:";
 // 提供された日本版ゲーム設定（2026-09-23）を元にした効果分類273件。真戦データ帳と同じ分類を使用。
@@ -155,7 +157,7 @@ function consultationSaveDataEnabled() {
   return connection?.saveData === true || ["slow-2g", "2g"].includes(connection?.effectiveType);
 }
 
-const OCR_SHEET_VERSION = "field-sheet-v6-troop";
+const OCR_SHEET_VERSION = "field-sheet-v7-battle";
 const OCR_SHEET_WIDTH = 1800;
 const OCR_SHEET_MARGIN = 24;
 const OCR_SHEET_ROW_HEIGHT = 96;
@@ -179,6 +181,14 @@ const OCR_FIELD_KEYS = [
   "G3_INHERENT",
   "G3_T1",
   "G3_T2",
+  // v2.5.0：戦闘結果（勝敗・両軍の兵数・味方側の武将）。既存17行の後ろへ足すので、上の行の位置は変わらない。
+  "OUTCOME",
+  "L_TROOPS",
+  "R_TROOPS",
+  "G1_TROOPS",
+  "G2_TROOPS",
+  "G3_TROOPS",
+  ...[1, 2, 3].flatMap((slot) => ["NAME", "LEVEL", "INHERENT", "T1", "T2", "TROOPS"].map((suffix) => `A${slot}_${suffix}`)),
 ];
 
 function makeRect(x1, x2, y1, y2) {
@@ -754,59 +764,116 @@ function getOcrProfile(file) {
   return landscapePhoneOcrProfile();
 }
 
+// 勝敗・兵数の位置。手元の戦報スクショ（iPhone/Android、縦/横、スマホ/ゲーム内保存）で測った値。
+function battleGeometry(file) {
+  const portrait = file.orientation === "portrait";
+  const game = file.captureType === "game";
+  const tall = isTallAndroidAspect(file);
+  let troops;
+  let headerY;
+  let outcome;
+  let headerX;
+  if (portrait) {
+    // 武将カード下の「兵種Lv・兵力」の帯
+    troops = game ? [0.331, 0.356] : [0.305, 0.328];
+    // 画面上部の「戦死・傷・兵 残り/開始」の帯
+    headerY = game ? [0.076, 0.11] : tall ? [0.068, 0.106] : [0.086, 0.13];
+    outcome = makeRect(0.42, 0.58, Math.max(0, headerY[0] - 0.015), headerY[1] + 0.01);
+    headerX = { left: [0.02, 0.43], right: [0.57, 0.98] };
+  } else {
+    // iPhone（約2.17:1）とAndroid（約2.22:1）で兵力の帯の高さが違う
+    troops = game ? [0.505, 0.565] : tall ? [0.5, 0.55] : [0.468, 0.505];
+    headerY = [0.018, 0.078];
+    outcome = makeRect(0.42, 0.6, 0, 0.09);
+    headerX = game ? { left: [0.08, 0.475], right: [0.525, 0.92] } : { left: [0.08, 0.47], right: [0.52, 0.9] };
+  }
+  return {
+    troops,
+    outcome,
+    header: {
+      left: makeRect(headerX.left[0], headerX.left[1], headerY[0], headerY[1]),
+      right: makeRect(headerX.right[0], headerX.right[1], headerY[0], headerY[1]),
+    },
+  };
+}
+
 function buildOcrFieldRows(file, image) {
   const { profile, layout } = resolveOcrProfile(file, image);
   const side = file.enemySide === "left" ? "left" : "right";
-  const visualColumns = side === "right" ? [2, 1, 0] : [0, 1, 2];
+  const allySide = side === "left" ? "right" : "left";
+  const geometry = battleGeometry(file);
   const rows = [
     { key: "GROUP", rect: profile.meta[side].group, mode: "light" },
     { key: "PLAYER", rect: profile.meta[side].player, mode: "light" },
   ];
 
-  for (let slot = 1; slot <= 3; slot += 1) {
-    const visualIndex = visualColumns[slot - 1];
-    const [x1, x2] = profile.columns[side][visualIndex];
-    const add = (suffix, yRange, mode = "light") => {
-      let cropX1 = x1;
-      let cropX2 = x2;
-      const cropWidth = x2 - x1;
-      const tweak = profile.fieldCropTweaks?.[suffix] ?? null;
-      if (tweak) {
-        if (Number.isFinite(Number(tweak.innerStart)) && Number.isFinite(Number(tweak.innerEnd))) {
-          cropX1 = x1 + cropWidth * Number(tweak.innerStart);
-          cropX2 = x1 + cropWidth * Number(tweak.innerEnd);
-        } else {
-          cropX1 = x1 - cropWidth * Number(tweak.leftExpand ?? 0);
-          cropX2 = x2 + cropWidth * Number(tweak.rightExpand ?? 0);
+  const addGeneralRows = (prefix, columnSide, suffixes) => {
+    const visualColumns = columnSide === "right" ? [2, 1, 0] : [0, 1, 2];
+    for (let slot = 1; slot <= 3; slot += 1) {
+      const visualIndex = visualColumns[slot - 1];
+      const [x1, x2] = profile.columns[columnSide][visualIndex];
+      const add = (suffix, yRange, mode = "light") => {
+        let cropX1 = x1;
+        let cropX2 = x2;
+        const cropWidth = x2 - x1;
+        const tweak = profile.fieldCropTweaks?.[suffix] ?? null;
+        if (tweak) {
+          if (Number.isFinite(Number(tweak.innerStart)) && Number.isFinite(Number(tweak.innerEnd))) {
+            cropX1 = x1 + cropWidth * Number(tweak.innerStart);
+            cropX2 = x1 + cropWidth * Number(tweak.innerEnd);
+          } else {
+            cropX1 = x1 - cropWidth * Number(tweak.leftExpand ?? 0);
+            cropX2 = x2 + cropWidth * Number(tweak.rightExpand ?? 0);
+          }
+          if (tweak.mode) mode = tweak.mode;
         }
-        if (tweak.mode) mode = tweak.mode;
+        // 横画面の戦法ボタン左端にはランク記号(S/A等)があり、
+        // その記号が先頭文字と混ざるとGoogle Visionが「一力」などを落とすことがある。
+        // スマホ標準スクショではボタン本文だけを広めに残して切り出す。
+        if (
+          file.orientation === "landscape" &&
+          file.captureType !== "game" &&
+          ["INHERENT", "T1", "T2"].includes(suffix)
+        ) {
+          const width = x2 - x1;
+          cropX1 = x1 + width * 0.20;
+          cropX2 = x2 - width * 0.02;
+        }
+        rows.push({
+          key: `${prefix}${slot}_${suffix}`,
+          rect: yRange ? makeRect(cropX1, cropX2, yRange[0], yRange[1]) : null,
+          mode,
+        });
+      };
+      for (const suffix of suffixes) {
+        if (suffix === "NAME") add("NAME", profile.rows.name, "dark");
+        else if (suffix === "LEVEL") add("LEVEL", profile.rows.level, "dark");
+        else if (suffix === "INHERENT") add("INHERENT", profile.rows.inherent, "light");
+        else if (suffix === "T1") add("T1", profile.rows.tactic1, "light");
+        else if (suffix === "T2") add("T2", profile.rows.tactic2, "light");
+        else if (suffix === "TROOPS") {
+          // 兵力の数字はカード下の帯の右寄せ。左側の兵種Lv表示を避けて右半分だけ切り出す。
+          rows.push({
+            key: `${prefix}${slot}_TROOPS`,
+            rect: makeRect(x1 + cropWidthOf(x1, x2) * (file.orientation === "portrait" ? 0.54 : 0.6), Math.min(0.999, x2 + cropWidthOf(x1, x2) * 0.02), geometry.troops[0], geometry.troops[1]),
+            mode: "dark-invert",
+          });
+        }
       }
-      // 横画面の戦法ボタン左端にはランク記号(S/A等)があり、
-      // その記号が先頭文字と混ざるとGoogle Visionが「一力」などを落とすことがある。
-      // スマホ標準スクショではボタン本文だけを広めに残して切り出す。
-      if (
-        file.orientation === "landscape" &&
-        file.captureType !== "game" &&
-        ["INHERENT", "T1", "T2"].includes(suffix)
-      ) {
-        const width = x2 - x1;
-        cropX1 = x1 + width * 0.20;
-        cropX2 = x2 - width * 0.02;
-      }
-      rows.push({
-        key: `G${slot}_${suffix}`,
-        rect: yRange ? makeRect(cropX1, cropX2, yRange[0], yRange[1]) : null,
-        mode,
-      });
-    };
-    add("NAME", profile.rows.name, "dark");
-    add("LEVEL", profile.rows.level, "dark");
-    add("INHERENT", profile.rows.inherent, "light");
-    add("T1", profile.rows.tactic1, "light");
-    add("T2", profile.rows.tactic2, "light");
-  }
+    }
+  };
 
+  addGeneralRows("G", side, ["NAME", "LEVEL", "INHERENT", "T1", "T2"]);
+  rows.push({ key: "OUTCOME", rect: geometry.outcome, mode: "light" });
+  rows.push({ key: "L_TROOPS", rect: geometry.header.left, mode: "light" });
+  rows.push({ key: "R_TROOPS", rect: geometry.header.right, mode: "light" });
+  addGeneralRows("G", side, ["TROOPS"]);
+  addGeneralRows("A", allySide, ["NAME", "LEVEL", "INHERENT", "T1", "T2", "TROOPS"]);
   return { profile, rows, layout };
+}
+
+function cropWidthOf(x1, x2) {
+  return x2 - x1;
 }
 
 function drawCropIntoBox(context, image, rect, box, filter = "none") {
@@ -1011,6 +1078,7 @@ async function buildOcrSheet(file) {
   });
 
   const redLevelAnalysis = detectRedLevels(image, file, profile);
+  const allyRedLevelAnalysis = detectRedLevels(image, { ...file, enemySide: file.enemySide === "left" ? "right" : "left" }, profile);
   const troopTypeAnalysis = detectTroopType(image, file);
   const blob = await canvasToBlob(canvas, "image/jpeg", 0.93);
   const analysisHash = await sha256Text(
@@ -1028,6 +1096,7 @@ async function buildOcrSheet(file) {
     redLevels: redLevelAnalysis.levels,
     redLevelConfidence: redLevelAnalysis.confidence,
     redLevelSource: redLevelAnalysis.source,
+    allyRedLevels: allyRedLevelAnalysis.levels,
     troopType: troopTypeAnalysis.type,
     troopTypeConfidence: troopTypeAnalysis.confidence,
     troopTypeScores: troopTypeAnalysis.scores,
@@ -1266,8 +1335,9 @@ function reviewUpload() {
 function navHtml(active) {
   const items = [
     ["enemies", "⌕", "敵一覧"],
-    ["upload", "＋", "戦報登録"],
-    ["intel", "◎", "諜報"],
+    // 戦報の画像取り込みは管理者だけ（v2.5.0）
+    ...(state.member?.role === "admin" ? [["upload", "＋", "戦報登録"]] : []),
+    ["sim", "⚔", "模擬戦"],
     ["formations", "◇", "編成"],
     ["usage", "▥", "使用状況"],
     ["settings", "⚙", "設定"],
@@ -1301,7 +1371,7 @@ function pageHtml({
         ${
           backAction
             ? `<button type="button" class="icon-button" data-action="${backAction}" aria-label="戻る">‹</button>`
-            : `<div class="brand-mark" style="width:44px;height:44px;border-radius:13px;font-size:.8rem;margin:0">DB</div>`
+            : `<div class="brand-mark" style="width:44px;height:44px;border-radius:13px;font-size:.8rem;margin:0">作</div>`
         }
         <div class="page-header-title">
           <h1>${escapeHtml(title)}</h1>
@@ -1410,7 +1480,7 @@ function renderAuth(needsBootstrap = false) {
     app.innerHTML = `
       <div class="center-screen">
         <div class="brand-mark">DB</div>
-        <h1>${escapeHtml(config.appTitle || "敵部隊データベース")}</h1>
+        <h1>${escapeHtml(config.appTitle || "真戦 作戦室")}</h1>
         <p class="muted">利用準備中...</p>
       </div>`;
     return;
@@ -1482,7 +1552,7 @@ async function initialize() {
     const discordMessage = discordParams.get("discord_message") || "";
     if (discordResult) {
       window.history.replaceState({}, "", `${window.location.pathname}${window.location.hash || ""}`);
-      await navigate("intel");
+      await navigate("settings");
       if (discordResult === "connected") showToast("Discord連携が完了しました。", "success");
       else showToast(discordMessage || "Discord連携に失敗しました。", "error");
     } else {
@@ -1504,7 +1574,10 @@ async function navigate(view) {
   window.scrollTo({ top: 0, behavior: "auto" });
   if (view === "enemies") await renderEnemies();
   else if (view === "upload") renderUpload();
-  else if (view === "intel") await renderIntel();
+  else if (view === "battle-results") await renderBattleResults();
+  else if (view === "sim") await simulator.render();
+  // 諜報（ポイント・ランキング・称号）は v2.5.0 で停止。Discord連携は設定画面へ移した
+  else if (view === "intel") await navigate("settings");
   else if (view === "formations") await renderMyFormations();
   else if (view === "inventory") await renderMyInventory();
   else if (view === "formation-edit") renderFormationEditor();
@@ -2077,6 +2150,7 @@ function observationCard(observation, options = {}) {
           })
           .join("")}
         <div class="admin-actions" style="margin-top:14px">
+          <button type="button" class="secondary-button" style="min-height:44px" data-action="sim-vs-observation" data-observation-id="${escapeAttr(observation.id)}">模擬対戦</button>
           ${canEditObservation(observation) ? `<button type="button" class="secondary-button" style="min-height:44px" data-action="edit-observation" data-observation-id="${escapeAttr(observation.id)}">この記録を編集</button>` : ""}
           ${state.member?.role === "admin" ? `<button type="button" class="danger-button" style="min-height:44px" data-action="delete-observation" data-observation-id="${escapeAttr(observation.id)}">この記録を削除</button>` : ""}
         </div>
@@ -2139,6 +2213,14 @@ function renderUpload() {
     return;
   }
 
+  if (state.member?.role !== "admin") {
+    app.innerHTML = pageHtml({
+      title: "戦報登録",
+      activeNav: "upload",
+      content: `<section class="page-content"><div class="notice warning">戦報画像の取り込みは管理者だけが使えます。</div></section>`,
+    });
+    return;
+  }
   const current = activeUpload();
   app.innerHTML = pageHtml({
     title: "戦報登録",
@@ -2164,6 +2246,7 @@ function renderUpload() {
             <strong>戦報画像を選択</strong>
             <span class="muted">最大5枚。画像はOCR後に保存されません。</span>
           </label>
+          <button type="button" class="secondary-button" style="width:100%;margin-top:10px" data-action="open-battle-results">保存した戦闘結果を見る</button>
         </div>
 
         ${
@@ -2201,7 +2284,7 @@ function renderUpload() {
                 ${
                   current.orientation === "landscape"
                     ? `<div class="notice warning">横画面は第2戦法や下部数値が見切れる場合があります。不足項目は確認画面で修正してください。</div>`
-                    : `<div class="notice success">縦画面です。敵部隊DB向けの情報を最も取り込みやすい形式です。</div>`
+                    : `<div class="notice success">縦画面です。敵部隊と戦闘結果を最も取り込みやすい形式です。</div>`
                 }
                 <div class="field">
                   <span class="field-label">敵はどちら側ですか</span>
@@ -2565,8 +2648,57 @@ async function prepareImage(file) {
   };
 }
 
+function blankBattleDraft() {
+  return {
+    save: true,
+    outcome: "unknown",
+    outcomeSource: "manual",
+    ally: {
+      troops: null,
+      initialTroops: null,
+      dead: null,
+      wounded: null,
+      generals: [1, 2, 3].map((slot) => ({ slot, name: "", level: null, redLevel: null, inherentTactic: "", tactic1: "", tactic2: "", troops: null, confidence: {} })),
+    },
+    enemy: { troops: null, initialTroops: null, dead: null, wounded: null, generalTroops: [null, null, null] },
+  };
+}
+
+function normalizeBattleDraft(battle) {
+  const base = blankBattleDraft();
+  if (!battle || typeof battle !== "object") return base;
+  const ally = battle.ally ?? {};
+  const enemy = battle.enemy ?? {};
+  return {
+    ...base,
+    ...battle,
+    save: battle.save !== false,
+    ally: {
+      ...base.ally,
+      ...ally,
+      generals: base.ally.generals.map((row, index) => ({ ...row, ...(ally.generals?.[index] ?? {}) })),
+    },
+    enemy: {
+      ...base.enemy,
+      ...enemy,
+      generalTroops: [0, 1, 2].map((index) => enemy.generalTroops?.[index] ?? null),
+    },
+  };
+}
+
+function battleHasData(battle) {
+  if (!battle) return false;
+  return Boolean(
+    battle.outcome !== "unknown" ||
+      battle.ally?.troops != null ||
+      battle.enemy?.troops != null ||
+      battle.ally?.generals?.some((general) => general.name),
+  );
+}
+
 function blankDraft(file = null) {
   return {
+    battle: blankBattleDraft(),
     enemy: { name: "", groupName: "", memo: "", confidence: 0 },
     enemySide: file?.enemySide ?? "right",
     sourceLayout: file ? `${file.orientation}-${file.captureType}` : "manual",
@@ -2613,10 +2745,17 @@ async function analyzeCurrent() {
       sourceOrientation: file.orientation,
       redLevels: ocrInput.redLevels,
       redLevelConfidence: ocrInput.redLevelConfidence,
+      allyRedLevels: ocrInput.allyRedLevels,
+      sheetVersion: OCR_SHEET_VERSION,
       observedAtHint: file.capturedAt,
       observedAtSource: file.capturedAtSource,
     });
     state.draft = response.draft ?? blankDraft(file);
+    state.draft.battle = normalizeBattleDraft(state.draft.battle);
+    (ocrInput.allyRedLevels ?? []).forEach((value, index) => {
+      const general = state.draft.battle.ally.generals[index];
+      if (general && value != null && (general.redLevel == null || general.redLevel === "")) general.redLevel = value;
+    });
     state.draftUploadId = file.id;
     state.draft.observedAt = file.capturedAt ?? state.draft.observedAt ?? new Date().toISOString();
     state.draft.observedAtSource = file.capturedAtSource ?? state.draft.observedAtSource ?? "current-time";
@@ -2803,6 +2942,8 @@ function renderReview() {
           })
           .join("")}
 
+        ${battleReviewHtml(draft)}
+
         ${
           state.rawOcrText
             ? `<details><summary>OCRの診断情報</summary><div class="details-body">
@@ -2819,6 +2960,93 @@ function renderReview() {
         </div>
       </section>`,
   });
+}
+
+function outcomeOptions(value) {
+  return [
+    ["unknown", "未確認"],
+    ["win", "勝利"],
+    ["loss", "敗北"],
+    ["draw", "引き分け"],
+  ]
+    .map(([key, label]) => `<option value="${key}" ${value === key ? "selected" : ""}>${label}</option>`)
+    .join("");
+}
+
+function battleReviewHtml(draft) {
+  const battle = normalizeBattleDraft(draft.battle);
+  draft.battle = battle;
+  const num = (path, value, placeholder = "") =>
+    `<input type="number" inputmode="numeric" min="0" max="100000" data-draft-path="${path}" value="${escapeAttr(value ?? "")}" placeholder="${escapeAttr(placeholder)}" />`;
+  return `
+    <div class="card form-stack battle-review">
+      <div class="card-header"><div><h2>戦闘結果</h2><small>両軍・兵数・勝敗（自軍＝敵ではない側）</small></div></div>
+      <label class="field battle-save-toggle"><input type="checkbox" data-battle-save ${battle.save ? "checked" : ""} /> <span>戦闘結果も保存する（模擬戦の精度確認に使います）</span></label>
+      <div class="form-grid-2">
+        <label class="field"><span>自軍の勝敗</span><select data-draft-path="battle.outcome">${outcomeOptions(battle.outcome)}</select>
+          <small>${battle.outcomeSource === "troops" ? "大将の残兵から推定" : battle.outcomeSource === "ocr" ? "画面の表示から読み取り" : ""}</small></label>
+        <div></div>
+        <label class="field"><span>自軍 残兵</span>${num("battle.ally.troops", battle.ally.troops)}</label>
+        <label class="field"><span>自軍 開始兵数</span>${num("battle.ally.initialTroops", battle.ally.initialTroops)}</label>
+        <label class="field"><span>敵軍 残兵</span>${num("battle.enemy.troops", battle.enemy.troops)}</label>
+        <label class="field"><span>敵軍 開始兵数</span>${num("battle.enemy.initialTroops", battle.enemy.initialTroops)}</label>
+      </div>
+      <div class="battle-troop-row"><span>敵の武将ごとの残兵</span>
+        ${[0, 1, 2].map((index) => `<label class="field"><span>${index === 0 ? "大将" : `副将${index}`}${escapeHtml(draft.generals?.[index]?.name ? `（${draft.generals[index].name}）` : "")}</span>${num(`battle.enemy.generalTroops.${index}`, battle.enemy.generalTroops[index])}</label>`).join("")}
+      </div>
+      <details class="battle-ally" ${battle.ally.generals.some((general) => general.name) ? "open" : ""}>
+        <summary>自軍の武将（${escapeHtml(battle.ally.generals.map((general) => general.name || "未確認").join("・"))}）</summary>
+        ${battle.ally.generals
+          .map((general, index) => `
+            <section class="general-card">
+              <div class="general-card-header"><h3>自軍 ${index === 0 ? "大将" : `副将${index}`}</h3></div>
+              <label class="field"><span>武将名<span class="confidence-dot ${confidenceClass(general.confidence?.name)}"></span></span>
+                <input list="general-suggestions" data-draft-path="battle.ally.generals.${index}.name" value="${escapeAttr(general.name ?? "")}" maxlength="40" /></label>
+              <div class="form-grid-2">
+                <label class="field"><span>Lv</span>${num(`battle.ally.generals.${index}.level`, general.level)}</label>
+                <label class="field"><span>凸数</span><select data-draft-path="battle.ally.generals.${index}.redLevel">${limitBreakOptions(general.redLevel)}</select></label>
+                <label class="field"><span>残兵</span>${num(`battle.ally.generals.${index}.troops`, general.troops)}</label>
+              </div>
+              <label class="field"><span>固有戦法</span><input list="tactic-suggestions" data-draft-path="battle.ally.generals.${index}.inherentTactic" value="${escapeAttr(general.inherentTactic ?? "")}" maxlength="50" /></label>
+              <label class="field"><span>第1戦法</span><input list="tactic-suggestions" data-draft-path="battle.ally.generals.${index}.tactic1" value="${escapeAttr(general.tactic1 ?? "")}" maxlength="50" /></label>
+              <label class="field"><span>第2戦法</span><input list="tactic-suggestions" data-draft-path="battle.ally.generals.${index}.tactic2" value="${escapeAttr(general.tactic2 ?? "")}" maxlength="50" /></label>
+            </section>`)
+          .join("")}
+      </details>
+    </div>`;
+}
+
+function battlePayload(draft) {
+  const battle = normalizeBattleDraft(draft.battle);
+  if (!battle.save || !battleHasData(battle)) return null;
+  const n = (value) => (value === "" || value == null || !Number.isFinite(Number(value)) ? null : Math.max(0, Math.min(100000, Math.trunc(Number(value)))));
+  const text = (value) => String(value ?? "").trim().slice(0, 50);
+  return {
+    outcome: ["win", "loss", "draw"].includes(battle.outcome) ? battle.outcome : "unknown",
+    ally: {
+      troops: n(battle.ally.troops),
+      initialTroops: n(battle.ally.initialTroops),
+      dead: n(battle.ally.dead),
+      wounded: n(battle.ally.wounded),
+      generals: battle.ally.generals.map((general, index) => ({
+        slot: index + 1,
+        name: text(general.name),
+        level: n(general.level),
+        redLevel: general.redLevel === "" || general.redLevel == null ? null : Number(general.redLevel),
+        inherentTactic: text(general.inherentTactic),
+        tactic1: text(general.tactic1),
+        tactic2: text(general.tactic2),
+        troops: n(general.troops),
+      })),
+    },
+    enemy: {
+      troops: n(battle.enemy.troops),
+      initialTroops: n(battle.enemy.initialTroops),
+      dead: n(battle.enemy.dead),
+      wounded: n(battle.enemy.wounded),
+      generalTroops: battle.enemy.generalTroops.map(n),
+    },
+  };
 }
 
 function setByPath(target, path, value) {
@@ -2882,6 +3110,7 @@ async function saveObservation() {
       troopLevel: draft.troopLevel === "" || draft.troopLevel == null ? null : Number(draft.troopLevel),
     },
     ocrDraft: state.rawOcrText ? draft : {},
+    battle: battlePayload(draft),
     generals: (draft.generals ?? []).map((general, index) => ({
       slot: index + 1,
       roleLabel: index === 0 ? "大将" : "副将",
@@ -2899,8 +3128,14 @@ async function saveObservation() {
   try {
     const response = await apiRequest("save_observation", { payload });
     const result = response.result ?? {};
-    const intelResult = result.intel ?? null;
-    showToast(result.duplicate ? "同じ画像の戦報は登録済みです。" : "敵部隊を登録しました。", "success");
+    showToast(
+      result.duplicate
+        ? "同じ画像の戦報は登録済みです。"
+        : result.battleSaved
+          ? "敵部隊と戦闘結果を登録しました。"
+          : "敵部隊を登録しました。",
+      "success",
+    );
 
     if (file) {
       URL.revokeObjectURL(file.previewUrl);
@@ -2921,12 +3156,92 @@ async function saveObservation() {
     } else {
       await navigate("enemies");
     }
-    if (intelResult) showIntelSaveResult(intelResult, Boolean(result.duplicate));
   } catch (error) {
     showToast(error.message, "error");
   } finally {
     hideLoading();
   }
+}
+
+function battleOutcomeLabel(value) {
+  return { win: "勝利", loss: "敗北", draw: "引き分け" }[value] ?? "未確認";
+}
+
+function battleSideNames(side) {
+  return (side?.generals ?? []).map((general) => general.name || "?").join("・");
+}
+
+async function renderBattleResults() {
+  app.innerHTML = pageHtml({
+    title: "戦闘結果",
+    subtitle: "戦報から保存した両軍・兵数・勝敗",
+    activeNav: "upload",
+    backAction: "back-to-upload",
+    content: `<section class="page-content"><div class="card"><p class="muted" style="margin:0">読み込み中...</p></div></section>`,
+  });
+  if (state.member?.role !== "admin") {
+    document.querySelector(".page-content").innerHTML = `<div class="notice warning">管理者だけが見られます。</div>`;
+    return;
+  }
+  try {
+    const response = await apiRequest("admin_battle_results", { limit: 200 });
+    state.battleResults = response.results ?? [];
+  } catch (error) {
+    document.querySelector(".page-content").innerHTML = `<div class="notice danger">${escapeHtml(error.message)}</div>`;
+    return;
+  }
+  renderBattleResultsBody();
+}
+
+function renderBattleResultsBody() {
+  const content = document.querySelector(".page-content");
+  if (!content) return;
+  const rows = state.battleResults ?? [];
+  const count = (key) => rows.filter((row) => row.outcome === key).length;
+  const decided = count("win") + count("loss") + count("draw");
+  content.innerHTML = `
+    <div class="card">
+      <div class="card-header"><div><h2>${rows.length}件</h2><small>${count("win")}勝 ${count("draw")}分 ${count("loss")}敗${decided ? `・勝率 ${Math.round((count("win") / decided) * 100)}%` : ""}</small></div>
+        <button type="button" class="secondary-button compact-button" data-action="battle-results-csv" ${rows.length ? "" : "disabled"}>CSV</button></div>
+      ${rows.length ? `<div class="table-scroll"><table class="sim-table"><thead><tr><th>勝敗</th><th>自軍</th><th>敵軍</th><th>残兵（自/敵）</th><th>日時</th><th></th></tr></thead><tbody>
+        ${rows.map((row) => `<tr>
+          <td><span class="badge ${row.outcome === "win" ? "success" : row.outcome === "loss" ? "danger" : "info"}">${battleOutcomeLabel(row.outcome)}</span></td>
+          <td>${escapeHtml(battleSideNames(row.ally))}</td>
+          <td>${escapeHtml(battleSideNames(row.enemy))}${row.enemy_player_name ? `<small class="muted">${escapeHtml(row.enemy_player_name)}</small>` : ""}</td>
+          <td>${escapeHtml(`${row.ally?.troops ?? "?"}/${row.ally?.initialTroops ?? "?"} ・ ${row.enemy?.troops ?? "?"}/${row.enemy?.initialTroops ?? "?"}`)}</td>
+          <td>${escapeHtml(formatDateTime(row.observed_at || row.created_at))}</td>
+          <td><button type="button" class="danger-button compact-button" data-action="delete-battle-result" data-id="${escapeAttr(row.id)}">削除</button></td>
+        </tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty-state"><span>まだ戦闘結果はありません。戦報登録の確認画面で「戦闘結果も保存する」にすると保存されます。</span></div>`}
+    </div>`;
+}
+
+function battleResultsCsv(rows) {
+  const cell = (value) => `"${String(value ?? "").replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""')}"`;
+  const lines = [["勝敗", "日時", "側", "残兵", "開始兵数", "役割", "武将", "Lv", "凸", "武将残兵", "固有戦法", "第1戦法", "第2戦法", "敵プレイヤー"]];
+  for (const row of rows) {
+    for (const [label, side] of [["自軍", row.ally], ["敵軍", row.enemy]]) {
+      for (const [index, general] of (side?.generals ?? []).entries()) {
+        lines.push([
+          battleOutcomeLabel(row.outcome),
+          row.observed_at || row.created_at,
+          label,
+          side?.troops,
+          side?.initialTroops,
+          index === 0 ? "大将" : "副将",
+          general.name,
+          general.level,
+          general.redLevel,
+          general.troops,
+          general.inherentTactic,
+          general.tactic1,
+          general.tactic2,
+          row.enemy_player_name,
+        ]);
+      }
+    }
+  }
+  return `\ufeff${lines.map((line) => line.map(cell).join(",")).join("\r\n")}`;
 }
 
 async function sha256Text(value) {
@@ -6185,6 +6500,25 @@ async function refreshMasters() {
   renderMastersBody();
 }
 
+function discordLinkCardHtml() {
+  const info = state.discordInfo;
+  if (!info) return "";
+  if (info.linked) {
+    return `<div class="card">
+      <div class="card-header"><div><h2>Discord連携</h2><small>${escapeHtml(info.contributor?.displayName || "連携ユーザー")}</small></div></div>
+      <p class="muted" style="margin:0 0 10px">別の端末でも、編成相談の下書きなどを引き継げます。</p>
+      <button type="button" class="secondary-button" data-action="discord-disconnect">この端末のDiscord連携を解除</button>
+    </div>`;
+  }
+  return `<div class="card">
+    <div class="card-header"><div><h2>Discord連携</h2><small>未連携</small></div></div>
+    <p class="muted" style="margin:0 0 10px">連携すると、別の端末でも編成相談の下書きなどを引き継げます。連携しなくても使えます。</p>
+    ${info.discordOAuthConfigured
+      ? `<button type="button" class="primary-button" style="width:100%" data-action="discord-connect">Discordと連携</button>`
+      : `<div class="notice warning">管理者によるDiscord OAuth設定がまだ完了していません。</div>`}
+  </div>`;
+}
+
 async function renderSettings() {
   app.innerHTML = pageHtml({
     title: "設定",
@@ -6193,6 +6527,17 @@ async function renderSettings() {
     content: `<section class="page-content"><div class="card"><p class="muted" style="margin:0">読み込み中...</p></div></section>`,
   });
 
+  try {
+    const response = await apiRequest("intel_dashboard");
+    const intel = response.intel ?? {};
+    state.discordInfo = {
+      linked: Boolean(intel.linked),
+      contributor: intel.contributor ?? null,
+      discordOAuthConfigured: Boolean(intel.discordOAuthConfigured),
+    };
+  } catch {
+    state.discordInfo = null;
+  }
   if (state.member?.role === "admin") {
     try {
       state.admin = await apiRequest("admin_list");
@@ -6212,6 +6557,7 @@ function renderSettingsBody() {
   const adminData = state.admin;
 
   content.innerHTML = `
+    ${discordLinkCardHtml()}
     ${
       member?.role === "admin" && state.systemStatus?.visionConfigured === false
         ? `<div class="notice danger"><strong>Google Vision APIキーが未設定です。</strong><br>Supabase Edge FunctionのSecretsへ GOOGLE_VISION_API_KEY を登録してください。</div>`
@@ -6630,6 +6976,10 @@ document.addEventListener("pointercancel", finishFormationPointerDrag, { passive
 
 document.addEventListener("input", (event) => {
   const target = event.target;
+  if (target?.dataset?.simField) {
+    simulator.handleField(target);
+    return;
+  }
   if (target.id === "consultation-picker-search") {
     if (state.consultationPicker) {
       state.consultationPicker.query = target.value;
@@ -6795,6 +7145,12 @@ document.addEventListener("focusout", () => {
 
 document.addEventListener("change", async (event) => {
   const target = event.target;
+  if (state.view === "sim" && (await simulator.handleChange(target))) return;
+  if (target?.hasAttribute?.("data-battle-save") && state.draft) {
+    state.draft.battle = normalizeBattleDraft(state.draft.battle);
+    state.draft.battle.save = Boolean(target.checked);
+    return;
+  }
   if (target?.hasAttribute?.("data-hide-used-consultation-tactics")) {
     state.consultationHideUsedTactics = Boolean(target.checked);
     document.querySelectorAll("[data-hide-used-consultation-tactics]").forEach((checkbox) => { checkbox.checked = state.consultationHideUsedTactics; });
@@ -7119,6 +7475,50 @@ document.addEventListener("click", async (event) => {
   if (state.consultationSubmitting && state.view === "formation-consultation"
       && action.includes("consultation") && action !== "refresh-consultation-answers") return;
 
+  if (action === "sim-vs-observation") {
+    const id = button.dataset.observationId;
+    const all = [
+      ...(state.currentEnemy?.observations ?? []),
+      ...(state.currentEnemy?.teams ?? []).flatMap((team) => [team.latest, ...(team.observations ?? [])]),
+    ].filter(Boolean);
+    const observation = all.find((item) => String(item.id) === String(id));
+    if (!observation) {
+      showToast("観測記録が見つかりません。", "error");
+      return;
+    }
+    simulator.loadObservation(observation);
+    await navigate("sim");
+    showToast("敵軍に読み込みました。自軍を選んで「1戦する」を押してください。", "success");
+    return;
+  }
+  if (action.startsWith("sim-")) {
+    if (await simulator.handleAction(action, button)) return;
+  }
+  if (action === "open-battle-results") {
+    await navigate("battle-results");
+    return;
+  }
+  if (action === "battle-results-csv") {
+    const blob = new Blob([battleResultsCsv(state.battleResults ?? [])], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `battle-results-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return;
+  }
+  if (action === "delete-battle-result") {
+    if (!window.confirm("この戦闘結果を削除しますか？")) return;
+    try {
+      await apiRequest("admin_battle_result_delete", { id: button.dataset.id });
+      state.battleResults = (state.battleResults ?? []).filter((row) => String(row.id) !== String(button.dataset.id));
+      renderBattleResultsBody();
+    } catch (error) {
+      showToast(error.message, "error");
+    }
+    return;
+  }
   if (action === "clear-enemy-search") {
     state.enemyPlayerSearch = "";
     state.enemyGroupSearch = "";
@@ -8097,7 +8497,7 @@ document.addEventListener("click", async (event) => {
     }
   }
   if (action === "discord-disconnect") {
-    if (!window.confirm("このブラウザ/PWAのDiscord連携を解除しますか？既に獲得したポイントは残ります。")) return;
+    if (!window.confirm("このブラウザ/PWAのDiscord連携を解除しますか？")) return;
     showLoading("Discord連携を解除中...");
     try {
       await apiRequest("discord_disconnect");
@@ -8286,6 +8686,13 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
       // Service Workerの更新失敗だけでアプリ本体は停止させない。
     }
   });
+}
+
+const simulator = createSimulator({ app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast, showLoading, hideLoading });
+
+// 手元のテスト用（localhost のときだけ）：OCR用シートの切り出しを確認する
+if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+  window.__shinsenDebug = { buildOcrSheet, buildOcrFieldRows, battleGeometry, simulator, state, navigate, renderReview, blankDraft, battlePayload };
 }
 
 initialize();

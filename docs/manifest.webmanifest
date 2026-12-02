@@ -1,7 +1,7 @@
 {
-  "name": "信長の野望 真戦 敵部隊データベース",
-  "short_name": "敵部隊DB",
-  "description": "一門向けの敵部隊観測データベース",
+  "name": "信長の野望 真戦 作戦室",
+  "short_name": "作戦室",
+  "description": "一門向けの敵部隊データベース・編成・模擬戦",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
