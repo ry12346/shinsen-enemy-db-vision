@@ -5256,13 +5256,21 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-slot-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .sim-row2 { display: grid; gap: 8px; grid-template-columns: 1fr 1fr; }
 .sim-row3 { display: grid; gap: 8px; grid-template-columns: 1fr 1fr 1fr; align-items: end; }
+.sim-row4 { display: grid; gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; }
+.sim-row4 input, .sim-row4 select { width: 100%; min-width: 0; }
+/* 武将ごとの Lv・凸・兵力：狭い幅でも「10000」「5凸」が欠けないように */
+.sim-slot .sim-row3 { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1.4fr); }
+.sim-slot .sim-row3 input, .sim-slot .sim-row3 select { padding-left: 9px; padding-right: 6px; }
+.sim-slot .sim-row3 select { padding-right: 24px; background-position: calc(100% - 14px) 20px, calc(100% - 8px) 20px; }
+.sim-slot input[type="number"], .sim-row4 input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+.sim-slot input[type="number"]::-webkit-inner-spin-button, .sim-slot input[type="number"]::-webkit-outer-spin-button, .sim-row4 input[type="number"]::-webkit-inner-spin-button, .sim-row4 input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .sim-slot input, .sim-slot select, .sim-row2 input, .sim-row2 select, .sim-row3 input, .sim-row3 select { width: 100%; min-width: 0; }
 .sim-skill-line { font-size: .85rem; }
 .sim-interpret summary { cursor: pointer; font-size: .85rem; }
 .sim-interpret-row { display: grid; gap: 2px; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, .06); font-size: .85rem; }
 .sim-interpret-row small { display: block; line-height: 1.5; }
-.sim-actions { position: sticky; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 3; flex-wrap: wrap; }
-.sim-actions button { flex: 1 1 140px; min-height: 48px; }
+.sim-actions { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.sim-actions button { min-height: 48px; }
 .sim-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
 .sim-stats div { display: grid; text-align: center; padding: 8px 4px; border-radius: 10px; background: rgba(255, 255, 255, .04); }
 .sim-stats strong { font-size: 1.25rem; }
@@ -5284,7 +5292,6 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-land-team { display: grid; gap: 4px; margin-top: 8px; font-size: .85rem; }
 .sim-land-team small { display: block; opacity: .8; }
 .sim-check { display: flex; gap: 8px; align-items: center; }
-.sim-footnote { font-size: .75rem; margin-top: 16px; }
 .battle-review .battle-troop-row { display: grid; gap: 8px; grid-template-columns: repeat(3, 1fr); align-items: end; }
 .battle-review .battle-troop-row > span { grid-column: 1 / -1; font-size: .85rem; opacity: .85; }
 .battle-save-toggle { display: flex; gap: 8px; align-items: center; }
@@ -5292,8 +5299,12 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .battle-ally summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 @media (max-width: 520px) {
   .sim-row3 { grid-template-columns: 1fr 1fr; }
+  .sim-row4 { grid-template-columns: 1fr 1fr; }
+  .sim-actions .primary-button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .sim-stats { grid-template-columns: repeat(2, 1fr); }
   .battle-review .battle-troop-row { grid-template-columns: 1fr 1fr; }
 }
 .sim-log-line em { font-style: normal; font-weight: 700; opacity: .85; margin-right: 4px; }
 .sim-troop-note { margin: 0 0 8px; font-size: .85rem; }
+/* 「信長真戦」を2行で入れるロゴ */
+.brand-mark.brand-text { font-size: 1.12rem; line-height: 1.12; letter-spacing: .08em; text-align: center; white-space: nowrap; }

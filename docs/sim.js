@@ -5,7 +5,7 @@
 //   Tier測定  … tier0・tier05 のテンプレそれぞれと300戦（100戦ずつ）、兵種相性あり、結果をまとめて T0〜T3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は陣営・家門連携と兵舎Lvが0、戦闘中の凸ボーナスなし
-import * as RI from "./ri/ri-core.js?v=2.6.0";
+import * as RI from "./ri/ri-core.js?v=2.6.1";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -42,6 +42,37 @@ function cloneTeam(team) {
 }
 
 const label = (x) => x?.dname || x?.name_jp || x?.name || "";
+// 兵種：計算の中は研究所の「器械」のまま、画面はゲームの表記「兵器」
+const troopLabel = (t) => (t === "器械" ? "兵器" : t || "");
+// 戦法の種類：研究所のデータには中国語の表記（主動・被動・突擊）が残っているので、ゲームの表記に直して出す
+const KIND_JP = { 主動: "能動", 被動: "受動", 突擊: "突撃" };
+const kindLabel = (s) => {
+  const k = s?.category_jp || s?.type || "";
+  return KIND_JP[k] ?? k;
+};
+
+// 戦闘ログ・集計は研究所の名前で出てくるので、データ帳の名前に直す（例：如水 → 水の如し）
+function makeRenamer(items) {
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pairs = items
+    .filter((x) => x?.dname && x?.name_jp && x.dname !== x.name_jp)
+    .map((x) => [x.name_jp, x.dname])
+    .sort((a, b) => b[0].length - a[0].length);
+  const rules = pairs.map(([from, to]) => {
+    if (from.length === 1) {
+      // 1文字の名前（転 → まろばし）は、ほかの言葉（回天転運など）の中では置き換えない
+      return [new RegExp(`(^|[「『（(・、\\s])${esc(from)}(?=$|[:：」』）)・、でのはがをにへ\\s])`, "g"), `$1${to}`];
+    }
+    // 荷駄崩 → 荷駄崩し のように、すでに直っている所はそのまま
+    const tail = to.startsWith(from) ? `(?!${esc(to.slice(from.length))})` : "";
+    return [new RegExp(`${esc(from)}${tail}`, "g"), to];
+  });
+  return (text) => {
+    let s = String(text ?? "");
+    for (const [re, to] of rules) s = s.replace(re, to);
+    return s;
+  };
+}
 
 export function createSimulator(deps) {
   const { app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast } = deps;
@@ -55,6 +86,7 @@ export function createSimulator(deps) {
     heroMap: null,
     skillMap: null,
     builtinTemplates: [],
+    rename: (s) => String(s ?? ""),
     templates: [],
     lands: [],
     candidates: [],
@@ -89,7 +121,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.6.0`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.6.1`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -97,7 +129,15 @@ export function createSimulator(deps) {
     sim.heroes = heroes;
     sim.heroMap = RI.fo(heroes);
     sim.skillMap = RI.fo(sim.skills);
+    // 同じ名前のテンプレ（戦法違い）は「その2」を付けて見分けられるようにする
+    const seen = new Map();
+    for (const t of templates) {
+      const n = (seen.get(t.name) ?? 0) + 1;
+      seen.set(t.name, n);
+      t.label = n > 1 ? `${t.name}（その${n}）` : t.name;
+    }
     sim.builtinTemplates = templates;
+    sim.rename = makeRenamer([...heroes, ...sim.skills]);
     sim.ready = true;
   }
 
@@ -110,7 +150,7 @@ export function createSimulator(deps) {
       sim.serverError = "";
       sim.serverLoaded = true;
     } catch (error) {
-      sim.serverError = `登録済みのテンプレ・土地守備軍を読み込めませんでした（${error.message}）。組み込みテンプレだけで動きます。`;
+      sim.serverError = `登録済みのテンプレ・土地守備軍を読み込めませんでした（${error.message}）。標準テンプレだけで動きます。`;
     }
     if (isAdmin() && sim.tab === "admin") {
       try {
@@ -243,12 +283,12 @@ export function createSimulator(deps) {
     }
   }
 
-  // Tier測定の相手：組み込み（tier0・tier05）＋登録済みテンプレ
+  // Tier測定の相手：標準テンプレ（研究所の組み込み。tier0・tier05）＋追加テンプレ
   function tierTemplates() {
     const list = [];
     for (const t of sim.builtinTemplates) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
-      list.push({ id: `builtin:${t.id}`, name: t.name, tier: t.tier, source: "組み込み", lineup: () => builtinToLineup(t) });
+      list.push({ id: `builtin:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: "標準", lineup: () => builtinToLineup(t) });
     }
     for (const t of sim.templates) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
@@ -256,7 +296,7 @@ export function createSimulator(deps) {
         id: `db:${t.id}`,
         name: t.name,
         tier: t.tier,
-        source: "登録",
+        source: "追加",
         lineup: () => {
           const l = RI.tc(t.team ?? {}, 0, riData()).team;
           dedupeSkills(l);
@@ -364,7 +404,6 @@ export function createSimulator(deps) {
   async function render() {
     app.innerHTML = pageHtml({
       title: "模擬戦",
-      subtitle: "研究所の計算（復元版）",
       activeNav: "sim",
       content: `<section class="page-content"><div class="card"><p class="muted" style="margin:0">データを読み込み中...</p></div></section>`,
     });
@@ -397,8 +436,7 @@ export function createSimulator(deps) {
       ${tabsHtml()}
       ${datalistsHtml()}
       ${sim.serverError ? `<div class="notice warning">${escapeHtml(sim.serverError)}</div>` : ""}
-      ${body}
-      <p class="muted sim-footnote">計算は研究所（真戦シミュレーター）のものを復元して使っています。能力値は真戦データ帳の値です。研究所にない武将・戦法（PK3など）は、戦法の説明文から研究所の汎用処理で動かしています。</p>`;
+      ${body}`;
   }
 
   function datalistsHtml() {
@@ -410,7 +448,7 @@ export function createSimulator(deps) {
       .join("");
     const skills = sim.skills
       .filter((s) => !s.npc_only && !(s.is_unique && !s.is_teachable))
-      .map((s) => `<option value="${escapeAttr(label(s))}">${escapeHtml(`${s.rarity ?? ""} ${s.category_jp || s.type || ""}`)}</option>`)
+      .map((s) => `<option value="${escapeAttr(label(s))}">${escapeHtml(`${s.rarity ?? ""} ${kindLabel(s)}`)}</option>`)
       .join("");
     sim.datalists = `<datalist id="sim-hero-list">${heroes}</datalist><datalist id="sim-skill-list">${skills}</datalist>`;
     return sim.datalists;
@@ -438,14 +476,14 @@ export function createSimulator(deps) {
         <label class="field"><span class="field-label">第1戦法</span><input ${f("skill0")} list="sim-skill-list" value="${escapeAttr(m.skills[0])}" placeholder="戦法名" autocomplete="off" /></label>
         <label class="field"><span class="field-label">第2戦法</span><input ${f("skill1")} list="sim-skill-list" value="${escapeAttr(m.skills[1])}" placeholder="戦法名" autocomplete="off" /></label>
         <label class="field"><span class="field-label">自由ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", "読み込んだ値のまま"]] : []), ...Object.entries(FOCUS)].map(([k, v]) => `<option value="${escapeAttr(k)}" ${m.focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
-        ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${m.bingxue?.direction ? `・兵学 ${escapeHtml(m.bingxue.direction)}` : ""}</small>` : ""}
+        ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${m.bingxue?.direction ? `<br />兵学 ${escapeHtml(m.bingxue.direction)}` : ""}</small>` : ""}
       </div>`;
     };
     return `<div class="card sim-team">
       <div class="card-header"><div><h2>${escapeHtml(title)}</h2><small>${escapeHtml(team.members.map((m) => m.hero || "未設定").join("・"))}</small></div></div>
       ${sources}
-      <div class="sim-row3">
-        <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOPS.map((t) => `<option value="${t}" ${team.troopType === t ? "selected" : ""}>${t === "器械" ? "器械（兵器）" : t}</option>`).join("")}</select></label>
+      <div class="sim-row4">
+        <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOPS.map((t) => `<option value="${t}" ${team.troopType === t ? "selected" : ""}>${troopLabel(t)}</option>`).join("")}</select></label>
         ${land ? "" : `<label class="field"><span class="field-label">兵舎Lv</span><input data-sim-field="${side}.team.barracks" type="number" min="0" max="10" inputmode="numeric" value="${escapeAttr(team.barracks)}" /></label>
         <label class="field"><span class="field-label">陣営連携Lv</span><input data-sim-field="${side}.team.faction" type="number" min="0" max="7" inputmode="numeric" value="${escapeAttr(team.faction)}" /></label>
         <label class="field"><span class="field-label">家門連携Lv</span><input data-sim-field="${side}.team.clan" type="number" min="0" max="3" inputmode="numeric" value="${escapeAttr(team.clan)}" /></label>`}
@@ -470,8 +508,8 @@ export function createSimulator(deps) {
 
   function templateOptions() {
     return [
-      ...sim.templates.map((t) => ({ value: `db:${t.id}`, label: `登録テンプレ（${TIER_LABEL[t.tier] ?? t.tier ?? "-"}）：${t.name}` })),
-      ...sim.builtinTemplates.map((t) => ({ value: `builtin:${t.id}`, label: `組み込み：${t.name}` })),
+      ...sim.templates.map((t) => ({ value: `db:${t.id}`, label: `追加テンプレ（${TIER_LABEL[t.tier] ?? t.tier ?? "-"}）：${t.name}` })),
+      ...sim.builtinTemplates.map((t) => ({ value: `builtin:${t.id}`, label: `標準テンプレ：${t.label ?? t.name}` })),
     ];
   }
 
@@ -526,7 +564,7 @@ export function createSimulator(deps) {
       .sort((a, b) => b.avgDamage + b.avgHealing - (a.avgDamage + a.avgHealing))
       .slice(0, 12);
     return `<div class="card sim-result">
-      <div class="card-header"><div><h2>${many.runs}戦の結果 <span class="badge info">${escapeHtml(many.scoreTier)}</span> ${many.scoreValue}点</h2><small>研究所と同じ評価（勝利・火力・回復・制御・損害比など9項目）</small></div></div>
+      <div class="card-header"><div><h2>${many.runs}戦の結果 <span class="badge info">${escapeHtml(many.scoreTier)}</span> ${many.scoreValue}点</h2><small>勝利・火力・回復・制御・損害比などの9項目で採点</small></div></div>
       <div class="sim-stats">
         <div><strong>${pct(many.allyWinRate)}</strong><span>勝利</span></div>
         <div><strong>${pct(many.drawRate)}</strong><span>引き分け</span></div>
@@ -535,7 +573,7 @@ export function createSimulator(deps) {
       </div>
       <p class="muted" style="margin:0 0 8px">平均残兵：${labels[0]} ${Math.round(many.averageAllyHp).toLocaleString()} / ${Number(many.allyMaxHp).toLocaleString()} ・ ${labels[1]} ${Math.round(many.averageEnemyHp).toLocaleString()} / ${Number(many.enemyMaxHp).toLocaleString()}</p>
       ${top.length ? `<details><summary>戦法ごとの平均（1戦あたり）</summary><div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>戦法</th><th>発動</th><th>ダメージ</th><th>回復</th></tr></thead><tbody>${top
-        .map((s) => `<tr class="${s.side === "ally" ? "sim-a" : "sim-b"}"><td>${s.side === "ally" ? labels[0] : labels[1]}</td><td>${escapeHtml(s.actorName)}</td><td>${escapeHtml(s.skillName)}</td><td>${s.avgActivations.toFixed(1)}</td><td>${Math.round(s.avgDamage).toLocaleString()}</td><td>${Math.round(s.avgHealing).toLocaleString()}</td></tr>`)
+        .map((s) => `<tr class="${s.side === "ally" ? "sim-a" : "sim-b"}"><td>${s.side === "ally" ? labels[0] : labels[1]}</td><td>${escapeHtml(sim.rename(s.actorName))}</td><td>${escapeHtml(sim.rename(s.skillName))}</td><td>${s.avgActivations.toFixed(1)}</td><td>${Math.round(s.avgDamage).toLocaleString()}</td><td>${Math.round(s.avgHealing).toLocaleString()}</td></tr>`)
         .join("")}</tbody></table></div></details>` : ""}
     </div>`;
   }
@@ -552,13 +590,13 @@ export function createSimulator(deps) {
       byTurn.get(turn).push(line);
     }
     // 研究所の計算では戦死した分だけ兵力の上限（maxHp）が下がるので、開始時の兵力は「上限＋戦死」
-    const unitRow = (u) => `<tr class="${u.side === "ally" ? "sim-a" : "sim-b"}"><td>${u.side === "ally" ? labels[0] : labels[1]}・${escapeHtml(u.roleLabel ?? "")}</td><td>${escapeHtml(u.name)}</td><td>${Math.max(0, Math.round(u.hp)).toLocaleString()} / ${Math.round((u.maxHp ?? 0) + (u.dead ?? 0)).toLocaleString()}</td><td class="muted">負傷${Math.round(u.wounded ?? 0).toLocaleString()}・戦死${Math.round(u.dead ?? 0).toLocaleString()}</td></tr>`;
+    const unitRow = (u) => `<tr class="${u.side === "ally" ? "sim-a" : "sim-b"}"><td>${u.side === "ally" ? labels[0] : labels[1]}・${escapeHtml(ROLE_LABEL[u.role] ?? u.roleLabel ?? "")}</td><td>${escapeHtml(sim.rename(u.name))}</td><td>${Math.max(0, Math.round(u.hp)).toLocaleString()} / ${Math.round((u.maxHp ?? 0) + (u.dead ?? 0)).toLocaleString()}</td><td class="muted">負傷${Math.round(u.wounded ?? 0).toLocaleString()}・戦死${Math.round(u.dead ?? 0).toLocaleString()}</td></tr>`;
     return `<div class="card sim-result">
       <div class="card-header"><div><h2>1戦の結果 <span class="badge ${cls}">${outcome}</span></h2><small>${s.turns}ターン・残兵 ${labels[0]} ${Math.round(s.allyHp).toLocaleString()} ／ ${labels[1]} ${Math.round(s.enemyHp).toLocaleString()}</small></div></div>
       <div class="table-scroll"><table class="sim-table"><tbody>${[...(result.ally ?? []), ...(result.enemy ?? [])].map(unitRow).join("")}</tbody></table></div>
       <div class="sim-log">${[...byTurn.entries()]
         .map(([turn, lines]) => `<details ${turn <= 1 ? "open" : ""}><summary>${turn === 0 ? "準備" : `${turn}ターン目`}（${lines.length}）</summary>${lines
-          .map((l) => `<div class="sim-log-line ${l.side === "ally" ? "sim-a" : l.side === "enemy" ? "sim-b" : ""}">${l.actor ? `<span>${escapeHtml(l.actor)}</span>` : ""}${l.effect ? `<em>${escapeHtml(l.effect)}</em> ` : ""}${escapeHtml(l.message ?? "")}</div>`)
+          .map((l) => `<div class="sim-log-line ${l.side === "ally" ? "sim-a" : l.side === "enemy" ? "sim-b" : ""}">${l.actor ? `<span>${escapeHtml(sim.rename(l.actor))}</span>` : ""}${l.effect ? `<em>${escapeHtml(sim.rename(l.effect))}</em> ` : ""}${escapeHtml(sim.rename(l.message))}</div>`)
           .join("")}</details>`)
         .join("")}</div>
     </div>`;
@@ -587,7 +625,7 @@ export function createSimulator(deps) {
       preview = `<div class="sim-land-team">${ROLES.map((role) => {
         const m = lineup[role];
         return m?.hero ? `<div><strong>${ROLE_LABEL[role]}：${escapeHtml(label(m.hero))}</strong><small>Lv${settings.roles[role].level}・兵力${settings.roles[role].troops.toLocaleString()}・${escapeHtml([m.skill1, m.skill2].filter(Boolean).map(label).join("／") || "戦法なし")}</small></div>` : "";
-      }).join("")}<small>${escapeHtml(lineup.troopType || "兵種未設定")}</small></div>`;
+      }).join("")}<small>${escapeHtml(troopLabel(lineup.troopType) || "兵種未設定")}</small></div>`;
     }
     return `
       <div class="card">
@@ -637,7 +675,7 @@ export function createSimulator(deps) {
     const candidates = sim.candidates ?? [];
     const line = (blob) => {
       const t = fromBlob(blob);
-      return `${escapeHtml(t.troopType)}：${escapeHtml(t.members.map((m) => `${m.hero || "?"}（${m.skills.filter(Boolean).join("・") || "-"}）`).join(" ／ "))}`;
+      return `${escapeHtml(troopLabel(t.troopType))}：${escapeHtml(t.members.map((m) => `${m.hero || "?"}（${m.skills.filter(Boolean).join("・") || "-"}）`).join(" ／ "))}`;
     };
     const tierSelect = (attr, value) => `<select ${attr}>${TIER_OPTIONS.map((t) => `<option value="${t}" ${t === value ? "selected" : ""}>${TIER_LABEL[t]}</option>`).join("")}</select>`;
     return `
@@ -667,7 +705,7 @@ export function createSimulator(deps) {
       </div>
 
       <div class="card">
-        <div class="card-header"><div><h2>登録済みテンプレ</h2><small>${sim.templates.length}件（このほかに組み込みテンプレ${sim.builtinTemplates.length}件）</small></div></div>
+        <div class="card-header"><div><h2>追加テンプレ</h2><small>${sim.templates.length}件（このほかに標準テンプレ${sim.builtinTemplates.length}件）</small></div></div>
         ${sim.templates.length ? sim.templates.map((t) => `<div class="sim-candidate"><div><strong>${escapeHtml(TIER_LABEL[t.tier] ?? t.tier ?? "-")}</strong> ${escapeHtml(t.name)}</div>
             <div class="sim-team-line">${line(t.team)}</div>
             <button type="button" class="secondary-button compact-button" data-action="sim-template-delete" data-id="${escapeAttr(t.id)}">削除</button></div>`).join("") : `<div class="empty-state"><span>まだありません。</span></div>`}

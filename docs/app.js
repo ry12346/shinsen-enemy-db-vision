@@ -1,6 +1,6 @@
-import { createSimulator } from "./sim.js?v=2.6.0";
+import { createSimulator } from "./sim.js?v=2.6.1";
 
-const APP_VERSION = "2.6.0";
+const APP_VERSION = "2.6.1";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_CONSULTATION_DRAFT_PREFIX = "shinsen-formation-consultation-draft-v1:";
 // 提供された日本版ゲーム設定（2026-09-23）を元にした効果分類273件。真戦データ帳と同じ分類を使用。
@@ -1371,7 +1371,7 @@ function pageHtml({
         ${
           backAction
             ? `<button type="button" class="icon-button" data-action="${backAction}" aria-label="戻る">‹</button>`
-            : `<div class="brand-mark" style="width:44px;height:44px;border-radius:13px;font-size:.8rem;margin:0">作</div>`
+            : `<div class="brand-mark brand-text" style="width:44px;height:44px;border-radius:13px;font-size:.76rem;margin:0" aria-label="信長真戦">信長<br />真戦</div>`
         }
         <div class="page-header-title">
           <h1>${escapeHtml(title)}</h1>
@@ -1465,7 +1465,7 @@ function renderNotConfigured() {
   app.innerHTML = `
     <div class="auth-shell">
       <section class="auth-card">
-        <div class="brand-mark">DB</div>
+        <div class="brand-mark brand-text" aria-label="信長真戦">信長<br />真戦</div>
         <h1>初期設定が必要です</h1>
         <p class="muted">docs/config.js のSupabase URLとPublishable keyを書き換えてください。</p>
         <div class="notice warning">
@@ -1479,7 +1479,7 @@ function renderAuth(needsBootstrap = false) {
   if (!needsBootstrap) {
     app.innerHTML = `
       <div class="center-screen">
-        <div class="brand-mark">DB</div>
+        <div class="brand-mark brand-text" aria-label="信長真戦">信長<br />真戦</div>
         <h1>${escapeHtml(config.appTitle || "真戦 作戦室")}</h1>
         <p class="muted">利用準備中...</p>
       </div>`;
@@ -1489,7 +1489,7 @@ function renderAuth(needsBootstrap = false) {
   app.innerHTML = `
     <div class="auth-shell">
       <section class="auth-card">
-        <div class="brand-mark">DB</div>
+        <div class="brand-mark brand-text" aria-label="信長真戦">信長<br />真戦</div>
         <h1>管理者の初期登録</h1>
         <p class="muted">DatabaseとEdge Functionを設定した本人だけが行ってください。この画面は最初の1回だけ有効です。</p>
         <form class="form-stack" data-form="bootstrap">
@@ -1737,9 +1737,9 @@ function renderEnemyListBody(errorMessage = "") {
       <div class="empty-state">
         <div class="empty-icon">⌕</div>
         <strong>登録済みの敵はいません</strong>
-        <span>${(state.enemyPlayerSearch || state.enemyGroupSearch || state.enemyFormationSearch) ? "検索条件に一致する敵がいません。" : "戦報画像から最初の敵部隊を登録してください。"}</span>
+        <span>${(state.enemyPlayerSearch || state.enemyGroupSearch || state.enemyFormationSearch) ? "検索条件に一致する敵がいません。" : state.member?.role === "admin" ? "戦報画像から最初の敵部隊を登録してください。" : "まだ敵部隊が登録されていません。"}</span>
         ${
-          state.member?.role !== "viewer"
+          state.member?.role === "admin" && !(state.enemyPlayerSearch || state.enemyGroupSearch || state.enemyFormationSearch)
             ? `<button type="button" class="primary-button" data-action="navigate" data-view="upload">戦報を登録</button>`
             : ""
         }
@@ -3501,7 +3501,7 @@ function qookkaSyncCard() {
         </label>
         <button type="submit" class="primary-button">所持情報を更新</button>
       </form>
-      <p class="muted compact-note">共有URLは同期のためだけに使います。期限切れ後も取得済みデータはDBに残ります。凸は再同期しても上書きしません。</p>
+      <p class="muted compact-note">共有URLは同期のためだけに使います。期限切れ後も取得済みの所持情報は残ります。凸は再同期しても上書きしません。</p>
       ${last ? `<div class="sync-meta">最終同期 ${escapeHtml(formatDateTime(last.importedAt))} ・ 武将${Number(last.generalCount || 0)} ・ 戦法${Number(last.tacticCount || 0)}</div>` : ""}
     </div>`;
 }
@@ -4729,7 +4729,7 @@ function renderFormationConsultationCreate() {
     subtitle: "全手持ちを共有して編成案を募集",
     content: `
       <div class="page-content consultation-create-page">
-        <div class="notice warning"><strong>相談URLから全所持情報を閲覧できます。</strong><br>所持武将・凸・所持戦法をすべて公開します。保存済みのマイ編成や敵部隊DBは公開されません。</div>
+        <div class="notice warning"><strong>相談URLから全所持情報を閲覧できます。</strong><br>所持武将・凸・所持戦法をすべて公開します。保存済みのマイ編成や敵部隊の記録は公開されません。</div>
         <form class="form-stack" data-form="create-formation-consultation">
           <div class="card form-stack">
             <label class="field"><span>相談タイトル</span><input name="title" maxlength="80" value="編成相談" required placeholder="例：PK2 対人3軍の編成相談" /></label>
@@ -6070,7 +6070,7 @@ function renderFormationConsultationBody() {
     app.innerHTML = pageHtml({
       title: consultation.title || "編成相談",
       subtitle: "提案を送信しました",
-      content: `<div class="page-content consultation-public-page"><div class="card consultation-success"><div class="success-mark">✓</div><h2>提案を送信しました</h2><p>${state.consultationDraft?.isPublic ? "この回答は相談URLから参考として閲覧できます。" : "この回答は相談者だけに表示されます。"}</p><p>相談者が「採用」するとマイ編成にコピーされます。</p>${consultation.isActive !== false ? `<p>送信した編成を引き継いで、別の回答を作成できます。前の回答も残ります。</p><button type="button" class="primary-button" data-action="new-consultation-proposal">もう一度回答する</button>` : `<p class="muted">この相談は受付を終了しています。</p>`}<a class="secondary-button" href="${escapeAttr(enemyDatabaseUrl())}">敵部隊DBへ</a></div>${supportSyncNoticeHtml()}<div class="section-heading"><h2>あなたが送信した回答</h2></div>${consultationProposalHtml({ ...state.consultationDraft, id: "saved-own-answer", createdAt: state.consultationSubmittedAt }, { readOnly: true, inventory: consultation.inventory })}${answers}</div>`,
+      content: `<div class="page-content consultation-public-page"><div class="card consultation-success"><div class="success-mark">✓</div><h2>提案を送信しました</h2><p>${state.consultationDraft?.isPublic ? "この回答は相談URLから参考として閲覧できます。" : "この回答は相談者だけに表示されます。"}</p><p>相談者が「採用」するとマイ編成にコピーされます。</p>${consultation.isActive !== false ? `<p>送信した編成を引き継いで、別の回答を作成できます。前の回答も残ります。</p><button type="button" class="primary-button" data-action="new-consultation-proposal">もう一度回答する</button>` : `<p class="muted">この相談は受付を終了しています。</p>`}<a class="secondary-button" href="${escapeAttr(enemyDatabaseUrl())}">作戦室へ</a></div>${supportSyncNoticeHtml()}<div class="section-heading"><h2>あなたが送信した回答</h2></div>${consultationProposalHtml({ ...state.consultationDraft, id: "saved-own-answer", createdAt: state.consultationSubmittedAt }, { readOnly: true, inventory: consultation.inventory })}${answers}</div>`,
       showNav: false,
     });
     return;
@@ -6572,8 +6572,7 @@ function renderSettingsBody() {
     ${
       member?.role === "admin"
         ? `<div class="card">
-            <div class="card-header"><div><h2>管理者</h2><small>初回登録した管理端末</small></div></div>
-            <p class="muted" style="margin:0">一般利用者にはアクセスコードや個別認証を求めません。管理者権限だけ、この端末の内部セッションで保持します。</p>
+            <div class="card-header"><div><h2>管理者</h2><small>この端末は管理者として登録されています</small></div></div>
           </div>`
         : ""
     }
@@ -6591,29 +6590,27 @@ function renderSettingsBody() {
       <button type="button" class="secondary-button" style="width:100%" data-action="navigate" data-view="inventory">所持情報を管理</button>
     </div>
 
-    <div class="card">
-      <div class="card-header"><div><h2>武将・戦法マスタ</h2><small>OCRの誤読補正辞書</small></div></div>
-      <p class="muted">OCRで読み取った名称を、登録済みの正しい武将名・戦法名へ近似照合します。閲覧は全員、修正は管理者のみ可能です。</p>
-      <button type="button" class="secondary-button" style="width:100%" data-action="navigate" data-view="masters">マスタを確認</button>
-    </div>
+    ${
+      member?.role === "admin"
+        ? `<div class="card">
+            <div class="card-header"><div><h2>武将・戦法マスタ</h2><small>戦報の読み取りの補正辞書</small></div></div>
+            <p class="muted">戦報画像から読み取った名称を、登録済みの正しい武将名・戦法名に直すときに使います。</p>
+            <button type="button" class="secondary-button" style="width:100%" data-action="navigate" data-view="masters">マスタを確認</button>
+          </div>`
+        : ""
+    }
 
     ${
       member?.role === "admin" && adminData
         ? `<div class="card form-stack season-reset-card">
             <div class="card-header"><div><h2>シーズン切替</h2><small>管理者限定・過去データは削除しません</small></div></div>
-            <div class="notice info">現在シーズンの記録は履歴として残したまま、新しいシーズンを空の状態から開始します。敵一覧と諜報は個別に切り替えられます。</div>
-            <div class="season-reset-grid">
+            <div class="notice info">現在シーズンの記録は履歴として残したまま、新しいシーズンの敵一覧を空の状態から始めます。</div>
+            <div>
               <form class="season-reset-panel form-stack" data-form="reset-enemy-season">
                 <div><strong>敵一覧</strong><small>現在：${escapeHtml(adminData.settings.enemy_current_season ?? state.currentSeason ?? "未設定")}</small></div>
                 <label class="field"><span>次のシーズン名</span><input name="newSeason" maxlength="60" placeholder="例：PK2" required /></label>
                 <button type="submit" class="danger-button">敵一覧を新シーズンへ切替</button>
                 <p class="muted compact-note">現在シーズンの観測記録は残り、新シーズンの敵一覧だけ0件から始まります。</p>
-              </form>
-              <form class="season-reset-panel form-stack" data-form="reset-intel-season">
-                <div><strong>諜報</strong><small>現在：${escapeHtml(adminData.settings.intel_current_season ?? state.intelSeason ?? "未設定")}</small></div>
-                <label class="field"><span>次のシーズン名</span><input name="newSeason" maxlength="60" placeholder="例：PK2" required /></label>
-                <button type="submit" class="danger-button">諜報を新シーズンへ切替</button>
-                <p class="muted compact-note">ポイント・ランキング・フィード・称号を0から開始し、旧シーズン実績はDBに残します。</p>
               </form>
             </div>
           </div>
@@ -6632,30 +6629,9 @@ function renderSettingsBody() {
     ${
       member?.role === "admin" && adminData
         ? `<div class="card form-stack">
-            <div class="card-header"><div><h2>Discord連携・称号ロール</h2><small>${escapeHtml(state.intelSeason || "未設定")}用の設定</small></div></div>
+            <div class="card-header"><div><h2>Discord連携</h2><small>別の端末への引き継ぎに使います</small></div></div>
             ${!adminData.discordOAuthConfigured ? `<div class="notice warning">DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET が未設定です。</div>` : `<div class="notice success">Discord OAuth：設定済み</div>`}
-            ${!adminData.discordBotConfigured ? `<div class="notice warning">DISCORD_BOT_TOKEN が未設定のため、称号ロールの自動付与は行われません。</div>` : `<div class="notice success">Discord Bot：設定済み</div>`}
             <div class="discord-redirect-box"><span>Discord Developer PortalのRedirect URI</span><code>${escapeHtml(adminData.discordRedirectUri || "")}</code></div>
-            <form class="form-stack" data-form="discord-config">
-              <label class="field"><span>DiscordサーバーID</span><input name="guildId" inputmode="numeric" maxlength="30" value="${escapeAttr(adminData.discordConfig?.guild_id || "")}" placeholder="例：123456789012345678" /></label>
-              <details>
-                <summary>称号ロールIDを手動設定</summary>
-                <div class="details-body form-stack">
-                  <label class="field"><span>斥候</span><input name="roleScoutId" inputmode="numeric" value="${escapeAttr(adminData.discordConfig?.role_scout_id || "")}" /></label>
-                  <label class="field"><span>間者</span><input name="roleSpyId" inputmode="numeric" value="${escapeAttr(adminData.discordConfig?.role_spy_id || "")}" /></label>
-                  <label class="field"><span>忍頭</span><input name="roleNinjaHeadId" inputmode="numeric" value="${escapeAttr(adminData.discordConfig?.role_ninja_head_id || "")}" /></label>
-                  <label class="field"><span>御庭番</span><input name="roleOniwabanId" inputmode="numeric" value="${escapeAttr(adminData.discordConfig?.role_oniwaban_id || "")}" /></label>
-                  <label class="field"><span>諜報奉行</span><input name="roleIntelCommissionerId" inputmode="numeric" value="${escapeAttr(adminData.discordConfig?.role_intel_commissioner_id || "")}" /></label>
-                </div>
-              </details>
-              <button type="submit" class="secondary-button">Discord設定を保存</button>
-            </form>
-            <button type="button" class="primary-button" style="width:100%" data-action="create-discord-roles" ${adminData.discordBotConfigured ? "" : "disabled"}>称号ロールを自動作成</button>
-            <div class="title-threshold-note">
-              <span>今期の称号基準</span>
-              <div>${INTEL_TITLE_LEVELS.map((level) => `<b>${escapeHtml(level.label)} ${level.threshold}pt</b>`).join("")}</div>
-            </div>
-            <p class="muted" style="margin:0">諜報を新シーズンへ切り替えると、現在のDiscordサーバーID・称号ロールIDを引き継ぎ、0ptの状態へ同期します。必要な場合だけここで設定を変更してください。Botの「ロールの管理」権限と、Botロールが称号ロールより上にあることが必要です。</p>
           </div>`
         : ""
     }
