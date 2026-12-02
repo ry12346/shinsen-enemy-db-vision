@@ -486,8 +486,15 @@ export function parseTrait(effectText) {
   const text = normalizeDesc(effectText);
   const out = [];
   if (/ターン目|の場合|確率|毎ターン/.test(text)) return out; // 条件付きは対象外
-  for (const m of text.matchAll(/(武勇|知略|統率|速度)\+([\d.]+)(%)?/g)) {
+  // 「武勇+2.5%」「知略が2.5%上昇」
+  for (const m of text.matchAll(/(武勇|知略|統率|速度)(?:\+|が\s*)([\d.]+)(%)?(?:\s*(?:上昇|増加))?/g)) {
     out.push({ t: "stat", stat: STAT_NAMES[m[1]], value: Number(m[2]), pct: Boolean(m[3]) });
+  }
+  // 「与ダメージが1.6%増加」（「与ダメージ+1.6%」は下で読む）
+  for (const m of text.matchAll(/(兵刃|計略)?(与ダメージ|被ダメージ)が\s*([\d.]+)%\s*(増加|上昇|低下|減少)/g)) {
+    const kind = m[2] === "与ダメージ" ? "Dealt" : "Taken";
+    const mod = (m[1] === "兵刃" ? "phys" : m[1] === "計略" ? "strat" : "dmg") + kind;
+    out.push({ t: "mod", mod, value: ((/低下|減少/.test(m[4]) ? -1 : 1) * Number(m[3])) / 100 });
   }
   for (const m of text.matchAll(/(兵刃|計略)?(与ダメージ|被ダメージ)([+\-−])([\d.]+)%/g)) {
     const kind = m[2] === "与ダメージ" ? "Dealt" : "Taken";
@@ -499,8 +506,9 @@ export function parseTrait(effectText) {
     const mod = m[1] === "会心ダメージ率" ? "critDmg" : m[1] === "会心率" ? "crit" : "critS";
     out.push({ t: "mod", mod, value: Number(m[2]) / 100 });
   }
-  for (const m of text.matchAll(/部隊の(足軽|騎兵|弓兵|鉄砲|兵器)レベル\+(\d+)/g)) {
-    out.push({ t: "troopLevel", troop: m[1], value: Number(m[2]) });
+  // 「部隊の足軽レベル+2」「部隊の足軽・弓兵レベル+2」「部隊の足軽レベルが2増加」
+  for (const m of text.matchAll(/部隊の((?:足軽|騎兵|弓兵|鉄砲|兵器)(?:[・と](?:足軽|騎兵|弓兵|鉄砲|兵器))*)レベル(?:が)?\s*\+?\s*(\d+)/g)) {
+    for (const troop of m[1].split(/[・と]/)) out.push({ t: "troopLevel", troop, value: Number(m[2]) });
   }
   return out;
 }
@@ -542,18 +550,25 @@ export function buildUnit(data, member, side, slot, team) {
 
   const notes = [];
   const traitEffects = [];
+  // 兵種レベルの加算は、凸で解放される特性（槍術Ⅱなど）から。兵種ボーナス（troopBonus）は同じ特性を
+  // まとめた値なので重ねて足さない。特性に兵種レベルの記述が無い武将だけ troopBonus を使う。
   let troopLevelBonus = 0;
+  let traitHasTroopLevel = false;
   for (const trait of hero?.traits ?? []) {
     const need = DUPE_TRAIT_RANKS[trait.rank] ?? 0;
+    const effects = parseTrait(trait.effect);
+    if (effects.some((e) => e.t === "troopLevel")) traitHasTroopLevel = true;
     if (dupe < need) continue;
-    for (const e of parseTrait(trait.effect)) {
+    for (const e of effects) {
       if (e.t === "troopLevel") {
-        if (e.troop === team?.troopType) troopLevelBonus += e.value;
+        if (e.troop === team?.troopType) troopLevelBonus = Math.max(troopLevelBonus, e.value);
       } else traitEffects.push({ ...e, source: trait.name });
     }
   }
-  for (const b of hero?.troopBonus ?? []) {
-    if (b.troop === team?.troopType) troopLevelBonus += Number(String(b.value).replace(/[^\d.-]/g, "")) || 0;
+  if (!traitHasTroopLevel) {
+    for (const b of hero?.troopBonus ?? []) {
+      if (b.troop === team?.troopType) troopLevelBonus = Math.max(troopLevelBonus, Number(String(b.value).replace(/[^\d.-]/g, "")) || 0);
+    }
   }
 
   const skills = [];
