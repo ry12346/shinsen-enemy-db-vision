@@ -4,7 +4,9 @@
 // 手順も研究所に合わせる：
 //   Tier測定  … tier0・tier05 のテンプレそれぞれと300戦（100戦ずつ）、兵種相性あり、結果をまとめて T0〜T3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
-//   土地模擬  … 守備軍は陣営・家門連携と兵舎Lvが0、戦闘中の凸ボーナスなし
+//   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは3人の特性の分だけ、戦闘中の凸ボーナスなし
+//   兵種Lv    … 入力は部隊の兵種Lv（上限10、兵種大将の特性がある武将がいれば11）。研究所へは「兵種Lv−特性」を兵舎Lvとして渡す
+//   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （研究所のテンプレの「行動順」と同じく、相手を1だけ上回る分を振る）
 import * as RI from "./ri/ri-core.js?v=2.7.0";
@@ -24,13 +26,25 @@ const TIER_RUNS = 300; // 研究所と同じ（1テンプレあたり）
 const TIER_CHUNK = 100;
 const TIER_TEMPLATE_TIERS = new Set(["tier0", "tier05"]);
 const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
+// 勢力属性バフ：Lv → 上昇率（%）
+const FACTION_BUFF = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0];
+// 家門属性バフ：Lv → 上昇率（%）（研究所と同じ）
+const CLAN_BUFF = [0, 1, 2, 3];
+const factionLvFromPercent = (percent) => {
+  let lv = 0;
+  FACTION_BUFF.forEach((v, i) => {
+    if (v <= Number(percent) + 1e-9) lv = i;
+  });
+  return lv;
+};
+const pctText = (v, digits = 1) => `+${Number(v).toFixed(digits)}%`;
 
 function blankMember() {
   return { hero: "", level: 50, bt: 0, skills: ["", ""], troops: 10000, focus: "auto", speedOrder: "", bingxue: null, stats: null };
 }
 
 export function blankTeam(name = "") {
-  return { name, troopType: "騎兵", barracks: 5, faction: 7, clan: 3, members: [blankMember(), blankMember(), blankMember()] };
+  return { name, troopType: "騎兵", troopLv: 10, factionLv: 10, clan: 3, members: [blankMember(), blankMember(), blankMember()] };
 }
 
 function cloneTeam(team) {
@@ -42,10 +56,18 @@ function cloneTeam(team) {
   }
   t.troopType = TROOP_ALIAS[t.troopType] ?? t.troopType;
   if (!TROOPS.includes(t.troopType)) t.troopType = "騎兵";
-  for (const [key, max, def] of [["barracks", 10, 5], ["faction", 7, 7], ["clan", 3, 3]]) {
-    const v = Number(t[key]);
-    t[key] = Number.isFinite(v) ? Math.max(0, Math.min(max, Math.trunc(v))) : def;
-  }
+  const num = (v, min, max, def) => {
+    const n = Number(v);
+    return v != null && v !== "" && Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : def;
+  };
+  // 以前の保存（陣営連携Lv＝上昇率%、兵舎Lv）からの置き換え
+  if (t.factionLv == null && t.faction != null) t.factionLv = factionLvFromPercent(t.faction);
+  delete t.faction;
+  t.factionLv = num(t.factionLv, 0, 10, 10);
+  t.clan = num(t.clan, 0, 3, 3);
+  // 兵種Lv。未設定（以前の保存・土地守備軍）は兵舎Lv＋特性から計算する（武将の特性が要るので画面側で）
+  t.troopLv = num(t.troopLv, 1, 11, null);
+  t.barracks = num(t.barracks, 0, 10, null);
   return t;
 }
 
@@ -186,7 +208,7 @@ export function createSimulator(deps) {
 
   // 能力値（Lv50）。速度順を選んだ武将は、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ。
   // 研究所のテンプレの「行動順」（co）と同じく、後ろの武将から順に決め、相手を1だけ上回る分を振る。
-  // 戦闘中の速度の増減（戦法・兵学）は含めない。連携・兵種Lvの上昇は3人とも同じ割合なので順番は変わらない。
+  // 戦闘中の速度の増減（戦法・兵学）は含めない。属性バフ・兵種Lvの上昇は3人とも同じ割合なので順番は変わらない。
   function teamStats(team) {
     const rows = team.members.map((m, i) => {
       const hero = heroOf(m.hero);
@@ -271,11 +293,38 @@ export function createSimulator(deps) {
     return lineup;
   }
 
-  function toSettings(team, { land = false } = {}) {
+  // 兵種Lv：3人の特性（兵種大将など）の分が下限。上限は10、兵種大将の特性（上限+1）があれば11（研究所の Gl）
+  function troopInfo(team, lineup) {
+    const g = lineup.troopType ? RI.Gl(lineup)[lineup.troopType] : null;
+    const traits = g ? g.level : 0;
+    const cap = g ? Math.min(11, g.cap) : 10;
+    const want = team.troopLv ?? Math.min(traits + (team.barracks ?? 5), cap);
+    const level = Math.max(traits, Math.min(want, cap));
+    return { traits, cap, want, level, barracks: Math.max(0, level - traits) };
+  }
+
+  // 勢力属性バフ・家門属性バフは3人の勢力・家門がそろったときだけ（研究所の KS と同じ判定）
+  function linkMatch(lineup) {
+    const heroes = ROLES.map((r) => lineup[r]?.hero).filter(Boolean);
+    if (heroes.length !== 3) return { faction: "", clan: "" };
+    const f = heroes.map((h) => String(h.faction_jp || h.faction || "").normalize("NFKC").trim());
+    const c = heroes.map((h) => String(h.clan_jp || h.clan || "").normalize("NFKC").trim().replace(/家+$/, ""));
     return {
-      factionLinkLevel: land ? 0 : team.faction,
+      faction: f.every(Boolean) && new Set(f).size === 1 ? f[0] : "",
+      clan: c.every(Boolean) && new Set(c).size === 1 ? c[0] : "",
+    };
+  }
+
+  function toSettings(team, { land = false } = {}) {
+    const troop = troopInfo(team, toLineup(team));
+    const factionPercent = FACTION_BUFF[team.factionLv] ?? 0;
+    const clanPercent = CLAN_BUFF[team.clan] ?? 0;
+    return {
+      factionLinkLevel: land ? 0 : Math.round(factionPercent),
+      factionLinkPercent: land ? 0 : factionPercent,
       clanLinkLevel: land ? 0 : team.clan,
-      barracksLevel: land ? 0 : team.barracks,
+      clanLinkPercent: land ? 0 : clanPercent,
+      barracksLevel: land ? 0 : troop.barracks,
       roles: Object.fromEntries(ROLES.map((role, i) => [role, {
         level: Math.max(1, Math.min(50, Number(team.members[i].level) || 50)),
         troops: Math.max(1, Math.min(10000, Number(team.members[i].troops) || 10000)),
@@ -314,8 +363,12 @@ export function createSimulator(deps) {
       };
       if (extra.roles?.[role]?.level) team.members[i].level = extra.roles[role].level;
     });
-    if (extra.barracksLevel != null) team.barracks = extra.barracksLevel;
-    if (extra.factionLinkLevel != null) team.faction = extra.factionLinkLevel;
+    // 土地守備軍など：兵種Lvは兵舎Lv＋特性から計算する
+    if (extra.barracksLevel != null) {
+      team.barracks = extra.barracksLevel;
+      team.troopLv = null;
+    }
+    if (extra.factionLinkLevel != null) team.factionLv = factionLvFromPercent(extra.factionLinkLevel);
     if (extra.clanLinkLevel != null) team.clan = extra.clanLinkLevel;
     return cloneTeam(team);
   }
@@ -396,7 +449,7 @@ export function createSimulator(deps) {
     return { lineup, settings };
   }
 
-  // 研究所の pt / mt：守備軍の条件（武将ごとのレベル・兵力）。連携と兵舎Lvは0
+  // 研究所の pt / mt：守備軍の条件（武将ごとのレベル・兵力）。勢力・家門属性バフなし、兵舎Lv0（兵種Lvは特性の分だけ）
   function landSettings(conditions) {
     const clamp = (v, min, max, def) => {
       const n = Number(v);
@@ -550,8 +603,10 @@ export function createSimulator(deps) {
     const team = sim.teams[side];
     const computed = teamStats(team);
     const lineup = toLineup(team, computed);
-    const barracks = tier ? RI.IG().barracksLevel : team.barracks;
-    const troopLevel = lineup.main?.hero ? RI.ql(lineup, [], barracks) : null;
+    const troop = troopInfo(team, lineup);
+    const tierTroopLevel = RI.ql(lineup, [], RI.IG().barracksLevel);
+    const hasHero = ROLES.some((r) => lineup[r]?.hero);
+    const match = linkMatch(lineup);
     const slot = (m, i) => {
       const hero = heroOf(m.hero);
       const unique = hero ? label(skillOf(hero.unique_skill)) || hero.unique_skill || "" : "";
@@ -588,12 +643,12 @@ export function createSimulator(deps) {
       ${sources}
       <div class="sim-row4">
         <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOPS.map((t) => `<option value="${t}" ${team.troopType === t ? "selected" : ""}>${troopLabel(t)}</option>`).join("")}</select></label>
-        ${land || tier ? "" : `<label class="field"><span class="field-label">兵舎Lv</span><input data-sim-field="${side}.team.barracks" type="number" min="0" max="10" inputmode="numeric" value="${escapeAttr(team.barracks)}" /></label>
-        <label class="field"><span class="field-label">陣営連携Lv</span><input data-sim-field="${side}.team.faction" type="number" min="0" max="7" inputmode="numeric" value="${escapeAttr(team.faction)}" /></label>
-        <label class="field"><span class="field-label">家門連携Lv</span><input data-sim-field="${side}.team.clan" type="number" min="0" max="3" inputmode="numeric" value="${escapeAttr(team.clan)}" /></label>`}
+        ${land || tier ? "" : `<label class="field"><span class="field-label">兵種Lv</span><select data-sim-field="${side}.team.troopLv">${Array.from({ length: troop.cap }, (_, k) => k + 1).map((n) => `<option value="${n}" ${Math.min(troop.want, troop.cap) === n ? "selected" : ""}>Lv${n}</option>`).join("")}</select></label>
+        <label class="field"><span class="field-label">勢力属性バフLv</span><select data-sim-field="${side}.team.factionLv">${FACTION_BUFF.map((v, n) => `<option value="${n}" ${team.factionLv === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v)}` : "なし"}</option>`).join("")}</select></label>
+        <label class="field"><span class="field-label">家門属性バフLv</span><select data-sim-field="${side}.team.clan">${CLAN_BUFF.map((v, n) => `<option value="${n}" ${team.clan === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v, 0)}` : "なし"}</option>`).join("")}</select></label>`}
       </div>
-      ${tier ? `<p class="muted sim-troop-note">Tier測定は研究所と同じく、両軍とも兵舎Lv${RI.IG().barracksLevel}・陣営連携Lv${RI.IG().factionLinkLevel}・家門連携Lv${RI.IG().clanLinkLevel}で測ります。</p>` : ""}
-      ${troopLevel != null && !land ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troopLevel}（兵舎Lv${barracks}＋3人の特性、上限10）</p>` : ""}
+      ${tier ? `<p class="muted sim-troop-note">Tier測定は研究所と同じく、両軍とも兵種Lvは「3人の特性＋5」、勢力属性バフLv10（${pctText(FACTION_BUFF[10])}）・家門属性バフLv3（${pctText(CLAN_BUFF[3], 0)}）で測ります。${hasHero ? `この編成の兵種Lvは${tierTroopLevel}です。` : ""}</p>` : ""}
+      ${hasHero && !land && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}${troop.want < troop.traits ? `・3人の特性だけでLv${troop.traits}になります` : ""}${troop.want > troop.cap ? `・Lv${troop.want}には兵種大将の特性（兵種と凸の条件）が必要なので、Lv${troop.cap}で計算します` : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[team.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[team.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}</p>` : ""}
       ${orderLine}
       ${notes}
       <div class="sim-slots">${team.members.map(slot).join("")}</div>
@@ -627,6 +682,7 @@ export function createSimulator(deps) {
   function formationToTeam(f) {
     const team = blankTeam(f.name || "");
     team.troopType = TROOP_FROM_APP[f.troopType] || "騎兵";
+    if (Number(f.troopLevel) >= 1) team.troopLv = Number(f.troopLevel);
     [1, 2, 3].forEach((slot, i) => {
       const m = (f.members ?? []).find((x) => Number(x.slot) === slot) ?? {};
       // 凸は所持武将の凸数（マイ編成の dupeCount）
@@ -738,7 +794,7 @@ export function createSimulator(deps) {
     }
     return `
       <div class="card">
-        <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は連携・兵舎Lvなしで計算します</small></div></div>
+        <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは3人の特性の分だけで計算します</small></div></div>
         ${sorted.length
           ? `<label class="field"><span class="field-label">守備軍</span><select data-action-change="sim-land-select"><option value="">選んでください</option>${sorted
               .map((l) => `<option value="${escapeAttr(l.id)}" ${String(l.id) === String(sim.landId) ? "selected" : ""}>土地Lv${l.land_level}：${escapeHtml(l.name)}</option>`)
@@ -918,7 +974,7 @@ export function createSimulator(deps) {
     if (!team) return false;
     if (index === "team") {
       if (key === "troopType") team.troopType = target.value;
-      else if (["barracks", "faction", "clan"].includes(key)) team[key] = Number(target.value) || 0;
+      else if (["troopLv", "factionLv", "clan"].includes(key)) team[key] = Number(target.value) || 0;
       Object.assign(team, cloneTeam(team));
     } else {
       const m = team.members[Number(index)];
@@ -969,7 +1025,7 @@ export function createSimulator(deps) {
     }
     if (target.dataset.simField) {
       handleField(target);
-      if (/\.(hero|skill0|skill1|bt|focus|speedOrder|troopType|barracks|faction|clan)$/.test(target.dataset.simField)) {
+      if (/\.(hero|skill0|skill1|bt|focus|speedOrder|troopType|troopLv|factionLv|clan)$/.test(target.dataset.simField)) {
         const y = window.scrollY;
         renderBody();
         window.scrollTo({ top: y });
@@ -1113,6 +1169,7 @@ export function createSimulator(deps) {
     const summary = observation?.report_summary ?? {};
     const team = blankTeam("敵部隊");
     team.troopType = TROOP_FROM_APP[summary.troopType] || "騎兵";
+    if (Number(summary.troopLevel) >= 1) team.troopLv = Number(summary.troopLevel);
     [1, 2, 3].forEach((slot, i) => {
       const row = rows.find((r) => Number(r.slot) === slot) ?? {};
       team.members[i] = {

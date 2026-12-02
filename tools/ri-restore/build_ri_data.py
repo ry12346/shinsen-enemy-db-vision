@@ -231,7 +231,29 @@ def as_template_literal(obj):
     return text.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
 
 
+# ------------------------------------------------------------------ 作戦室向けの変更（計算部分）
+# 勢力属性バフはゲームでは Lv1〜10 で +0.5%〜+7.0%。研究所は Lv（=%）を整数に丸めるので、
+# 上昇率をそのまま渡せるようにする（factionLinkPercent / clanLinkPercent。渡さなければ研究所のまま）。
+# 戦闘ログの名前もゲームの表記（勢力属性バフ・家門属性バフ）にする。
+CORE_PATCHES = [
+    ("s=$y(Math.round(n.factionLinkLevel??7),0,7)",
+     "s=n.factionLinkPercent!=null?$y(Number(n.factionLinkPercent)||0,0,7):$y(Math.round(n.factionLinkLevel??7),0,7)"),
+    ("c=$y(Math.round(n.clanLinkLevel??3),0,3)",
+     "c=n.clanLinkPercent!=null?$y(Number(n.clanLinkPercent)||0,0,3):$y(Math.round(n.clanLinkLevel??3),0,3)"),
+    ("name:`連携－陣営バフ`", "name:`勢力属性バフ`"),
+    ("name:`連携－家門バフ`", "name:`家門属性バフ`"),
+]
+
+
+def patch_core(text):
+    for old, new in CORE_PATCHES:
+        assert text.count(old) == 1, f"patch target not found: {old}"
+        text = text.replace(old, new)
+    return text
+
+
 core = core[:start] + as_template_literal(ri_skills) + core[end:]
+core = patch_core(core)
 fa = re.search(r"var Fa=\{.*?\};\n", core, re.S)
 assert fa, "Fa not found"
 core = core[:fa.start()] + "var Fa=JSON.parse(`" + as_template_literal(growth) + "`);\n" + core[fa.end():]

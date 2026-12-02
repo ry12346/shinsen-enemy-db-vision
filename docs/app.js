@@ -3,6 +3,8 @@ import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueTe
 
 const APP_VERSION = "2.7.0";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
+// 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
+const TROOP_LEVEL_MAX = 11;
 const FORMATION_CONSULTATION_DRAFT_PREFIX = "shinsen-formation-consultation-draft-v1:";
 // 提供された日本版ゲーム設定（2026-09-23）を元にした効果分類273件。真戦データ帳と同じ分類を使用。
 // 兵略は兵刃・計略の双方へまとめる。操作時の追加通信は不要。
@@ -1334,17 +1336,18 @@ function reviewUpload() {
 }
 
 function navHtml(active) {
+  // 戦報登録（v2.5.0）・使用状況（v2.7.0）は管理者だけ
+  const admin = state.member?.role === "admin";
   const items = [
     ["enemies", "⌕", "敵一覧"],
-    // 戦報の画像取り込みは管理者だけ（v2.5.0）
-    ...(state.member?.role === "admin" ? [["upload", "＋", "戦報登録"]] : []),
+    ...(admin ? [["upload", "＋", "戦報登録"]] : []),
     ["sim", "⚔", "模擬戦"],
     ["formations", "◇", "編成"],
-    ["usage", "▥", "使用状況"],
+    ...(admin ? [["usage", "▥", "使用状況"]] : []),
     ["settings", "⚙", "設定"],
   ];
   return `
-    <nav class="bottom-nav" aria-label="主要メニュー">
+    <nav class="bottom-nav" aria-label="主要メニュー" style="--nav-count:${items.length}">
       ${items
         .map(
           ([view, icon, label]) => `
@@ -1608,7 +1611,7 @@ function observationTroopText(observation) {
   const level = rawLevel === null || rawLevel === undefined || rawLevel === "" ? null : Number(rawLevel);
   if (!rawType && level == null) return "";
   const type = troopTypeLabel(rawType);
-  const levelText = Number.isFinite(level) && level >= 1 && level <= 10 ? ` Lv${Math.trunc(level)}` : "";
+  const levelText = Number.isFinite(level) && level >= 1 && level <= TROOP_LEVEL_MAX ? ` Lv${Math.trunc(level)}` : "";
   return `${type}${levelText}`;
 }
 
@@ -1912,7 +1915,7 @@ function renderObservationEdit() {
           <div class="card-header"><div><h2>部隊情報</h2><small>兵種と兵種Lv</small></div></div>
           <div class="form-grid-2">
             <label class="field"><span>兵種</span><select data-edit-path="troopType">${troopTypeOptions(draft.troopType)}</select></label>
-            <label class="field"><span>兵種Lv</span><input type="number" inputmode="numeric" min="1" max="10" data-edit-path="troopLevel" value="${escapeAttr(draft.troopLevel ?? "")}" placeholder="例 8" /></label>
+            <label class="field"><span>兵種Lv</span><input type="number" inputmode="numeric" min="1" max="11" data-edit-path="troopLevel" value="${escapeAttr(draft.troopLevel ?? "")}" placeholder="例 8" /></label>
           </div>
         </div>
 
@@ -2897,7 +2900,7 @@ function renderReview() {
             </label>
             <label class="field">
               <span>兵種Lv<span class="confidence-dot ${confidenceClass(draft.troopConfidence?.level)}"></span></span>
-              <input type="number" inputmode="numeric" min="1" max="10" data-draft-path="troopLevel" value="${escapeAttr(draft.troopLevel ?? "")}" placeholder="例 8" />
+              <input type="number" inputmode="numeric" min="1" max="11" data-draft-path="troopLevel" value="${escapeAttr(draft.troopLevel ?? "")}" placeholder="例 8" />
             </label>
           </div>
         </div>
@@ -6215,7 +6218,7 @@ function renderFormationEditor() {
                 <option value="">未設定</option>
                 ${[["infantry","足軽"],["siege","兵器"],["cavalry","馬"],["bow","弓"],["gun","鉄砲"]].map(([value,label]) => `<option value="${value}" ${draft.troopType === value ? "selected" : ""}>${label}</option>`).join("")}
               </select></label>
-              <label class="field"><span>兵種Lv</span><select name="troopLevel" data-formation-path="troopLevel"><option value="">未設定</option>${Array.from({length:10},(_,i)=>i+1).map((lv)=>`<option value="${lv}" ${Number(draft.troopLevel)===lv?"selected":""}>Lv${lv}</option>`).join("")}</select></label>
+              <label class="field"><span>兵種Lv</span><select name="troopLevel" data-formation-path="troopLevel"><option value="">未設定</option>${Array.from({length:TROOP_LEVEL_MAX},(_,i)=>i+1).map((lv)=>`<option value="${lv}" ${Number(draft.troopLevel)===lv?"selected":""}>Lv${lv}${lv>10?"（兵種大将）":""}</option>`).join("")}</select></label>
             </div>
           </div>
           ${formationTagEditorHtml(draft)}
