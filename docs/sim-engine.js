@@ -16,7 +16,11 @@ export const SIM_CONSTANTS = {
   healTroop: 2.5, // 回復：係数 × √兵力
   healAttr: 1.2, // 回復：知略（または武勇）× 係数
   critMultiplier: 1.5, // 会心・奇策のダメージ倍率
-  troopLevelStat: 0.01, // 兵種レベル1につき武勇・知略・統率 +1%
+  // 部隊の兵種Lv＝基礎（既定5）＋3人の特性（槍術Ⅱなど）の合計。上限は10（＋「レベル上限+N」の特性）。
+  // 研究所（真戦シミュレーター）と同じ決め方。戦報の部隊表示も「全員0なら5」「1+3+2なら上限の10」になる。
+  troopLevelStat: 0.02, // 兵種Lv1につき武勇・知略・統率 +2%
+  baseTroopLevel: 5,
+  troopLevelCap: 10,
   pointsPerTenLevels: 10, // 10レベルごとの振り分けポイント
   pointsPerDupe: 10, // 凸1回ごとの振り分けポイント
   defaultTroops: 10000,
@@ -508,7 +512,8 @@ export function parseTrait(effectText) {
   }
   // 「部隊の足軽レベル+2」「部隊の足軽・弓兵レベル+2」「部隊の足軽レベルが2増加」
   for (const m of text.matchAll(/部隊の((?:足軽|騎兵|弓兵|鉄砲|兵器)(?:[・と](?:足軽|騎兵|弓兵|鉄砲|兵器))*)レベル(?:が)?\s*\+?\s*(\d+)/g)) {
-    for (const troop of m[1].split(/[・と]/)) out.push({ t: "troopLevel", troop, value: Number(m[2]) });
+    const cap = text.slice(m.index).match(/レベル上限(?:が)?\s*\+?\s*(\d+)/);
+    for (const troop of m[1].split(/[・と]/)) out.push({ t: "troopLevel", troop, value: Number(m[2]), cap: cap ? Number(cap[1]) : 0 });
   }
   return out;
 }
@@ -552,22 +557,19 @@ export function buildUnit(data, member, side, slot, team) {
   const traitEffects = [];
   // 兵種レベルの加算は、凸で解放される特性（槍術Ⅱなど）から。兵種ボーナス（troopBonus）は同じ特性を
   // まとめた値なので重ねて足さない。特性に兵種レベルの記述が無い武将だけ troopBonus を使う。
+  // この武将が部隊の兵種Lvに足す値（解放済みの特性の合計）と、上限の上乗せ
   let troopLevelBonus = 0;
-  let traitHasTroopLevel = false;
+  let troopLevelCapBonus = 0;
   for (const trait of hero?.traits ?? []) {
     const need = DUPE_TRAIT_RANKS[trait.rank] ?? 0;
-    const effects = parseTrait(trait.effect);
-    if (effects.some((e) => e.t === "troopLevel")) traitHasTroopLevel = true;
     if (dupe < need) continue;
-    for (const e of effects) {
+    for (const e of parseTrait(trait.effect)) {
       if (e.t === "troopLevel") {
-        if (e.troop === team?.troopType) troopLevelBonus = Math.max(troopLevelBonus, e.value);
+        if (e.troop === team?.troopType) {
+          troopLevelBonus += e.value;
+          troopLevelCapBonus += e.cap || 0;
+        }
       } else traitEffects.push({ ...e, source: trait.name });
-    }
-  }
-  if (!traitHasTroopLevel) {
-    for (const b of hero?.troopBonus ?? []) {
-      if (b.troop === team?.troopType) troopLevelBonus = Math.max(troopLevelBonus, Number(String(b.value).replace(/[^\d.-]/g, "")) || 0);
     }
   }
 
@@ -598,7 +600,9 @@ export function buildUnit(data, member, side, slot, team) {
     level,
     dupe,
     base,
-    troopLevel: clampInt((team?.troopLevel ?? 0) + troopLevelBonus, 0, 15),
+    troopLevel: 0, // 部隊全体の値。simulateBattle で3人分を合計して入れる
+    troopLevelBonus,
+    troopLevelCapBonus,
     troops: maxTroops,
     maxTroops,
     wounded: 0,
@@ -617,6 +621,17 @@ export function buildUnit(data, member, side, slot, team) {
 }
 
 const STAT_KEYS = new Set(["bu", "chi", "tou", "spd"]);
+
+// 部隊の兵種Lv。戦報や観測から部隊の値（troopLevelTotal）が分かっていればそれを使い、
+// なければ「基礎（team.troopLevel、既定5）＋3人の特性の合計」を上限で切る。
+export function armyTroopLevel(team, units) {
+  const capBonus = units.reduce((sum, u) => sum + (u.troopLevelCapBonus || 0), 0);
+  const cap = SIM_CONSTANTS.troopLevelCap + capBonus;
+  if (team?.troopLevelTotal != null && team.troopLevelTotal !== "") return clampInt(team.troopLevelTotal, 0, cap);
+  const base = team?.troopLevel == null || team.troopLevel === "" ? SIM_CONSTANTS.baseTroopLevel : Number(team.troopLevel);
+  const traits = units.reduce((sum, u) => sum + (u.troopLevelBonus || 0), 0);
+  return clampInt(base + traits, 0, cap);
+}
 
 function clampInt(value, min, max) {
   const n = Math.trunc(Number(value));
@@ -668,6 +683,11 @@ export function simulateBattle(data, teamA, teamB, options = {}) {
     ...teamB.members.slice(0, 3).map((m, i) => buildUnit(data, m, "B", i, teamB)),
   ].filter((u) => u.maxTroops > 0);
   const sideUnits = (side) => units.filter((u) => u.side === side);
+  const troopLevels = {};
+  for (const [side, team] of [["A", teamA], ["B", teamB]]) {
+    troopLevels[side] = armyTroopLevel(team, sideUnits(side));
+    for (const u of sideUnits(side)) u.troopLevel = troopLevels[side];
+  }
   const enemiesOf = (u) => units.filter((x) => x.side !== u.side && alive(x));
   const alliesOf = (u) => units.filter((x) => x.side === u.side && alive(x));
   let turn = 0;
@@ -974,6 +994,7 @@ export function simulateBattle(data, teamA, teamB, options = {}) {
   };
   return {
     winner,
+    troopLevels,
     turns: Math.min(turn, SIM_CONSTANTS.maxTurns + 1) - 1,
     A: summary("A"),
     B: summary("B"),

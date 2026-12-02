@@ -5,6 +5,8 @@ import {
   prepareData,
   simulateBattle,
   simulateMany,
+  buildUnit,
+  armyTroopLevel,
   tierScore,
   describeParsedSkill,
 } from "./sim-engine.js?v=2.5.0";
@@ -21,7 +23,7 @@ function blankMember() {
 }
 
 export function blankTeam(name = "") {
-  return { name, troopType: "騎兵", troopLevel: 10, members: [blankMember(), blankMember(), blankMember()] };
+  return { name, troopType: "騎兵", troopLevel: 5, troopLevelTotal: null, members: [blankMember(), blankMember(), blankMember()] };
 }
 
 function cloneTeam(team) {
@@ -29,7 +31,8 @@ function cloneTeam(team) {
   t.members = [0, 1, 2].map((i) => ({ ...blankMember(), ...(t.members?.[i] ?? {}) }));
   for (const m of t.members) m.skills = [m.skills?.[0] ?? "", m.skills?.[1] ?? ""];
   if (!TROOP_NAMES.includes(t.troopType)) t.troopType = "騎兵";
-  t.troopLevel = Math.max(0, Math.min(10, Number(t.troopLevel ?? 10) || 0));
+  t.troopLevel = Math.max(0, Math.min(10, Number(t.troopLevel ?? 5) || 0));
+  t.troopLevelTotal = t.troopLevelTotal == null || t.troopLevelTotal === "" ? null : Math.max(0, Math.min(15, Number(t.troopLevelTotal) || 0));
   return t;
 }
 
@@ -132,7 +135,7 @@ export function createSimulator(deps) {
         name: f.名前 || teamLabel({ members }),
         tier: "",
         note: sources.get(f.出典)?.シーズン ?? "",
-        team: cloneTeam({ name: f.名前, troopType: troopFromName(`${f.名前}${f.備考 ?? ""}`), troopLevel: 10, members }),
+        team: cloneTeam({ name: f.名前, troopType: troopFromName(`${f.名前}${f.備考 ?? ""}`), troopLevel: 5, members }),
       });
     }
     return list;
@@ -258,10 +261,22 @@ export function createSimulator(deps) {
       ${sources}
       <div class="sim-row2">
         <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOP_NAMES.map((t) => `<option ${team.troopType === t ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label class="field"><span class="field-label">兵種Lv</span><input data-sim-field="${side}.team.troopLevel" type="number" min="0" max="10" inputmode="numeric" value="${escapeAttr(team.troopLevel)}" /></label>
+        <label class="field"><span class="field-label">基礎の兵種Lv</span><input data-sim-field="${side}.team.troopLevel" type="number" min="0" max="10" inputmode="numeric" value="${escapeAttr(team.troopLevel)}" /></label>
+      </div>
+      <p class="muted sim-troop-note">部隊の兵種Lv ${armyLevelText(team)}${team.troopLevelTotal != null ? `（戦報・編成の値 ${team.troopLevelTotal} を使用 <button type="button" class="link-button" data-action="sim-clear-total" data-side="${side}">計算に戻す</button>）` : ""}</p>
+      <div>
       </div>
       <div class="sim-slots">${team.members.map(slot).join("")}</div>
     </div>`;
+  }
+
+  // 「基礎5＋特性2＝7」のような説明
+  function armyLevelText(team) {
+    const units = team.members.map((m, i) => buildUnit(sim.data, m, "X", i, team));
+    const level = armyTroopLevel(team, units);
+    const traits = units.reduce((sum, u) => sum + (u.troopLevelBonus || 0), 0);
+    if (team.troopLevelTotal != null) return `${level}`;
+    return `${level}（基礎${team.troopLevel}＋特性${traits}${level < team.troopLevel + traits ? "、上限で切り捨て" : ""}）`;
   }
 
   function sourceSelectHtml(side, options, label) {
@@ -290,7 +305,8 @@ export function createSimulator(deps) {
       const m = (f.members ?? []).find((x) => Number(x.slot) === slot) ?? {};
       return { ...blankMember(), hero: m.generalName || "", skills: [m.tactic1Name || "", m.tactic2Name || ""] };
     });
-    return cloneTeam({ name: f.name, troopType: TROOP_FROM_APP[f.troopType] || f.troopType || "騎兵", troopLevel: Number(f.troopLevel) || 10, members });
+    const total = f.troopLevel === "" || f.troopLevel == null ? null : Number(f.troopLevel);
+    return cloneTeam({ name: f.name, troopType: TROOP_FROM_APP[f.troopType] || f.troopType || "騎兵", troopLevel: 5, troopLevelTotal: Number.isFinite(total) ? total : null, members });
   }
 
   function loadSource(side, value) {
@@ -336,7 +352,7 @@ export function createSimulator(deps) {
         byTurn.get(line.turn).push(line);
       }
       parts.push(`<div class="card sim-result">
-        <div class="card-header"><div><h2>1戦の結果 <span class="badge ${cls}">${outcome}</span></h2><small>${result.turns}ターン・残兵 ${labels[0]} ${result.A.left.toLocaleString()} ／ ${labels[1]} ${result.B.left.toLocaleString()}</small></div></div>
+        <div class="card-header"><div><h2>1戦の結果 <span class="badge ${cls}">${outcome}</span></h2><small>${result.turns}ターン・残兵 ${labels[0]} ${result.A.left.toLocaleString()} ／ ${labels[1]} ${result.B.left.toLocaleString()}・兵種Lv ${labels[0]} ${result.troopLevels?.A ?? "-"} ／ ${labels[1]} ${result.troopLevels?.B ?? "-"}</small></div></div>
         ${notes.length ? `<div class="notice warning">${notes.map(escapeHtml).join("<br>")}</div>` : ""}
         <div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>残兵</th><th>与ダメ</th><th>回復</th><th>戦闘中の属性</th></tr></thead><tbody>${result.units.map(unitRow).join("")}</tbody></table></div>
         <div class="sim-log">${[...byTurn.entries()]
@@ -537,7 +553,10 @@ export function createSimulator(deps) {
     if (!team) return false;
     if (index === "team") {
       if (key === "troopType") team.troopType = target.value;
-      if (key === "troopLevel") team.troopLevel = Math.max(0, Math.min(10, Number(target.value) || 0));
+      if (key === "troopLevel") {
+        team.troopLevel = Math.max(0, Math.min(10, Number(target.value) || 0));
+        team.troopLevelTotal = null;
+      }
     } else {
       const m = team.members[Number(index)];
       if (!m) return false;
@@ -586,6 +605,11 @@ export function createSimulator(deps) {
         renderBody();
       } else if (action === "sim-retry") {
         await render();
+      } else if (action === "sim-clear-total") {
+        const team = sim.teams[button.dataset.side];
+        if (team) team.troopLevelTotal = null;
+        persist();
+        renderBody();
       } else if (action === "sim-swap") {
         [sim.teams.A, sim.teams.B] = [sim.teams.B, sim.teams.A];
         sim.result = null;
@@ -687,7 +711,9 @@ export function createSimulator(deps) {
     sim.teams.B = cloneTeam({
       name: "敵部隊",
       troopType: TROOP_FROM_APP[summary.troopType] || summary.troopType || "騎兵",
-      troopLevel: Number(summary.troopLevel) || 10,
+      troopLevel: 5,
+      // 戦報に出ている部隊の兵種Lv（特性込みの値）をそのまま使う
+      troopLevelTotal: Number(summary.troopLevel) || null,
       members,
     });
     sim.tab = "mock";
