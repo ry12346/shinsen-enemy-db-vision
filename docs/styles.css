@@ -5308,3 +5308,32 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-troop-note { margin: 0 0 8px; font-size: .85rem; }
 /* 「信長真戦」を2行で入れるロゴ */
 .brand-mark.brand-text { font-size: 1.12rem; line-height: 1.12; letter-spacing: .08em; text-align: center; white-space: nowrap; }
+/* ---------------- v2.7.0 兵学（マイ編成・模擬戦）・速度順 ---------------- */
+.bingxue-editor { display: grid; gap: 8px; }
+.bingxue-row { display: grid; gap: 8px; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: end; }
+.bingxue-row select, .bingxue-minor select { width: 100%; min-width: 0; }
+.bingxue-minor-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .82rem; font-weight: 700; }
+.bingxue-minor-head small { font-weight: 400; color: var(--muted); }
+.bingxue-minor-head small.danger-text { color: #e98c8c; }
+.bingxue-minor-grid { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.bingxue-minor { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 6px; align-items: center; padding: 4px 4px 4px 8px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, .08); font-size: .8rem; }
+.bingxue-minor span { min-width: 0; overflow-wrap: anywhere; }
+.bingxue-minor.on { border-color: rgba(216, 179, 95, .55); background: rgba(207, 169, 86, .08); }
+.bingxue-minor select { min-height: 36px; padding-top: 4px; padding-bottom: 4px; }
+.bingxue-empty { margin: 0; font-size: .8rem; }
+.formation-bingxue { display: grid; gap: 8px; padding: 10px; border-radius: 10px; background: rgba(7, 13, 21, .3); border: 1px solid rgba(207, 169, 86, .15); }
+.formation-bingxue-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.formation-bingxue-head small { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+.formation-summary-bingxue { padding-left: 50px; color: #c9d3df; font-size: .72rem; overflow-wrap: anywhere; }
+.formation-summary-bingxue span { color: #d8bc76; margin-right: 6px; font-weight: 700; }
+.formation-history-bingxue { grid-column: 1 / -1; color: var(--muted); font-size: .66rem; overflow-wrap: anywhere; }
+.selected-general-main small + small { display: block; }
+.sim-bingxue { display: grid; gap: 4px; }
+.sim-bingxue-edit summary { cursor: pointer; font-size: .82rem; color: var(--muted); padding: 2px 0; }
+.sim-bingxue-edit[open] summary { margin-bottom: 6px; }
+.sim-tier-templates { margin-bottom: 10px; }
+.sim-tier-templates summary { cursor: pointer; font-size: .85rem; padding: 4px 0; }
+@media (max-width: 520px) {
+  .bingxue-row { grid-template-columns: 1fr; }
+  .formation-summary-bingxue { padding-left: 0; }
+}
