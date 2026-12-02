@@ -551,7 +551,8 @@ export function createSimulator(deps) {
       if (!byTurn.has(turn)) byTurn.set(turn, []);
       byTurn.get(turn).push(line);
     }
-    const unitRow = (u) => `<tr class="${u.side === "ally" ? "sim-a" : "sim-b"}"><td>${u.side === "ally" ? labels[0] : labels[1]}・${escapeHtml(u.roleLabel ?? "")}</td><td>${escapeHtml(u.name)}</td><td>${Math.max(0, Math.round(u.hp)).toLocaleString()} / ${Math.round(u.maxHp).toLocaleString()}</td><td class="muted">負傷${Math.round(u.wounded ?? 0).toLocaleString()}・戦死${Math.round(u.dead ?? 0).toLocaleString()}</td></tr>`;
+    // 研究所の計算では戦死した分だけ兵力の上限（maxHp）が下がるので、開始時の兵力は「上限＋戦死」
+    const unitRow = (u) => `<tr class="${u.side === "ally" ? "sim-a" : "sim-b"}"><td>${u.side === "ally" ? labels[0] : labels[1]}・${escapeHtml(u.roleLabel ?? "")}</td><td>${escapeHtml(u.name)}</td><td>${Math.max(0, Math.round(u.hp)).toLocaleString()} / ${Math.round((u.maxHp ?? 0) + (u.dead ?? 0)).toLocaleString()}</td><td class="muted">負傷${Math.round(u.wounded ?? 0).toLocaleString()}・戦死${Math.round(u.dead ?? 0).toLocaleString()}</td></tr>`;
     return `<div class="card sim-result">
       <div class="card-header"><div><h2>1戦の結果 <span class="badge ${cls}">${outcome}</span></h2><small>${s.turns}ターン・残兵 ${labels[0]} ${Math.round(s.allyHp).toLocaleString()} ／ ${labels[1]} ${Math.round(s.enemyHp).toLocaleString()}</small></div></div>
       <div class="table-scroll"><table class="sim-table"><tbody>${[...(result.ally ?? []), ...(result.enemy ?? [])].map(unitRow).join("")}</tbody></table></div>
