@@ -5348,3 +5348,443 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
   .bingxue-row { grid-template-columns: 1fr; }
   .formation-summary-bingxue { padding-left: 0; }
 }
+
+/* ==========================================================
+   v2.8.0 PCレイアウト
+   スマホ（幅1023px以下）の見た目は変えない。
+   幅1024px以上：左にメニュー、本文を広く使い、カードを複数列に並べる。
+   幅1360px以上：模擬戦は左に入力、右に操作と結果。
+   ========================================================== */
+.nav-brand,
+.nav-foot,
+.sim-side-empty {
+  display: none;
+}
+
+/* 文字だけのボタン（「検索をクリア」「破棄」「解除」など）。これまで基本の見た目がなく、ブラウザ標準の灰色のボタンになっていた */
+.text-button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #d8bc76;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* スマホでは包みの要素がないのと同じ並びにする */
+.sim-workspace,
+.sim-main,
+.sim-side,
+.formation-card-grid,
+.review-image-column,
+.review-form-column {
+  display: contents;
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --side-width: 200px;
+    --desk-max: 1360px;
+    --desk-header: 76px;
+  }
+
+  /* ---- 左のメニュー ---- */
+  .bottom-nav {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    transform: none;
+    width: var(--side-width);
+    height: 100dvh;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 18px 12px;
+    border: 0;
+    border-right: 1px solid rgba(213, 224, 240, .08);
+    border-radius: 0;
+    background: rgba(10, 16, 25, .97);
+    box-shadow: none;
+    overflow-y: auto;
+  }
+
+  .nav-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 6px 16px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid rgba(213, 224, 240, .08);
+  }
+
+  .nav-brand .brand-mark {
+    flex: none;
+    width: 42px;
+    height: 42px;
+    margin: 0;
+    border-radius: 12px;
+    font-size: .74rem;
+  }
+
+  .nav-brand-text {
+    display: grid;
+    gap: 1px;
+  }
+
+  .nav-brand-text strong {
+    font-size: 1.02rem;
+    letter-spacing: .08em;
+  }
+
+  .nav-brand-text small {
+    color: var(--muted);
+    font-size: .7rem;
+  }
+
+  .nav-button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 11px;
+    font-size: .9rem;
+    text-align: left;
+  }
+
+  .nav-button .nav-icon {
+    width: 22px;
+    text-align: center;
+    font-size: 1.1rem;
+  }
+
+  .nav-button:not(.active):hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, .045);
+  }
+
+  .nav-foot {
+    display: block;
+    margin-top: auto;
+    padding: 12px 8px 0;
+  }
+
+  /* ---- 本文 ---- */
+  .page-shell.has-nav {
+    width: auto;
+    margin: 0 0 0 var(--side-width);
+    padding: 0 clamp(20px, 2.6vw, 40px) 48px;
+  }
+
+  .page-shell.has-nav > :not(.bottom-nav) {
+    max-width: var(--desk-max);
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .page-shell.no-nav:not(.consultation-wide-shell) {
+    width: min(calc(100% - 48px), 1000px);
+    padding-bottom: 48px;
+  }
+
+  .page-header {
+    justify-content: flex-start;
+    min-height: var(--desk-header);
+    padding: 14px 4px 12px;
+  }
+
+  .page-header > :last-child {
+    margin-left: auto;
+  }
+
+  .page-shell.no-nav .page-header {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .page-shell.has-nav .page-header > .brand-mark,
+  .page-shell.has-nav .page-header > .role-pill {
+    display: none;
+  }
+
+  .page-header-title h1 {
+    font-size: 1.5rem;
+  }
+
+  .page-header-title small {
+    font-size: .8rem;
+  }
+
+  .page-shell.has-nav .page-content {
+    gap: 16px;
+    padding: 20px 0 0;
+  }
+
+  .card {
+    padding: 18px;
+  }
+
+  /* 一覧から選ぶシートは、画面中央のダイアログにする */
+  .choice-sheet {
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    width: min(calc(100% - 48px), 760px);
+    max-height: min(86dvh, 820px);
+    padding: 6px 16px 16px;
+    border-bottom: 1px solid rgba(213, 224, 240, .12);
+    border-radius: 20px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .5);
+  }
+
+  /* 取っ手は見えなくするだけ。シートの行の割り当てがずれないように要素は残す */
+  .choice-sheet-handle {
+    visibility: hidden;
+    height: 0;
+    margin: 0;
+  }
+
+  /* 候補は2列で並べる */
+  .choice-sheet .choice-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .choice-sheet .choice-list > .choice-empty {
+    grid-column: 1 / -1;
+  }
+
+  /* ---- 敵部隊一覧・詳細 ---- */
+  .enemy-search-panel {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) auto;
+    gap: 12px;
+    padding: 18px 0 0;
+  }
+
+  .enemy-search-clear {
+    grid-column: auto;
+    align-self: end;
+    min-height: 40px;
+  }
+
+  .enemy-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+
+  .enemy-card:hover {
+    border-color: rgba(240, 211, 139, .28);
+  }
+
+  .enemy-detail-team-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+    gap: 18px 22px;
+    align-items: start;
+  }
+
+  .enemy-detail-team,
+  .enemy-detail-team:first-child {
+    padding: 14px;
+    border: 1px solid rgba(255, 255, 255, .08);
+    border-radius: 14px;
+    background: rgba(7, 13, 21, .22);
+  }
+
+  /* ---- マイ編成 ---- */
+  .formation-primary-actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .formation-card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+
+  /* ---- 設定 ---- */
+  .settings-page {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .settings-page > .notice {
+    grid-column: 1 / -1;
+  }
+
+  /* バージョンは左のメニューに出しているので、ここでは出さない */
+  .settings-page > .settings-version {
+    display: none;
+  }
+
+  /* ---- 戦報の確認：画像を左に固定し、入力欄を右に ---- */
+
+  .page-shell.review-shell:has(.review-with-image) {
+    width: min(calc(100% - 48px), 1440px);
+  }
+
+  .review-with-image {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 20px;
+  }
+
+  .review-with-image .review-image-column {
+    display: block;
+    position: sticky;
+    top: calc(var(--desk-header) + 16px);
+  }
+
+  .review-with-image .review-form-column {
+    display: grid;
+    gap: 15px;
+    min-width: 0;
+  }
+
+  .review-with-image .image-preview-button img {
+    max-height: calc(100dvh - var(--desk-header) - 120px);
+  }
+
+  /* ---- 模擬戦 ---- */
+  .sim-tabs button {
+    min-height: 40px;
+  }
+
+  .sim-team .sim-slots,
+  .sim-land-editor .sim-slots {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* 模擬戦：左に入力、右に操作と結果（結果を見ながら入力を変えられる） */
+@media (min-width: 1360px) {
+  .sim-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(360px, 28vw, 460px);
+    gap: 18px;
+    align-items: start;
+  }
+
+  .sim-main,
+  .sim-side {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .sim-side {
+    position: sticky;
+    top: calc(var(--desk-header) + 14px);
+    max-height: calc(100dvh - var(--desk-header) - 28px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .sim-side .sim-actions {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  .sim-side > p.muted {
+    margin: -6px 2px 0;
+    font-size: .8rem;
+  }
+
+  .sim-side-empty {
+    display: block;
+    margin: 0;
+    padding: 28px 16px;
+    border: 1px dashed rgba(213, 224, 240, .14);
+    border-radius: 16px;
+    text-align: center;
+  }
+
+  .sim-side .sim-actions button {
+    padding-left: 8px;
+    padding-right: 8px;
+    white-space: nowrap;
+  }
+
+  .sim-side .sim-table {
+    font-size: .8rem;
+  }
+
+  /* 右の欄は狭いので折り返す。1戦の部隊の表は、負傷・戦死だけ折り返す */
+  .sim-side .sim-table:has(thead) td,
+  .sim-side .sim-table td:nth-child(4) {
+    white-space: normal;
+  }
+}
+
+/* マウス操作のPCでは、入力欄とボタンを少し小さくして一画面に多く入れる */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  input,
+  select,
+  textarea {
+    min-height: 40px;
+    padding: 8px 11px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  textarea {
+    min-height: 80px;
+  }
+
+  select {
+    padding-right: 32px;
+    background-position: calc(100% - 16px) 50%, calc(100% - 10px) 50%;
+  }
+
+  .sim-slot .sim-row3 select {
+    padding-right: 24px;
+    background-position: calc(100% - 14px) 50%, calc(100% - 8px) 50%;
+  }
+
+  .enemy-search-field input {
+    min-height: 40px;
+  }
+
+  .primary-button,
+  .secondary-button,
+  .danger-button,
+  .ghost-button {
+    min-height: 42px;
+    border-radius: 11px;
+  }
+
+  .compact-button {
+    min-height: 34px;
+  }
+
+  .sim-actions button {
+    min-height: 44px;
+  }
+
+  .sim-unique-name,
+  .sim-lv-fixed {
+    min-height: 40px;
+  }
+
+  .primary-button:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .secondary-button:hover:not(:disabled),
+  .ghost-button:hover:not(:disabled),
+  .compact-button:hover:not(:disabled) {
+    border-color: rgba(240, 211, 139, .3);
+  }
+
+  /* iPhone向けの案内はPCでは出さない */
+  .settings-page > .install-hint {
+    display: none;
+  }
+}
