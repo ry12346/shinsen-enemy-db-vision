@@ -244,6 +244,43 @@ CORE_PATCHES = [
     ("name:`連携－家門バフ`", "name:`家門属性バフ`"),
 ]
 
+# NPC専用の戦法（土地守備軍）は、研究所では見たときの戦法Lv（fixed_skill_level）で固定され、効果量も
+# その戦法Lvの値が計算に直接書かれている。実際は土地Lvで戦法Lvが変わる（例：土地Lv4の稲葉重通は一鉄之守Lv5）。
+# 作戦室では、渡された戦法Lvで計算する（fixed_skill_level は戦法Lvを渡さないときの値として残す）。
+# 効果量はほかの戦法と同じ伸び方（Lv1＝Lv10の半分、Lv10まで同じ幅で増える。研究所の yx）で、
+# fixed_skill_level のときの値から換算する。例：一鉄之守 Lv6 武勇+31.11 → Lv5 +28.89、Lv10 +40.00
+NPC_LEVEL_PATCHES = [
+    ("simulation_level:$y(Math.round(e.fixed_skill_level??t[n]??10),1,10)",
+     "simulation_level:$y(Math.round(t[n]??e.fixed_skill_level??10),1,10)"),
+    ("\nvar ey=(e,t)=>{let n=t.skillDisplayName(e.skill)",
+     "\nvar npcLvScale=e=>{let t=e?.skill,n=Number(t?.fixed_skill_level);if(!t||!n||t.simulation_level==null)return 1;"
+     "let r=e=>.5+($y(Math.round(e),1,10)-1)/9*.5;return r(t.simulation_level)/r(n)};"
+     "\nvar ey=(e,t)=>{let n=t.skillDisplayName(e.skill)"),
+    # 一鉄之守：武勇+31.11（Lv6）
+    ("t.addTimedModifier(e,n,`val`,31.11,3,1)",
+     "t.addTimedModifier(e,n,`val`,Math.round(31.11*npcLvScale(e)*100)/100,3,1)"),
+    ("`一鉄之守: ${n.name}へ武勇+31.11・必中を付与(3T)`",
+     "`一鉄之守: ${n.name}へ武勇+${(31.11*npcLvScale(e)).toFixed(2)}・必中を付与(3T)`"),
+    # 梅雪縦横：水攻め ダメージ率40%（Lv4）
+    ("Fv(e,t,n,`水攻め`,2,40,`strategy`)", "Fv(e,t,n,`水攻め`,2,40*npcLvScale(e),`strategy`)"),
+    # 薫兜赴義：連撃・乱舞の確率46.7%、乱舞のダメージ率50%（Lv4）
+    ("t.roll(e.rng,.467)", "t.roll(e.rng,.467*npcLvScale(e))"),
+    ("(Tm(e.caster,`kaorikabutoRanbuUntil`,e.turn),Q(e.logs,e,`薫兜赴義: 乱舞(ダメージ率50%)を付与(1T)`)",
+     "(Tm(e.caster,`kaorikabutoRanbuUntil`,e.turn),e.caster.specialState.kaorikabutoRanbuRate=.5*npcLvScale(e),"
+     "Q(e.logs,e,`薫兜赴義: 乱舞(ダメージ率${Math.round(50*npcLvScale(e))}%)を付与(1T)`)"),
+    ("P=M?n.specialState.splashAttackDamageRate??1:.5",
+     "P=M?n.specialState.splashAttackDamageRate??1:n.specialState.kaorikabutoRanbuRate??.5"),
+    # 犬山離弦：無策の確率20%（Lv5）
+    ("case`犬山離弦`:{if(!t.roll(e.rng,.2))", "case`犬山離弦`:{if(!t.roll(e.rng,.2*npcLvScale(e)))"),
+    # 岡山口奮迅：回避21.6%（Lv5）
+    ("Tm(t,`okayamaguchiEvasionChance`,21.6)", "Tm(t,`okayamaguchiEvasionChance`,21.6*npcLvScale(e))"),
+    ("`岡山口奮迅: ${t.name}へ回避21.6% (3ターン目終了まで)を付与`",
+     "`岡山口奮迅: ${t.name}へ回避${(21.6*npcLvScale(e)).toFixed(1)}% (3ターン目終了まで)を付与`"),
+    # 五龍城忠弓：潰走 ダメージ率43.3%（Lv5）
+    ("Fv(e,t,n,`潰走`,2,43.3,`physical`)", "Fv(e,t,n,`潰走`,2,43.3*npcLvScale(e),`physical`)"),
+]
+CORE_PATCHES += NPC_LEVEL_PATCHES
+
 
 def patch_core(text):
     for old, new in CORE_PATCHES:
