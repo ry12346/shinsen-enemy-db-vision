@@ -5291,6 +5291,17 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-team-line { font-size: .85rem; line-height: 1.5; word-break: break-all; }
 .sim-land-team { display: grid; gap: 4px; margin-top: 8px; font-size: .85rem; }
 .sim-land-team small { display: block; opacity: .8; }
+/* 土地守備軍の入力（管理者） */
+.sim-land-editor > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; }
+.sim-land-editor[open] > summary { margin-bottom: 10px; }
+.sim-land-editor { display: block; }
+.sim-land-editor > * + * { margin-top: 10px; }
+.sim-land-editor .sim-slots { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.sim-skill-lv { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) 5.6rem; align-items: end; }
+.sim-skill-lv input, .sim-skill-lv select { width: 100%; min-width: 0; }
+.sim-unique-name { min-height: 44px; display: flex; align-items: center; font-size: .9rem; overflow-wrap: anywhere; }
+.sim-lv-fixed { min-height: 44px; display: flex; align-items: center; font-size: .85rem; opacity: .85; }
+.sim-land-team > div small + small { margin-top: 1px; }
 .sim-check { display: flex; gap: 8px; align-items: center; }
 .battle-review .battle-troop-row { display: grid; gap: 8px; grid-template-columns: repeat(3, 1fr); align-items: end; }
 .battle-review .battle-troop-row > span { grid-column: 1 / -1; font-size: .85rem; opacity: .85; }

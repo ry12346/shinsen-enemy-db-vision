@@ -5,12 +5,13 @@
 //   Tier測定  … tier0・tier05 のテンプレそれぞれと300戦（100戦ずつ）、兵種相性あり、結果をまとめて T0〜T3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは3人の特性の分だけ、戦闘中の凸ボーナスなし
+//              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
 //   兵種Lv    … 入力は部隊の兵種Lv（上限10、兵種大将の特性がある武将がいれば11）。研究所へは「兵種Lv−特性」を兵舎Lvとして渡す
 //   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （研究所のテンプレの「行動順」と同じく、相手を1だけ上回る分を振る）
-import * as RI from "./ri/ri-core.js?v=2.7.0";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.7.0";
+import * as RI from "./ri/ri-core.js?v=2.7.1";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.7.1";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -26,6 +27,7 @@ const TIER_RUNS = 300; // 研究所と同じ（1テンプレあたり）
 const TIER_CHUNK = 100;
 const TIER_TEMPLATE_TIERS = new Set(["tier0", "tier05"]);
 const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
+const LAND_DRAFT_KEY = "shinsen-sim-land-draft-v1";
 // 勢力属性バフ：Lv → 上昇率（%）
 const FACTION_BUFF = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0];
 // 家門属性バフ：Lv → 上昇率（%）（研究所と同じ）
@@ -40,7 +42,44 @@ const factionLvFromPercent = (percent) => {
 const pctText = (v, digits = 1) => `+${Number(v).toFixed(digits)}%`;
 
 function blankMember() {
-  return { hero: "", level: 50, bt: 0, skills: ["", ""], troops: 10000, focus: "auto", speedOrder: "", bingxue: null, stats: null };
+  return { hero: "", level: 50, bt: 0, skills: ["", ""], skillLevels: [10, 10, 10], troops: 10000, focus: "auto", speedOrder: "", bingxue: null, stats: null };
+}
+
+// 土地守備軍の入力（管理者）。NPCの守備軍は武将・戦法・戦法Lv（固有・第1・第2）を1人ずつ入れる
+function blankLandMember() {
+  return { hero: "", level: 50, bt: 0, troops: 10000, skills: ["", ""], skillLevels: [10, 10, 10] };
+}
+
+function blankLandDraft() {
+  return { id: "", name: "", landLevel: 5, troopType: "騎兵", note: "", members: [blankLandMember(), blankLandMember(), blankLandMember()] };
+}
+
+function clampInt(v, min, max, def) {
+  const n = Math.trunc(Number(v));
+  return v != null && v !== "" && Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+}
+
+function cleanLandDraft(raw) {
+  const d = blankLandDraft();
+  if (!raw || typeof raw !== "object") return d;
+  const troop = TROOP_ALIAS[raw.troopType] ?? raw.troopType;
+  d.id = typeof raw.id === "string" ? raw.id : "";
+  d.name = String(raw.name ?? "").trim().slice(0, 60);
+  d.landLevel = clampInt(raw.landLevel, 1, 10, 5);
+  d.troopType = TROOPS.includes(troop) ? troop : "騎兵";
+  d.note = String(raw.note ?? "").trim().slice(0, 300);
+  d.members = [0, 1, 2].map((i) => {
+    const m = raw.members?.[i] ?? {};
+    return {
+      hero: String(m.hero ?? "").trim(),
+      level: clampInt(m.level, 1, 50, 50),
+      bt: clampInt(m.bt, 0, 5, 0),
+      troops: clampInt(m.troops, 1, 10000, 10000),
+      skills: [String(m.skills?.[0] ?? "").trim(), String(m.skills?.[1] ?? "").trim()],
+      skillLevels: [0, 1, 2].map((k) => clampInt(m.skillLevels?.[k], 1, 10, 10)),
+    };
+  });
+  return d;
 }
 
 export function blankTeam(name = "") {
@@ -52,6 +91,7 @@ function cloneTeam(team) {
   t.members = [0, 1, 2].map((i) => ({ ...blankMember(), ...(t.members?.[i] ?? {}) }));
   for (const m of t.members) {
     m.skills = [m.skills?.[0] ?? "", m.skills?.[1] ?? ""];
+    m.skillLevels = [0, 1, 2].map((k) => clampInt(m.skillLevels?.[k], 1, 10, 10));
     if (!(m.speedOrder in SPEED_ORDER)) m.speedOrder = "";
   }
   t.troopType = TROOP_ALIAS[t.troopType] ?? t.troopType;
@@ -127,6 +167,8 @@ export function createSimulator(deps) {
     landId: "",
     landResult: null,
     landMany: null,
+    landDraft: blankLandDraft(),
+    landEditorOpen: null,
     tier: null,
     tierSubmit: true,
     busy: false,
@@ -134,12 +176,28 @@ export function createSimulator(deps) {
   };
   state.sim = sim;
   try {
+    sim.landDraft = cleanLandDraft(JSON.parse(window.localStorage.getItem(LAND_DRAFT_KEY) || "null"));
+  } catch {
+    // 下書きがなくても動く
+  }
+  // 土地守備軍の入力欄の開閉を覚えておく（toggle は伝わらないので capture で拾う）
+  document.addEventListener("toggle", (event) => {
+    if (event.target?.matches?.("[data-sim-land-editor]")) sim.landEditorOpen = event.target.open;
+  }, true);
+  try {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
     if (saved?.A) sim.teams.A = cloneTeam(saved.A);
     if (saved?.B) sim.teams.B = cloneTeam(saved.B);
   } catch {
     // 保存がなくても動く
   }
+  const persistLand = () => {
+    try {
+      window.localStorage.setItem(LAND_DRAFT_KEY, JSON.stringify(sim.landDraft));
+    } catch {
+      // 保存できない環境でも入力はできる
+    }
+  };
   const persist = () => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sim.teams));
@@ -151,7 +209,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.7.0`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.7.1`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -328,7 +386,7 @@ export function createSimulator(deps) {
       roles: Object.fromEntries(ROLES.map((role, i) => [role, {
         level: Math.max(1, Math.min(50, Number(team.members[i].level) || 50)),
         troops: Math.max(1, Math.min(10000, Number(team.members[i].troops) || 10000)),
-        skillLevels: [10, 10, 10],
+        skillLevels: [0, 1, 2].map((k) => clampInt(team.members[i].skillLevels?.[k], 1, 10, 10)),
       }])),
     };
   }
@@ -360,6 +418,7 @@ export function createSimulator(deps) {
         stats: m.stats ? { ...m.stats } : null,
         focus: m.stats ? "keep" : "auto",
         troops: extra.roles?.[role]?.troops ?? 10000,
+        skillLevels: extra.roles?.[role]?.skillLevels ?? [10, 10, 10],
       };
       if (extra.roles?.[role]?.level) team.members[i].level = extra.roles[role].level;
     });
@@ -468,6 +527,137 @@ export function createSimulator(deps) {
     s.clanLinkLevel = 0;
     s.barracksLevel = 0;
     return s;
+  }
+
+  // ------------------------------------------------------------ 土地守備軍の入力（管理者）
+  // 入力 → 模擬戦の部隊（勢力・家門属性バフなし、兵舎Lv0＝兵種Lvは特性の分だけ）
+  function landDraftToTeam(d) {
+    const team = blankTeam(d.name);
+    team.troopType = d.troopType;
+    team.factionLv = 0;
+    team.clan = 0;
+    team.troopLv = null;
+    team.barracks = 0;
+    team.members = d.members.map((m) => ({ ...blankMember(), hero: m.hero, level: m.level, bt: m.bt, troops: m.troops, skills: [...m.skills], skillLevels: [...m.skillLevels] }));
+    return cloneTeam(team);
+  }
+
+  // 登録済みの守備軍 → 入力（編集用）
+  function landDraftFromLand(land) {
+    const { lineup, settings } = landOpponent(land);
+    return cleanLandDraft({
+      id: String(land.id ?? ""),
+      name: land.name ?? "",
+      landLevel: land.land_level,
+      troopType: lineup.troopType,
+      note: land.note ?? "",
+      members: ROLES.map((role) => {
+        const m = lineup[role];
+        const r = settings.roles[role];
+        return m?.hero ? { hero: label(m.hero), level: r.level, bt: m.breakthrough ?? 0, troops: r.troops, skills: [label(m.skill1), label(m.skill2)], skillLevels: r.skillLevels } : {};
+      }),
+    });
+  }
+
+  function landDraftErrors(d) {
+    const errors = [];
+    if (!d.members[0].hero) errors.push("大将の武将を入れてください。");
+    const seen = new Set();
+    d.members.forEach((m, i) => {
+      const role = ROLE_LABEL[ROLES[i]];
+      if (!m.hero) {
+        if (m.skills.some(Boolean)) errors.push(`${role}：武将を入れてください。`);
+        return;
+      }
+      const hero = heroOf(m.hero);
+      if (!hero) errors.push(`${role}：「${m.hero}」はデータにない武将です。`);
+      else if (seen.has(hero)) errors.push(`${role}：${m.hero}が重なっています。`);
+      if (hero) seen.add(hero);
+      m.skills.forEach((s) => {
+        if (s && !skillOf(s)) errors.push(`${role}：「${s}」はデータにない戦法です。`);
+      });
+      if (m.skills[0] && m.skills[0] === m.skills[1]) errors.push(`${role}：第1戦法と第2戦法が同じです。`);
+    });
+    return errors;
+  }
+
+  // NPC専用の武将・戦法、固有戦法も選べる候補（土地守備軍の入力だけで使う）
+  function landDatalistsHtml() {
+    if (sim.landDatalists) return sim.landDatalists;
+    const npcFirst = (a, b) => (b.npc_only ? 1 : 0) - (a.npc_only ? 1 : 0);
+    const heroes = [...sim.heroes]
+      .sort((a, b) => npcFirst(a, b) || (b.rarity ?? 0) - (a.rarity ?? 0))
+      .map((h) => `<option value="${escapeAttr(label(h))}">${escapeHtml(`${h.npc_only ? "NPC専用 " : ""}★${h.rarity ?? ""} ${h.faction_jp || h.faction || ""}`)}</option>`)
+      .join("");
+    const skills = [...sim.skills]
+      .sort(npcFirst)
+      .map((s) => `<option value="${escapeAttr(label(s))}">${escapeHtml(`${s.npc_only ? "NPC専用 " : ""}${s.is_unique && !s.is_teachable ? "固有 " : ""}${s.rarity ?? ""} ${kindLabel(s)}`)}</option>`)
+      .join("");
+    sim.landDatalists = `<datalist id="sim-land-hero-list">${heroes}</datalist><datalist id="sim-land-skill-list">${skills}</datalist>`;
+    return sim.landDatalists;
+  }
+
+  function landEditorHtml(open) {
+    const d = sim.landDraft;
+    const f = (key) => `data-sim-land="${escapeAttr(key)}"`;
+    const opt = (v, text, selected) => `<option value="${escapeAttr(v)}" ${selected ? "selected" : ""}>${escapeHtml(text)}</option>`;
+    // NPC専用などの「戦法レベル固定」の戦法は、選べないようにして固定の値を出す
+    const lvSelect = (key, value, skill) =>
+      skill?.fixed_skill_level
+        ? `<span class="sim-lv-fixed">Lv${escapeHtml(skill.fixed_skill_level)}固定</span>`
+        : `<select ${f(key)}>${Array.from({ length: 10 }, (_, k) => 10 - k).map((n) => opt(n, `Lv${n}`, value === n)).join("")}</select>`;
+    const slot = (m, i) => {
+      const hero = heroOf(m.hero);
+      const unique = hero ? skillOf(hero.unique_skill) : null;
+      const sk = m.skills.map(skillOf);
+      const bad = [m.hero && !hero ? "データにない武将" : "", ...m.skills.map((s, k) => (s && !sk[k] ? `データにない戦法：${s}` : ""))].filter(Boolean);
+      return `<div class="sim-slot">
+        <div class="sim-slot-head"><strong>${ROLE_LABEL[ROLES[i]]}</strong>${hero?.npc_only ? `<span class="badge info">NPC専用</span>` : ""}${bad.map((b) => `<span class="badge danger">${escapeHtml(b)}</span>`).join("")}</div>
+        <label class="field"><span class="field-label">武将</span><input ${f(`${i}.hero`)} list="sim-land-hero-list" value="${escapeAttr(m.hero)}" placeholder="${i ? "いなければ空のまま" : "武将名"}" autocomplete="off" /></label>
+        <div class="sim-row3">
+          <label class="field"><span class="field-label">Lv</span><input ${f(`${i}.level`)} type="number" inputmode="numeric" min="1" max="50" value="${escapeAttr(m.level)}" /></label>
+          <label class="field"><span class="field-label">凸</span><select ${f(`${i}.bt`)}>${[0, 1, 2, 3, 4, 5].map((n) => opt(n, `${n}凸`, m.bt === n)).join("")}</select></label>
+          <label class="field"><span class="field-label">兵力</span><input ${f(`${i}.troops`)} type="number" inputmode="numeric" min="1" max="10000" value="${escapeAttr(m.troops)}" /></label>
+        </div>
+        <div class="sim-skill-lv">
+          <div class="field"><span class="field-label">固有戦法</span><div class="sim-unique-name">${escapeHtml(unique ? label(unique) : hero?.unique_skill || "—")}</div></div>
+          <div class="field"><span class="field-label">戦法Lv</span>${hero ? lvSelect(`${i}.sl0`, m.skillLevels[0], unique) : `<span class="sim-lv-fixed">—</span>`}</div>
+        </div>
+        ${[0, 1]
+          .map((k) => `<div class="sim-skill-lv">
+          <label class="field"><span class="field-label">第${k + 1}戦法</span><input ${f(`${i}.skill${k}`)} list="sim-land-skill-list" value="${escapeAttr(m.skills[k])}" placeholder="なければ空のまま" autocomplete="off" /></label>
+          <div class="field"><span class="field-label">戦法Lv</span>${lvSelect(`${i}.sl${k + 1}`, m.skillLevels[k + 1], sk[k])}</div>
+        </div>`)
+          .join("")}
+      </div>`;
+    };
+    return `<details class="card sim-land-editor" data-sim-land-editor ${open ? "open" : ""}>
+      <summary><strong>${d.id ? `土地守備軍を編集：${escapeHtml(d.name || "名前なし")}` : "土地守備軍を登録"}</strong><small class="muted">管理者だけに表示</small></summary>
+      <p class="muted sim-troop-note">NPCの守備軍を、武将・戦法・戦法Lvを1人ずつ選んで登録します。NPC専用の武将・戦法も選べます（候補の先頭）。副将はいなければ空のままで構いません。</p>
+      ${landDatalistsHtml()}
+      <div class="sim-row3">
+        <label class="field"><span class="field-label">名前</span><input ${f("name")} maxlength="60" value="${escapeAttr(d.name)}" placeholder="空なら大将名＋軍" /></label>
+        <label class="field"><span class="field-label">土地Lv</span><select ${f("landLevel")}>${Array.from({ length: 10 }, (_, k) => k + 1).map((n) => opt(n, `土地Lv${n}`, d.landLevel === n)).join("")}</select></label>
+        <label class="field"><span class="field-label">兵種</span><select ${f("troopType")}>${TROOPS.map((t) => opt(t, troopLabel(t), d.troopType === t)).join("")}</select></label>
+      </div>
+      <div class="sim-slots">${d.members.map(slot).join("")}</div>
+      <label class="field"><span class="field-label">メモ（任意）</span><input ${f("note")} maxlength="300" value="${escapeAttr(d.note)}" placeholder="出現する場所など" /></label>
+      <div class="button-row sim-actions">
+        <button type="button" class="secondary-button" data-action="sim-land-copy-enemy">模擬対戦の敵軍を写す</button>
+        <button type="button" class="secondary-button" data-action="sim-land-clear">${d.id ? "編集をやめる" : "入力を消す"}</button>
+        ${d.id ? `<button type="button" class="secondary-button" data-action="sim-land-save" data-as-new="1">別の守備軍として登録</button>` : ""}
+        <button type="button" class="primary-button" data-action="sim-land-save">${d.id ? "上書き保存" : "登録"}</button>
+      </div>
+    </details>`;
+  }
+
+  // 入力欄だけ描き直す（開閉と、いま入力している欄はそのまま）
+  function rerenderLandEditor() {
+    const el = document.querySelector("[data-sim-land-editor]");
+    if (!el) return;
+    const active = document.activeElement?.dataset?.simLand;
+    el.outerHTML = landEditorHtml(el.open);
+    if (active) document.querySelector(`[data-sim-land="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
   }
 
   // 研究所の Ft：テンプレごとの結果を、戦闘回数で重みを付けてまとめ直す
@@ -628,6 +818,7 @@ export function createSimulator(deps) {
         <div class="sim-skill-line"><span class="muted">固有</span> ${escapeHtml(unique || "—")}</div>
         <label class="field"><span class="field-label">第1戦法</span><input ${f("skill0")} list="sim-skill-list" value="${escapeAttr(m.skills[0])}" placeholder="戦法名" autocomplete="off" /></label>
         <label class="field"><span class="field-label">第2戦法</span><input ${f("skill1")} list="sim-skill-list" value="${escapeAttr(m.skills[1])}" placeholder="戦法名" autocomplete="off" /></label>
+        ${m.skillLevels.some((n) => n < 10) ? `<small class="muted">戦法Lv：固有 ${m.skillLevels[0]}・第1 ${m.skillLevels[1]}・第2 ${m.skillLevels[2]}（土地守備軍の設定。固定の戦法は固定の値）</small>` : ""}
         <label class="field"><span class="field-label">ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", "読み込んだ値のまま"]] : []), ...FOCUS.map((k) => [k, k])].map(([k, v]) => `<option value="${escapeAttr(k)}" ${focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         <label class="field"><span class="field-label">速度順</span><select ${f("speedOrder")}>${Object.entries(SPEED_ORDER).map(([k, v]) => `<option value="${escapeAttr(k)}" ${(m.speedOrder || "") === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${rank && computed.order.length > 1 ? `（${rank}番目に行動${spdNote}）` : ""}</small>` : ""}
@@ -789,8 +980,14 @@ export function createSimulator(deps) {
       const { lineup, settings } = landOpponent(land);
       preview = `<div class="sim-land-team">${ROLES.map((role) => {
         const m = lineup[role];
-        return m?.hero ? `<div><strong>${ROLE_LABEL[role]}：${escapeHtml(label(m.hero))}</strong><small>Lv${settings.roles[role].level}・兵力${settings.roles[role].troops.toLocaleString()}・${escapeHtml([m.skill1, m.skill2].filter(Boolean).map(label).join("／") || "戦法なし")}</small></div>` : "";
-      }).join("")}<small>${escapeHtml(troopLabel(lineup.troopType) || "兵種未設定")}</small></div>`;
+        if (!m?.hero) return "";
+        const r = settings.roles[role];
+        const skills = [skillOf(m.hero.unique_skill), m.skill1, m.skill2]
+          .map((s, k) => (s ? `${label(s)} Lv${s.fixed_skill_level ?? r.skillLevels[k]}` : ""))
+          .filter(Boolean);
+        return `<div><strong>${ROLE_LABEL[role]}：${escapeHtml(label(m.hero))}${m.hero.npc_only ? "（NPC専用）" : ""}</strong><small>Lv${r.level}・${m.breakthrough ?? 0}凸・兵力${r.troops.toLocaleString()}</small><small>${escapeHtml(skills.join("／") || "戦法なし")}</small></div>`;
+      }).join("")}<small>${escapeHtml(troopLabel(lineup.troopType) || "兵種未設定")}${land.note ? `・${escapeHtml(land.note)}` : ""}</small></div>
+      ${isAdmin() ? `<div class="button-row sim-actions"><button type="button" class="secondary-button" data-action="sim-land-edit">この守備軍を編集</button><button type="button" class="secondary-button" data-action="sim-land-delete" data-id="${escapeAttr(land.id)}">削除</button></div>` : ""}`;
     }
     return `
       <div class="card">
@@ -799,9 +996,10 @@ export function createSimulator(deps) {
           ? `<label class="field"><span class="field-label">守備軍</span><select data-action-change="sim-land-select"><option value="">選んでください</option>${sorted
               .map((l) => `<option value="${escapeAttr(l.id)}" ${String(l.id) === String(sim.landId) ? "selected" : ""}>土地Lv${l.land_level}：${escapeHtml(l.name)}</option>`)
               .join("")}</select></label>`
-          : `<div class="empty-state"><span>まだ登録された土地守備軍がありません。${isAdmin() ? "「テンプレ候補登録」タブから登録できます。" : "管理者に登録を依頼してください。"}</span></div>`}
+          : `<div class="empty-state"><span>まだ登録された土地守備軍がありません。${isAdmin() ? "下の「土地守備軍を登録」から登録できます。" : "管理者に登録を依頼してください。"}</span></div>`}
         ${preview}
       </div>
+      ${isAdmin() ? landEditorHtml(sim.landEditorOpen ?? (!sim.lands.length || Boolean(sim.landDraft.id))) : ""}
       ${teamEditorHtml("A", "自軍", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"))}
       <div class="button-row sim-actions">
         <button type="button" class="secondary-button" data-action="sim-land-many" ${land && !sim.busy ? "" : "disabled"}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
@@ -897,17 +1095,7 @@ export function createSimulator(deps) {
             <button type="button" class="secondary-button compact-button" data-action="sim-template-delete" data-id="${escapeAttr(t.id)}">削除</button></div>`).join("") : `<div class="empty-state"><span>まだありません。</span></div>`}
       </div>
 
-      <div class="card">
-        <div class="card-header"><div><h2>土地守備軍の登録</h2><small>「模擬対戦」の敵軍を、武将ごとのLv・兵力と一緒に登録します</small></div></div>
-        <div class="sim-team-line">${line(toBlob(sim.teams.B))}（Lv ${sim.teams.B.members.map((m) => m.level).join("・")}／兵力 ${sim.teams.B.members.map((m) => Number(m.troops).toLocaleString()).join("・")}）</div>
-        <div class="sim-row3">
-          <input id="sim-land-name" placeholder="名前（例：仙石権兵衛軍）" value="${escapeAttr(sim.teams.B.members[0]?.hero ? `${sim.teams.B.members[0].hero}軍` : "")}" />
-          <select id="sim-land-level">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}" ${n === 5 ? "selected" : ""}>土地Lv${n}</option>`).join("")}</select>
-          <button type="button" class="primary-button compact-button" data-action="sim-land-save">登録</button>
-        </div>
-        ${sim.lands.length ? `<div style="margin-top:.75rem">${sim.lands.map((l) => `<div class="sim-candidate"><div><strong>土地Lv${l.land_level}</strong> ${escapeHtml(l.name)}</div><div class="sim-team-line">${line(l.team?.lineup ?? l.team)}</div>
-          <button type="button" class="secondary-button compact-button" data-action="sim-land-delete" data-id="${escapeAttr(l.id)}">削除</button></div>`).join("")}</div>` : ""}
-      </div>`;
+      <p class="muted">土地守備軍の登録・編集は「土地模擬」タブに移しました。</p>`;
   }
 
   // ------------------------------------------------------------ 計算
@@ -985,6 +1173,7 @@ export function createSimulator(deps) {
           m.hero = hero;
           m.stats = null;
           m.bingxue = null;
+          m.skillLevels = [10, 10, 10];
           if (m.focus === "keep") m.focus = "auto";
         }
       } else if (key === "level") m.level = Math.max(1, Math.min(50, Number(target.value) || 50));
@@ -992,8 +1181,12 @@ export function createSimulator(deps) {
       else if (key === "troops") m.troops = Math.max(1, Math.min(10000, Number(target.value) || 10000));
       else if (key === "focus") m.focus = target.value;
       else if (key === "speedOrder") m.speedOrder = target.value in SPEED_ORDER ? target.value : "";
-      else if (key === "skill0") m.skills[0] = target.value.trim();
-      else if (key === "skill1") m.skills[1] = target.value.trim();
+      else if (key === "skill0" || key === "skill1") {
+        const k = Number(key.slice(-1));
+        const value = target.value.trim();
+        if (value !== m.skills[k]) m.skillLevels[k + 1] = 10;
+        m.skills[k] = value;
+      }
     }
     persist();
     return true;
@@ -1009,6 +1202,35 @@ export function createSimulator(deps) {
       sim.landResult = null;
       sim.landMany = null;
       renderBody();
+      return true;
+    }
+    if (target.dataset.simLand) {
+      const d = sim.landDraft;
+      const key = target.dataset.simLand;
+      const value = target.value;
+      if (key === "name") d.name = value.trim().slice(0, 60);
+      else if (key === "note") d.note = value.trim().slice(0, 300);
+      else if (key === "landLevel") d.landLevel = clampInt(value, 1, 10, 5);
+      else if (key === "troopType") d.troopType = TROOPS.includes(value) ? value : d.troopType;
+      else {
+        const [index, field] = key.split(".");
+        const m = d.members[Number(index)];
+        if (!m) return true;
+        if (field === "hero") {
+          if (value.trim() !== m.hero) m.skillLevels[0] = 10;
+          m.hero = value.trim();
+        } else if (field === "level") m.level = clampInt(value, 1, 50, 50);
+        else if (field === "bt") m.bt = clampInt(value, 0, 5, 0);
+        else if (field === "troops") m.troops = clampInt(value, 1, 10000, 10000);
+        else if (field === "skill0" || field === "skill1") {
+          const k = Number(field.slice(-1));
+          if (value.trim() !== m.skills[k]) m.skillLevels[k + 1] = 10;
+          m.skills[k] = value.trim();
+        } else if (/^sl[012]$/.test(field)) m.skillLevels[Number(field.slice(2))] = clampInt(value, 1, 10, 10);
+      }
+      persistLand();
+      // 武将・戦法を変えたら固有戦法・固定Lv・警告を、数値は範囲内に直した値を出し直す
+      if (/\.(hero|skill0|skill1|level|troops)$/.test(key)) rerenderLandEditor();
       return true;
     }
     if (target.dataset.simBingxue) {
@@ -1136,24 +1358,68 @@ export function createSimulator(deps) {
         await loadServer({ force: true });
         renderBody();
       } else if (action === "sim-land-save") {
-        checkTeam(sim.teams.B, "敵軍");
-        const settings = toSettings(sim.teams.B, { land: true });
-        await apiRequest("admin_sim_land_save", {
-          name: document.getElementById("sim-land-name")?.value.trim() ?? "",
-          landLevel: Number(document.getElementById("sim-land-level")?.value ?? 5),
+        const d = sim.landDraft;
+        const errors = landDraftErrors(d);
+        if (errors.length) throw new Error(errors.join(" "));
+        const team = landDraftToTeam(d);
+        const settings = toSettings(team, { land: true });
+        const update = Boolean(d.id) && button.dataset.asNew !== "1";
+        const response = await apiRequest("admin_sim_land_save", {
+          ...(update ? { id: d.id } : {}),
+          name: d.name || `${d.members[0].hero}軍`,
+          landLevel: d.landLevel,
+          note: d.note,
           team: {
             format: "ri-land",
-            lineup: toBlob(sim.teams.B),
+            lineup: toBlob(team),
             conditions: { roles: settings.roles },
             statsAtConfiguredLevel: false,
           },
         });
-        showToast("土地守備軍を登録しました。", "success");
+        // API 2.7.0 より前は上書きできず、新しく登録される（id が返らない）
+        if (update && !response?.id) showToast("API が古いため、上書きではなく新しく登録されました。API を 2.7.0 にしてから、古いほうを削除してください。", "error");
+        else showToast(update ? "土地守備軍を上書き保存しました。" : "土地守備軍を登録しました。", "success");
+        sim.landDraft = blankLandDraft();
+        sim.landEditorOpen = false;
+        persistLand();
         await loadServer({ force: true });
+        if (response?.id) sim.landId = String(response.id);
+        sim.landResult = null;
+        sim.landMany = null;
         renderBody();
+      } else if (action === "sim-land-edit") {
+        const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
+        if (!land) return true;
+        sim.landDraft = landDraftFromLand(land);
+        sim.landEditorOpen = true;
+        persistLand();
+        renderBody();
+        document.querySelector("[data-sim-land-editor]")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (action === "sim-land-copy-enemy") {
+        const b = sim.teams.B;
+        const d = sim.landDraft;
+        sim.landDraft = cleanLandDraft({
+          ...d,
+          name: d.name || (b.members[0]?.hero ? `${b.members[0].hero}軍` : ""),
+          troopType: b.troopType,
+          members: b.members.map((m) => ({ hero: m.hero, level: m.level, bt: m.bt, troops: m.troops, skills: m.skills, skillLevels: m.skillLevels })),
+        });
+        persistLand();
+        rerenderLandEditor();
+      } else if (action === "sim-land-clear") {
+        sim.landDraft = blankLandDraft();
+        persistLand();
+        rerenderLandEditor();
       } else if (action === "sim-land-delete") {
         if (!window.confirm("この土地守備軍を削除しますか？")) return true;
         await apiRequest("admin_sim_land_delete", { id: button.dataset.id });
+        if (sim.landDraft.id === String(button.dataset.id)) {
+          sim.landDraft.id = "";
+          persistLand();
+        }
+        if (String(sim.landId) === String(button.dataset.id)) sim.landId = "";
+        sim.landResult = null;
+        sim.landMany = null;
         await loadServer({ force: true });
         renderBody();
       } else return false;
