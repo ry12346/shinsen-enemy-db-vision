@@ -1,18 +1,19 @@
 // 真戦 作戦室：模擬戦（模擬対戦・土地模擬・Tier測定・テンプレ候補登録）
-// 計算は研究所（真戦シミュレーター）のビルド済みファイルから復元した ri/ri-core.js をそのまま使う。
-// 能力値は真戦データ帳を正とし、研究所にない武将・戦法はデータ帳から研究所の形式で追加済み（tools/ri-restore）。
-// 手順も研究所に合わせる：
+// 計算は、ビルド済みのファイルから復元した計算部分 ri/ri-core.js をそのまま使う。
+// 能力値は真戦データ帳を正とし、計算部分のデータにない武将・戦法はデータ帳から同じ形式で追加済み（tools/ri-restore）。
+// 手順も計算部分に合わせる：
 //   Tier測定  … tier0・tier05 のテンプレそれぞれと300戦（100戦ずつ）、兵種相性あり、結果をまとめて T0〜T3
+//              兵種Lvは両軍とも3人の特性＋5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
-//              NPC専用の戦法も戦法Lvを選べる（研究所の固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
-//   兵種Lv    … 入力は部隊の兵種Lv（上限10、兵種大将の特性がある武将がいれば11）。研究所へは「兵種Lv−特性」を兵舎Lvとして渡す
+//              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
+//   兵種Lv    … 入力は部隊の兵種Lv（上限10、兵種大将の特性がある武将がいれば11）。計算部分へは「兵種Lv−特性」を兵舎Lvとして渡す
 //   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
-//              （研究所のテンプレの「行動順」と同じく、相手を1だけ上回る分を振る）
-import * as RI from "./ri/ri-core.js?v=2.8.1";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.1";
+//              （組み込みテンプレの「行動順」と同じく、相手を1だけ上回る分を振る）
+import * as RI from "./ri/ri-core.js?v=2.8.2";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.2";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -24,14 +25,14 @@ const FOCUS = ["武勇", "知略", "統率", "速度"];
 const SPEED_ORDER = { "": "未指定", first: "最初に行動", second: "2番目に行動" };
 const TIER_OPTIONS = ["tier0", "tier05", "tier1", "tier15", "tier2", "tier3"];
 const TIER_LABEL = { tier0: "Tier0", tier05: "Tier0.5", tier1: "Tier1", tier15: "Tier1.5", tier2: "Tier2", tier3: "Tier3" };
-const TIER_RUNS = 300; // 研究所と同じ（1テンプレあたり）
+const TIER_RUNS = 300; // 1テンプレあたり
 const TIER_CHUNK = 100;
 const TIER_TEMPLATE_TIERS = new Set(["tier0", "tier05"]);
 const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
 const LAND_DRAFT_KEY = "shinsen-sim-land-draft-v1";
 // 勢力属性バフ：Lv → 上昇率（%）
 const FACTION_BUFF = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0];
-// 家門属性バフ：Lv → 上昇率（%）（研究所と同じ）
+// 家門属性バフ：Lv → 上昇率（%）
 const CLAN_BUFF = [0, 1, 2, 3];
 const factionLvFromPercent = (percent) => {
   let lv = 0;
@@ -118,18 +119,18 @@ function cloneTeam(team) {
 }
 
 const label = (x) => x?.dname || x?.name_jp || x?.name || "";
-// 戦法を選んだときの戦法Lv。NPC専用の戦法は研究所のデータの戦法Lv（見たときの値）、ほかは10
+// 戦法を選んだときの戦法Lv。NPC専用の戦法は戦法データの戦法Lv（見たときの値）、ほかは10
 const defaultSkillLv = (skill) => clampInt(skill?.fixed_skill_level, 1, 10, 10);
-// 兵種：計算の中は研究所の「器械」のまま、画面はゲームの表記「兵器」
+// 兵種：計算の中は「器械」のまま、画面はゲームの表記「兵器」
 const troopLabel = (t) => (t === "器械" ? "兵器" : t || "");
-// 戦法の種類：研究所のデータには中国語の表記（主動・被動・突擊）が残っているので、ゲームの表記に直して出す
+// 戦法の種類：戦法データには中国語の表記（主動・被動・突擊）が残っているので、ゲームの表記に直して出す
 const KIND_JP = { 主動: "能動", 被動: "受動", 突擊: "突撃" };
 const kindLabel = (s) => {
   const k = s?.category_jp || s?.type || "";
   return KIND_JP[k] ?? k;
 };
 
-// 戦闘ログ・集計は研究所の名前で出てくるので、データ帳の名前に直す（例：如水 → 水の如し）
+// 戦闘ログ・集計は計算部分の名前で出てくるので、データ帳の名前に直す（例：如水 → 水の如し）
 function makeRenamer(items) {
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pairs = items
@@ -217,7 +218,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.8.1`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.8.2`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -273,7 +274,7 @@ export function createSimulator(deps) {
   }
 
   // 能力値（Lv50）。速度順を選んだ武将は、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ。
-  // 研究所のテンプレの「行動順」（co）と同じく、後ろの武将から順に決め、相手を1だけ上回る分を振る。
+  // 組み込みテンプレの「行動順」（co）と同じく、後ろの武将から順に決め、相手を1だけ上回る分を振る。
   // 戦闘中の速度の増減（戦法・兵学）は含めない。属性バフ・兵種Lvの上昇は3人とも同じ割合なので順番は変わらない。
   function teamStats(team) {
     const rows = team.members.map((m, i) => {
@@ -337,7 +338,7 @@ export function createSimulator(deps) {
     };
   }
 
-  // 編集用の編成 → 研究所の編成（lineup）
+  // 編集用の編成 → 計算部分の編成（lineup）
   function toLineup(team, computed = teamStats(team)) {
     const lineup = { name: team.name || "編成", troopType: team.troopType };
     team.members.forEach((m, i) => {
@@ -359,7 +360,7 @@ export function createSimulator(deps) {
     return lineup;
   }
 
-  // 兵種Lv：3人の特性（兵種大将など）の分が下限。上限は10、兵種大将の特性（上限+1）があれば11（研究所の Gl）
+  // 兵種Lv：3人の特性（兵種大将など）の分が下限。上限は10、兵種大将の特性（上限+1）があれば11（計算部分の Gl）
   function troopInfo(team, lineup) {
     const g = lineup.troopType ? RI.Gl(lineup)[lineup.troopType] : null;
     const traits = g ? g.level : 0;
@@ -369,7 +370,37 @@ export function createSimulator(deps) {
     return { traits, cap, want, level, barracks: Math.max(0, level - traits) };
   }
 
-  // 勢力属性バフ・家門属性バフは3人の勢力・家門がそろったときだけ（研究所の KS と同じ判定）
+  // Tier測定の兵種Lv（3人の特性＋5。上限10、兵種大将の特性があれば11）の内訳。
+  // 兵種大将の特性を持つ武将がいるのに上限が上がっていないとき（兵種が違う・凸が足りない）は、変えたときの兵種Lvも出す
+  function tierTroopNote(team, lineup) {
+    const type = lineup.troopType;
+    const g = type ? RI.Gl(lineup)[type] : null;
+    if (!g) return "";
+    const plus = RI.IG().barracksLevel;
+    const level = RI.ql(lineup, [], plus);
+    const lines = [`この編成の兵種Lvは${level}です（特性の分Lv${g.level}＋${plus}${g.level + plus > g.cap ? `、上限${g.cap}` : ""}）。`];
+    ROLES.forEach((role, i) => {
+      const slot = lineup[role];
+      (slot?.hero?.traits ?? []).forEach((trait, k) => {
+        const aff = trait.affinity;
+        const need = RI.Ia[k];
+        if (!(Number(aff?.level_cap_bonus) > 0) || need === undefined) return;
+        const lacking = slot.breakthrough < need;
+        const name = team.members[i].hero;
+        const traitName = trait.name_jp || trait.name;
+        (aff.troop_types ?? []).map(RI.za).filter(Boolean).forEach((t) => {
+          if (t === type && !lacking) return;
+          const alt = RI.ql({ ...lineup, troopType: t, [role]: { ...slot, breakthrough: Math.max(slot.breakthrough, need) } }, [], plus);
+          const how = [t === type ? "" : `兵種を${troopLabel(t)}に`, lacking ? `${name}を${need}凸に` : ""].filter(Boolean).join("して");
+          lines.push(`${how}すると、${lacking ? "" : `${name}の`}${traitName}で兵種Lv${alt}になります。`);
+        });
+      });
+    });
+    if (g.cap > 10 && level < g.cap) lines.push(`上限はLv${g.cap}ですが、Lv${g.cap}には特性の分がLv${g.cap - plus}以上必要です。`);
+    return [...new Set(lines)].join("");
+  }
+
+  // 勢力属性バフ・家門属性バフは3人の勢力・家門がそろったときだけ（計算部分の KS と同じ判定）
   function linkMatch(lineup) {
     const heroes = ROLES.map((r) => lineup[r]?.hero).filter(Boolean);
     if (heroes.length !== 3) return { faction: "", clan: "" };
@@ -399,12 +430,12 @@ export function createSimulator(deps) {
     };
   }
 
-  // 研究所の保存形式（serializeLineup）。テンプレ・候補・土地守備軍はこの形で保存する
+  // 計算部分の保存形式（serializeLineup）。テンプレ・候補・土地守備軍はこの形で保存する
   function toBlob(team) {
     return RI.Gs(riData()).serializeLineup(toLineup(team));
   }
 
-  // 研究所の保存形式 → 編集用の編成
+  // 計算部分の保存形式 → 編集用の編成
   function fromBlob(blob, extra = {}) {
     const { team: lineup } = RI.tc(blob ?? {}, 0, riData());
     return fromLineup(lineup, extra);
@@ -440,7 +471,7 @@ export function createSimulator(deps) {
     return cloneTeam(team);
   }
 
-  // 研究所の組み込みテンプレ（commander_id・skill1_id は研究所の sim_id）→ 研究所の編成（Tier測定の Xe と同じ手順）
+  // 組み込みテンプレ（commander_id・skill1_id は計算部分の sim_id）→ 計算部分の編成（Tier測定の Xe と同じ手順）
   function builtinToLineup(t) {
     const members = t.members ?? [];
     const heroes = members.map((m) => heroOf(m.commander_id));
@@ -466,7 +497,7 @@ export function createSimulator(deps) {
     return lineup;
   }
 
-  // 研究所の Je：同じ種類の戦法（兵種戦法など）が重ならないようにする
+  // 計算部分の Je：同じ種類の戦法（兵種戦法など）が重ならないようにする
   function dedupeSkills(lineup) {
     const seen = new Set();
     for (const role of ROLES) {
@@ -480,7 +511,7 @@ export function createSimulator(deps) {
     }
   }
 
-  // Tier測定の相手：標準テンプレ（研究所の組み込み。tier0・tier05）＋追加テンプレ
+  // Tier測定の相手：標準テンプレ（組み込み。tier0・tier05）＋追加テンプレ
   function tierTemplates() {
     const list = [];
     for (const t of sim.builtinTemplates) {
@@ -516,8 +547,8 @@ export function createSimulator(deps) {
     return { lineup, settings };
   }
 
-  // 研究所の pt / mt：守備軍の条件（武将ごとのレベル・兵力・戦法Lv）。勢力・家門属性バフなし。
-  // 兵種Lvは登録した値（研究所へは「兵種Lv−特性」を兵舎Lvとして渡す）。登録していなければ兵舎Lv0（特性の分だけ）
+  // 計算部分の pt / mt：守備軍の条件（武将ごとのレベル・兵力・戦法Lv）。勢力・家門属性バフなし。
+  // 兵種Lvは登録した値（計算部分へは「兵種Lv−特性」を兵舎Lvとして渡す）。登録していなければ兵舎Lv0（特性の分だけ）
   function landSettings(conditions, lineup) {
     const clamp = (v, min, max, def) => {
       const n = Number(v);
@@ -527,7 +558,7 @@ export function createSimulator(deps) {
     for (const role of ROLES) {
       const r = conditions?.roles?.[role];
       const skillLevels = [0, 1, 2].map((i) => clamp(r?.skillLevels?.[i], 1, 10, 10));
-      // 2.8.1 より前の登録は、NPC専用の戦法の戦法Lvを選べなかった（10のまま保存）。研究所の固定Lvとして読む
+      // 2.8.1 より前の登録は、NPC専用の戦法の戦法Lvを選べなかった（10のまま保存）。戦法データの固定Lvとして読む
       if (conditions?.version !== LAND_CONDITIONS_VERSION) {
         const m = lineup?.[role];
         [m?.hero ? skillOf(m.hero.unique_skill) : null, m?.skill1, m?.skill2].forEach((skill, i) => {
@@ -624,7 +655,7 @@ export function createSimulator(deps) {
     const d = sim.landDraft;
     const f = (key) => `data-sim-land="${escapeAttr(key)}"`;
     const opt = (v, text, selected) => `<option value="${escapeAttr(v)}" ${selected ? "selected" : ""}>${escapeHtml(text)}</option>`;
-    // NPC専用の戦法も選べる（選んだときは研究所のデータの戦法Lvが入る。土地Lvで変わるので見た値に直す）
+    // NPC専用の戦法も選べる（選んだときは戦法データの戦法Lvが入る。土地Lvで変わるので見た値に直す）
     const lvSelect = (key, value) => `<select ${f(key)}>${Array.from({ length: 10 }, (_, k) => 10 - k).map((n) => opt(n, `Lv${n}`, value === n)).join("")}</select>`;
     // 兵種Lv：3人の特性の分が下限、上限は10（兵種大将の特性があれば11）
     const draftTeam = landDraftToTeam(d);
@@ -664,7 +695,7 @@ export function createSimulator(deps) {
     };
     return `<details class="card sim-land-editor" data-sim-land-editor ${open ? "open" : ""}>
       <summary><strong>${d.id ? `土地守備軍を編集：${escapeHtml(d.name || "名前なし")}` : "土地守備軍を登録"}</strong><small class="muted">管理者だけに表示</small></summary>
-      <p class="muted sim-troop-note">NPCの守備軍を、武将・戦法・戦法Lvを1人ずつ選んで登録します。NPC専用の武将・戦法も選べます（候補の先頭）。副将はいなければ空のままで構いません。<br />NPC専用の戦法は、選ぶと研究所のデータの戦法Lv（一鉄之守ならLv6）が入ります。土地Lvで変わるので、見た値に直してください。</p>
+      <p class="muted sim-troop-note">NPCの守備軍を、武将・戦法・戦法Lvを1人ずつ選んで登録します。NPC専用の武将・戦法も選べます（候補の先頭）。副将はいなければ空のままで構いません。<br />NPC専用の戦法は、選ぶと戦法データの戦法Lv（一鉄之守ならLv6）が入ります。土地Lvで変わるので、見た値に直してください。</p>
       ${landDatalistsHtml()}
       <div class="sim-row4">
         <label class="field"><span class="field-label">名前</span><input ${f("name")} maxlength="60" value="${escapeAttr(d.name)}" placeholder="空なら大将名＋軍" /></label>
@@ -693,7 +724,7 @@ export function createSimulator(deps) {
     if (active) document.querySelector(`[data-sim-land="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
   }
 
-  // 研究所の Ft：テンプレごとの結果を、戦闘回数で重みを付けてまとめ直す
+  // 計算部分の Ft：テンプレごとの結果を、戦闘回数で重みを付けてまとめ直す
   function mergeResults(list) {
     if (!list.length) return null;
     const runs = list.reduce((s, r) => s + r.runs, 0);
@@ -827,7 +858,6 @@ export function createSimulator(deps) {
     const computed = teamStats(team);
     const lineup = toLineup(team, computed);
     const troop = troopInfo(team, lineup);
-    const tierTroopLevel = RI.ql(lineup, [], RI.IG().barracksLevel);
     const hasHero = ROLES.some((r) => lineup[r]?.hero);
     const match = linkMatch(lineup);
     const slot = (m, i) => {
@@ -871,7 +901,7 @@ export function createSimulator(deps) {
         <label class="field"><span class="field-label">勢力属性バフLv</span><select data-sim-field="${side}.team.factionLv">${FACTION_BUFF.map((v, n) => `<option value="${n}" ${team.factionLv === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v)}` : "なし"}</option>`).join("")}</select></label>
         <label class="field"><span class="field-label">家門属性バフLv</span><select data-sim-field="${side}.team.clan">${CLAN_BUFF.map((v, n) => `<option value="${n}" ${team.clan === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v, 0)}` : "なし"}</option>`).join("")}</select></label>`}
       </div>
-      ${tier ? `<p class="muted sim-troop-note">Tier測定は研究所と同じく、両軍とも兵種Lvは「3人の特性＋5」、勢力属性バフLv10（${pctText(FACTION_BUFF[10])}）・家門属性バフLv3（${pctText(CLAN_BUFF[3], 0)}）で測ります。${hasHero ? `この編成の兵種Lvは${tierTroopLevel}です。` : ""}</p>` : ""}
+      ${tier ? `<p class="muted sim-troop-note">Tier測定では、両軍とも兵種Lvを「3人の特性＋5」（上限10、兵種大将の特性があれば11）、勢力属性バフをLv10（${pctText(FACTION_BUFF[10])}）、家門属性バフをLv3（${pctText(CLAN_BUFF[3], 0)}）にして測ります。${hasHero ? escapeHtml(tierTroopNote(team, lineup)) : ""}</p>` : ""}
       ${hasHero && !land && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}${troop.want < troop.traits ? `・3人の特性だけでLv${troop.traits}になります` : ""}${troop.want > troop.cap ? `・Lv${troop.want}には兵種大将の特性（兵種と凸の条件）が必要なので、Lv${troop.cap}で計算します` : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[team.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[team.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}</p>` : ""}
       ${orderLine}
       ${notes}
@@ -978,7 +1008,7 @@ export function createSimulator(deps) {
       if (!byTurn.has(turn)) byTurn.set(turn, []);
       byTurn.get(turn).push(line);
     }
-    // 研究所の計算では戦死した分だけ兵力の上限（maxHp）が下がるので、開始時の兵力は「上限＋戦死」
+    // 計算部分では戦死した分だけ兵力の上限（maxHp）が下がるので、開始時の兵力は「上限＋戦死」
     const unitRow = (u) => `<tr class="${u.side === "ally" ? "sim-a" : "sim-b"}"><td>${u.side === "ally" ? labels[0] : labels[1]}・${escapeHtml(ROLE_LABEL[u.role] ?? u.roleLabel ?? "")}</td><td>${escapeHtml(sim.rename(u.name))}</td><td>${Math.max(0, Math.round(u.hp)).toLocaleString()} / ${Math.round((u.maxHp ?? 0) + (u.dead ?? 0)).toLocaleString()}</td><td class="muted">負傷${Math.round(u.wounded ?? 0).toLocaleString()}・戦死${Math.round(u.dead ?? 0).toLocaleString()}</td></tr>`;
     return `<div class="card sim-result">
       <div class="card-header"><div><h2>1戦の結果 <span class="badge ${cls}">${outcome}</span></h2><small>${s.turns}ターン・残兵 ${labels[0]} ${Math.round(s.allyHp).toLocaleString()} ／ ${labels[1]} ${Math.round(s.enemyHp).toLocaleString()}</small></div></div>
@@ -1439,7 +1469,7 @@ export function createSimulator(deps) {
         await loadServer({ force: true });
         if (response?.id) sim.landId = String(response.id);
         // API 2.7.0 より前は上書きできず、新しく登録される（id が返らない）。
-        // API 2.8.1 より前は兵種Lv・条件の形式を保存しない（NPC専用の戦法の戦法Lv10も研究所の固定Lvとして読まれる）
+        // API 2.8.1 より前は兵種Lv・条件の形式を保存しない（NPC専用の戦法の戦法Lv10も戦法データの固定Lvとして読まれる）
         const saved = response?.id ? sim.lands.find((l) => String(l.id) === String(response.id)) : null;
         const npcLv10 = d.members.some((m) =>
           [skillOf(heroOf(m.hero)?.unique_skill), ...m.skills.map(skillOf)].some((skill, k) => skill?.fixed_skill_level && skill.fixed_skill_level !== 10 && m.skillLevels[k] === 10));
