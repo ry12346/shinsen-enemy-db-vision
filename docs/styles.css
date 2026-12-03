@@ -3527,7 +3527,14 @@ button.tag-chip { cursor:pointer; touch-action:manipulation; }
 .draft-resume-card small { color:var(--muted); }
 .formation-order-actions { display:flex; gap:5px; }
 .formation-order-actions .icon-button { width:36px; height:36px; }
-.formation-card-primary-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; }
+.formation-card-primary-row { display:grid; grid-template-columns:minmax(0,1fr); grid-auto-flow:column; grid-auto-columns:auto; gap:8px; align-items:center; }
+/* マイ編成：共存編成・自由編成 */
+.formation-kind-tabs { margin-top:2px; }
+.formation-kind-help { margin:-4px 2px 0; }
+.formation-kind-card .field > small { display:block; margin-top:6px; }
+.formation-kind-card .formation-conflict-notice { margin-top:10px; }
+.formation-conflict-notice { display:grid; gap:4px; }
+.formation-conflict-notice small { color:var(--muted); }
 .formation-history { margin-top:8px; border-top:1px solid rgba(255,255,255,.07); padding-top:7px; }
 .formation-history summary { cursor:pointer; color:var(--muted); font-size:.74rem; }
 .formation-history-list { display:grid; gap:9px; margin-top:8px; }
@@ -3556,7 +3563,8 @@ button.tag-chip { cursor:pointer; touch-action:manipulation; }
 @media (max-width:520px) {
   .draft-resume-card { align-items:flex-start; flex-direction:column; }
   .draft-resume-card .button-row { width:100%; }
-  .formation-card-primary-row { grid-template-columns:1fr; }
+  .formation-card-primary-row { grid-template-columns:1fr 1fr; grid-auto-flow:row; }
+  .formation-card-primary-row .formation-edit-button,.formation-card-primary-row > :nth-child(2):last-child { grid-column:1 / -1; }
   .shared-card-footer { align-items:flex-start; flex-direction:column; }
   .shared-card-footer .secondary-button,.shared-card-footer .primary-button { width:100%; }
 }
