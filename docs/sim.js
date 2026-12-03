@@ -4,14 +4,15 @@
 // 手順も研究所に合わせる：
 //   Tier測定  … tier0・tier05 のテンプレそれぞれと300戦（100戦ずつ）、兵種相性あり、結果をまとめて T0〜T3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
-//   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは3人の特性の分だけ、戦闘中の凸ボーナスなし
+//   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
+//              NPC専用の戦法も戦法Lvを選べる（研究所の固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
 //   兵種Lv    … 入力は部隊の兵種Lv（上限10、兵種大将の特性がある武将がいれば11）。研究所へは「兵種Lv−特性」を兵舎Lvとして渡す
 //   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （研究所のテンプレの「行動順」と同じく、相手を1だけ上回る分を振る）
-import * as RI from "./ri/ri-core.js?v=2.8.0";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.0";
+import * as RI from "./ri/ri-core.js?v=2.8.1";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.1";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -50,9 +51,13 @@ function blankLandMember() {
   return { hero: "", level: 50, bt: 0, troops: 10000, skills: ["", ""], skillLevels: [10, 10, 10] };
 }
 
+// troopLv：部隊の兵種Lv（null は「特性の分だけ」。2.8.1 より前に登録した守備軍と同じ）
 function blankLandDraft() {
-  return { id: "", name: "", landLevel: 5, troopType: "騎兵", note: "", members: [blankLandMember(), blankLandMember(), blankLandMember()] };
+  return { id: "", name: "", landLevel: 5, troopType: "騎兵", troopLv: null, note: "", members: [blankLandMember(), blankLandMember(), blankLandMember()] };
 }
+
+// 土地守備軍の条件（conditions）の形式。2：NPC専用の戦法の戦法Lvも入力した値・兵種Lvあり
+const LAND_CONDITIONS_VERSION = 2;
 
 function clampInt(v, min, max, def) {
   const n = Math.trunc(Number(v));
@@ -67,6 +72,7 @@ function cleanLandDraft(raw) {
   d.name = String(raw.name ?? "").trim().slice(0, 60);
   d.landLevel = clampInt(raw.landLevel, 1, 10, 5);
   d.troopType = TROOPS.includes(troop) ? troop : "騎兵";
+  d.troopLv = clampInt(raw.troopLv, 1, 11, null);
   d.note = String(raw.note ?? "").trim().slice(0, 300);
   d.members = [0, 1, 2].map((i) => {
     const m = raw.members?.[i] ?? {};
@@ -112,6 +118,8 @@ function cloneTeam(team) {
 }
 
 const label = (x) => x?.dname || x?.name_jp || x?.name || "";
+// 戦法を選んだときの戦法Lv。NPC専用の戦法は研究所のデータの戦法Lv（見たときの値）、ほかは10
+const defaultSkillLv = (skill) => clampInt(skill?.fixed_skill_level, 1, 10, 10);
 // 兵種：計算の中は研究所の「器械」のまま、画面はゲームの表記「兵器」
 const troopLabel = (t) => (t === "器械" ? "兵器" : t || "");
 // 戦法の種類：研究所のデータには中国語の表記（主動・被動・突擊）が残っているので、ゲームの表記に直して出す
@@ -209,7 +217,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.8.0`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.8.1`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -422,7 +430,7 @@ export function createSimulator(deps) {
       };
       if (extra.roles?.[role]?.level) team.members[i].level = extra.roles[role].level;
     });
-    // 土地守備軍など：兵種Lvは兵舎Lv＋特性から計算する
+    // 土地守備軍など：兵種Lvは兵舎Lv（登録した兵種Lv−特性）＋特性から計算する
     if (extra.barracksLevel != null) {
       team.barracks = extra.barracksLevel;
       team.troopLv = null;
@@ -500,7 +508,7 @@ export function createSimulator(deps) {
     const team = land.team ?? {};
     const conditions = team.conditions ?? {};
     const lineup = RI.tc(team.lineup ?? team, 0, riData()).team;
-    const settings = landSettings(conditions);
+    const settings = landSettings(conditions, lineup);
     if (!team.statsAtConfiguredLevel) {
       for (const role of ROLES) RI.Hs(lineup[role], 50, settings.roles[role].level);
     }
@@ -508,8 +516,9 @@ export function createSimulator(deps) {
     return { lineup, settings };
   }
 
-  // 研究所の pt / mt：守備軍の条件（武将ごとのレベル・兵力）。勢力・家門属性バフなし、兵舎Lv0（兵種Lvは特性の分だけ）
-  function landSettings(conditions) {
+  // 研究所の pt / mt：守備軍の条件（武将ごとのレベル・兵力・戦法Lv）。勢力・家門属性バフなし。
+  // 兵種Lvは登録した値（研究所へは「兵種Lv−特性」を兵舎Lvとして渡す）。登録していなければ兵舎Lv0（特性の分だけ）
+  function landSettings(conditions, lineup) {
     const clamp = (v, min, max, def) => {
       const n = Number(v);
       return Math.max(min, Math.min(max, Math.round(Number.isFinite(n) ? n : def)));
@@ -517,17 +526,30 @@ export function createSimulator(deps) {
     const s = RI.IG();
     for (const role of ROLES) {
       const r = conditions?.roles?.[role];
+      const skillLevels = [0, 1, 2].map((i) => clamp(r?.skillLevels?.[i], 1, 10, 10));
+      // 2.8.1 より前の登録は、NPC専用の戦法の戦法Lvを選べなかった（10のまま保存）。研究所の固定Lvとして読む
+      if (conditions?.version !== LAND_CONDITIONS_VERSION) {
+        const m = lineup?.[role];
+        [m?.hero ? skillOf(m.hero.unique_skill) : null, m?.skill1, m?.skill2].forEach((skill, i) => {
+          if (skill?.fixed_skill_level && skillLevels[i] === 10) skillLevels[i] = defaultSkillLv(skill);
+        });
+      }
       s.roles[role] = {
         level: clamp(r?.level, 1, 50, 50),
         troops: clamp(r?.troops, 1, 10000, 10000),
-        skillLevels: [0, 1, 2].map((i) => clamp(r?.skillLevels?.[i], 1, 10, 10)),
+        skillLevels,
       };
     }
     s.factionLinkLevel = 0;
     s.clanLinkLevel = 0;
-    s.barracksLevel = 0;
+    const troopLevel = clampInt(conditions?.troopLevel, 1, 11, null);
+    const g = troopLevel != null && lineup?.troopType ? RI.Gl(lineup)[lineup.troopType] : null;
+    s.barracksLevel = g ? Math.max(0, troopLevel - g.level) : 0;
     return s;
   }
+
+  // 土地守備軍の兵種Lv（計算に使う値）
+  const landTroopLevel = (lineup, settings) => RI.ql(lineup, [], settings.barracksLevel);
 
   // ------------------------------------------------------------ 土地守備軍の入力（管理者）
   // 入力 → 模擬戦の部隊（勢力・家門属性バフなし、兵舎Lv0＝兵種Lvは特性の分だけ）
@@ -550,6 +572,7 @@ export function createSimulator(deps) {
       name: land.name ?? "",
       landLevel: land.land_level,
       troopType: lineup.troopType,
+      troopLv: land.team?.conditions?.troopLevel ?? null,
       note: land.note ?? "",
       members: ROLES.map((role) => {
         const m = lineup[role];
@@ -601,11 +624,19 @@ export function createSimulator(deps) {
     const d = sim.landDraft;
     const f = (key) => `data-sim-land="${escapeAttr(key)}"`;
     const opt = (v, text, selected) => `<option value="${escapeAttr(v)}" ${selected ? "selected" : ""}>${escapeHtml(text)}</option>`;
-    // NPC専用などの「戦法レベル固定」の戦法は、選べないようにして固定の値を出す
-    const lvSelect = (key, value, skill) =>
-      skill?.fixed_skill_level
-        ? `<span class="sim-lv-fixed">Lv${escapeHtml(skill.fixed_skill_level)}固定</span>`
-        : `<select ${f(key)}>${Array.from({ length: 10 }, (_, k) => 10 - k).map((n) => opt(n, `Lv${n}`, value === n)).join("")}</select>`;
+    // NPC専用の戦法も選べる（選んだときは研究所のデータの戦法Lvが入る。土地Lvで変わるので見た値に直す）
+    const lvSelect = (key, value) => `<select ${f(key)}>${Array.from({ length: 10 }, (_, k) => 10 - k).map((n) => opt(n, `Lv${n}`, value === n)).join("")}</select>`;
+    // 兵種Lv：3人の特性の分が下限、上限は10（兵種大将の特性があれば11）
+    const draftTeam = landDraftToTeam(d);
+    const troop = troopInfo(draftTeam, toLineup(draftTeam));
+    const troopMax = Math.max(troop.cap, d.troopLv ?? 0);
+    const troopNote = d.troopLv == null
+      ? ""
+      : d.troopLv < troop.traits
+        ? `3人の特性だけで兵種Lv${troop.traits}になるので、Lv${troop.traits}で計算します。`
+        : d.troopLv > troop.cap
+          ? `兵種Lv${d.troopLv}には兵種大将の特性（兵種と凸の条件）が要るので、Lv${troop.cap}で計算します。`
+          : "";
     const slot = (m, i) => {
       const hero = heroOf(m.hero);
       const unique = hero ? skillOf(hero.unique_skill) : null;
@@ -621,27 +652,29 @@ export function createSimulator(deps) {
         </div>
         <div class="sim-skill-lv">
           <div class="field"><span class="field-label">固有戦法</span><div class="sim-unique-name">${escapeHtml(unique ? label(unique) : hero?.unique_skill || "—")}</div></div>
-          <div class="field"><span class="field-label">戦法Lv</span>${hero ? lvSelect(`${i}.sl0`, m.skillLevels[0], unique) : `<span class="sim-lv-fixed">—</span>`}</div>
+          <div class="field"><span class="field-label">戦法Lv</span>${hero ? lvSelect(`${i}.sl0`, m.skillLevels[0]) : `<span class="sim-lv-fixed">—</span>`}</div>
         </div>
         ${[0, 1]
           .map((k) => `<div class="sim-skill-lv">
           <label class="field"><span class="field-label">第${k + 1}戦法</span><input ${f(`${i}.skill${k}`)} list="sim-land-skill-list" value="${escapeAttr(m.skills[k])}" placeholder="なければ空のまま" autocomplete="off" /></label>
-          <div class="field"><span class="field-label">戦法Lv</span>${lvSelect(`${i}.sl${k + 1}`, m.skillLevels[k + 1], sk[k])}</div>
+          <div class="field"><span class="field-label">戦法Lv</span>${lvSelect(`${i}.sl${k + 1}`, m.skillLevels[k + 1])}</div>
         </div>`)
           .join("")}
       </div>`;
     };
     return `<details class="card sim-land-editor" data-sim-land-editor ${open ? "open" : ""}>
       <summary><strong>${d.id ? `土地守備軍を編集：${escapeHtml(d.name || "名前なし")}` : "土地守備軍を登録"}</strong><small class="muted">管理者だけに表示</small></summary>
-      <p class="muted sim-troop-note">NPCの守備軍を、武将・戦法・戦法Lvを1人ずつ選んで登録します。NPC専用の武将・戦法も選べます（候補の先頭）。副将はいなければ空のままで構いません。</p>
+      <p class="muted sim-troop-note">NPCの守備軍を、武将・戦法・戦法Lvを1人ずつ選んで登録します。NPC専用の武将・戦法も選べます（候補の先頭）。副将はいなければ空のままで構いません。<br />NPC専用の戦法は、選ぶと研究所のデータの戦法Lv（一鉄之守ならLv6）が入ります。土地Lvで変わるので、見た値に直してください。</p>
       ${landDatalistsHtml()}
-      <div class="sim-row3">
+      <div class="sim-row4">
         <label class="field"><span class="field-label">名前</span><input ${f("name")} maxlength="60" value="${escapeAttr(d.name)}" placeholder="空なら大将名＋軍" /></label>
         <label class="field"><span class="field-label">土地Lv</span><select ${f("landLevel")}>${Array.from({ length: 10 }, (_, k) => k + 1).map((n) => opt(n, `土地Lv${n}`, d.landLevel === n)).join("")}</select></label>
         <label class="field"><span class="field-label">兵種</span><select ${f("troopType")}>${TROOPS.map((t) => opt(t, troopLabel(t), d.troopType === t)).join("")}</select></label>
+        <label class="field"><span class="field-label">兵種Lv</span><select ${f("troopLv")}><option value="" ${d.troopLv == null ? "selected" : ""}>特性の分だけ（Lv${troop.traits}）</option>${Array.from({ length: troopMax }, (_, k) => k + 1).map((n) => opt(n, `Lv${n}`, d.troopLv === n)).join("")}</select></label>
       </div>
+      ${troopNote ? `<p class="muted sim-troop-note">${escapeHtml(troopNote)}</p>` : ""}
       <div class="sim-slots">${d.members.map(slot).join("")}</div>
-      <label class="field"><span class="field-label">メモ（任意）</span><input ${f("note")} maxlength="300" value="${escapeAttr(d.note)}" placeholder="出現する場所など" /></label>
+      <label class="field"><span class="field-label">メモ（任意）</span><input ${f("note")} maxlength="300" value="${escapeAttr(d.note)}" placeholder="注意点など" /></label>
       <div class="button-row sim-actions">
         <button type="button" class="secondary-button" data-action="sim-land-copy-enemy">模擬対戦の敵軍を写す</button>
         <button type="button" class="secondary-button" data-action="sim-land-clear">${d.id ? "編集をやめる" : "入力を消す"}</button>
@@ -818,7 +851,7 @@ export function createSimulator(deps) {
         <div class="sim-skill-line"><span class="muted">固有</span> ${escapeHtml(unique || "—")}</div>
         <label class="field"><span class="field-label">第1戦法</span><input ${f("skill0")} list="sim-skill-list" value="${escapeAttr(m.skills[0])}" placeholder="戦法名" autocomplete="off" /></label>
         <label class="field"><span class="field-label">第2戦法</span><input ${f("skill1")} list="sim-skill-list" value="${escapeAttr(m.skills[1])}" placeholder="戦法名" autocomplete="off" /></label>
-        ${m.skillLevels.some((n) => n < 10) ? `<small class="muted">戦法Lv：固有 ${m.skillLevels[0]}・第1 ${m.skillLevels[1]}・第2 ${m.skillLevels[2]}（土地守備軍の設定。固定の戦法は固定の値）</small>` : ""}
+        ${m.skillLevels.some((n) => n < 10) ? `<small class="muted">戦法Lv：固有 ${m.skillLevels[0]}・第1 ${m.skillLevels[1]}・第2 ${m.skillLevels[2]}（土地守備軍の設定）</small>` : ""}
         <label class="field"><span class="field-label">ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", "読み込んだ値のまま"]] : []), ...FOCUS.map((k) => [k, k])].map(([k, v]) => `<option value="${escapeAttr(k)}" ${focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         <label class="field"><span class="field-label">速度順</span><select ${f("speedOrder")}>${Object.entries(SPEED_ORDER).map(([k, v]) => `<option value="${escapeAttr(k)}" ${(m.speedOrder || "") === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${rank && computed.order.length > 1 ? `（${rank}番目に行動${spdNote}）` : ""}</small>` : ""}
@@ -1002,15 +1035,15 @@ export function createSimulator(deps) {
         if (!m?.hero) return "";
         const r = settings.roles[role];
         const skills = [skillOf(m.hero.unique_skill), m.skill1, m.skill2]
-          .map((s, k) => (s ? `${label(s)} Lv${s.fixed_skill_level ?? r.skillLevels[k]}` : ""))
+          .map((s, k) => (s ? `${label(s)} Lv${r.skillLevels[k]}` : ""))
           .filter(Boolean);
         return `<div><strong>${ROLE_LABEL[role]}：${escapeHtml(label(m.hero))}${m.hero.npc_only ? "（NPC専用）" : ""}</strong><small>Lv${r.level}・${m.breakthrough ?? 0}凸・兵力${r.troops.toLocaleString()}</small><small>${escapeHtml(skills.join("／") || "戦法なし")}</small></div>`;
-      }).join("")}<small>${escapeHtml(troopLabel(lineup.troopType) || "兵種未設定")}${land.note ? `・${escapeHtml(land.note)}` : ""}</small></div>
+      }).join("")}<small>${lineup.troopType ? `${escapeHtml(troopLabel(lineup.troopType))} 兵種Lv${landTroopLevel(lineup, settings)}${land.team?.conditions?.troopLevel ? "" : "（特性の分だけ）"}` : "兵種未設定"}${land.note ? `・${escapeHtml(land.note)}` : ""}</small></div>
       ${isAdmin() ? `<div class="button-row sim-actions"><button type="button" class="secondary-button" data-action="sim-land-edit">この守備軍を編集</button><button type="button" class="secondary-button" data-action="sim-land-delete" data-id="${escapeAttr(land.id)}">削除</button></div>` : ""}`;
     }
     return workspaceHtml(`
       <div class="card">
-        <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは3人の特性の分だけで計算します</small></div></div>
+        <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）で計算します</small></div></div>
         ${sorted.length
           ? `<label class="field"><span class="field-label">守備軍</span><select data-action-change="sim-land-select"><option value="">選んでください</option>${sorted
               .map((l) => `<option value="${escapeAttr(l.id)}" ${String(l.id) === String(sim.landId) ? "selected" : ""}>土地Lv${l.land_level}：${escapeHtml(l.name)}</option>`)
@@ -1196,7 +1229,7 @@ export function createSimulator(deps) {
           m.hero = hero;
           m.stats = null;
           m.bingxue = null;
-          m.skillLevels = [10, 10, 10];
+          m.skillLevels = [defaultSkillLv(skillOf(heroOf(hero)?.unique_skill)), 10, 10];
           if (m.focus === "keep") m.focus = "auto";
         }
       } else if (key === "level") m.level = Math.max(1, Math.min(50, Number(target.value) || 50));
@@ -1207,7 +1240,7 @@ export function createSimulator(deps) {
       else if (key === "skill0" || key === "skill1") {
         const k = Number(key.slice(-1));
         const value = target.value.trim();
-        if (value !== m.skills[k]) m.skillLevels[k + 1] = 10;
+        if (value !== m.skills[k]) m.skillLevels[k + 1] = defaultSkillLv(skillOf(value));
         m.skills[k] = value;
       }
     }
@@ -1235,25 +1268,26 @@ export function createSimulator(deps) {
       else if (key === "note") d.note = value.trim().slice(0, 300);
       else if (key === "landLevel") d.landLevel = clampInt(value, 1, 10, 5);
       else if (key === "troopType") d.troopType = TROOPS.includes(value) ? value : d.troopType;
+      else if (key === "troopLv") d.troopLv = clampInt(value, 1, 11, null);
       else {
         const [index, field] = key.split(".");
         const m = d.members[Number(index)];
         if (!m) return true;
         if (field === "hero") {
-          if (value.trim() !== m.hero) m.skillLevels[0] = 10;
+          if (value.trim() !== m.hero) m.skillLevels[0] = defaultSkillLv(skillOf(heroOf(value.trim())?.unique_skill));
           m.hero = value.trim();
         } else if (field === "level") m.level = clampInt(value, 1, 50, 50);
         else if (field === "bt") m.bt = clampInt(value, 0, 5, 0);
         else if (field === "troops") m.troops = clampInt(value, 1, 10000, 10000);
         else if (field === "skill0" || field === "skill1") {
           const k = Number(field.slice(-1));
-          if (value.trim() !== m.skills[k]) m.skillLevels[k + 1] = 10;
+          if (value.trim() !== m.skills[k]) m.skillLevels[k + 1] = defaultSkillLv(skillOf(value.trim()));
           m.skills[k] = value.trim();
         } else if (/^sl[012]$/.test(field)) m.skillLevels[Number(field.slice(2))] = clampInt(value, 1, 10, 10);
       }
       persistLand();
-      // 武将・戦法を変えたら固有戦法・固定Lv・警告を、数値は範囲内に直した値を出し直す
-      if (/\.(hero|skill0|skill1|level|troops)$/.test(key)) rerenderLandEditor();
+      // 武将・戦法を変えたら固有戦法・戦法Lv・警告を、数値は範囲内に直した値を、兵種・凸を変えたら兵種Lvの欄を出し直す
+      if (/\.(hero|skill0|skill1|level|troops|bt)$/.test(key) || key === "troopType" || key === "troopLv") rerenderLandEditor();
       return true;
     }
     if (target.dataset.simBingxue) {
@@ -1395,18 +1429,25 @@ export function createSimulator(deps) {
           team: {
             format: "ri-land",
             lineup: toBlob(team),
-            conditions: { roles: settings.roles },
+            conditions: { version: LAND_CONDITIONS_VERSION, roles: settings.roles, ...(d.troopLv != null ? { troopLevel: d.troopLv } : {}) },
             statsAtConfiguredLevel: false,
           },
         });
-        // API 2.7.0 より前は上書きできず、新しく登録される（id が返らない）
-        if (update && !response?.id) showToast("API が古いため、上書きではなく新しく登録されました。API を 2.7.0 にしてから、古いほうを削除してください。", "error");
-        else showToast(update ? "土地守備軍を上書き保存しました。" : "土地守備軍を登録しました。", "success");
         sim.landDraft = blankLandDraft();
         sim.landEditorOpen = false;
         persistLand();
         await loadServer({ force: true });
         if (response?.id) sim.landId = String(response.id);
+        // API 2.7.0 より前は上書きできず、新しく登録される（id が返らない）。
+        // API 2.8.1 より前は兵種Lv・条件の形式を保存しない（NPC専用の戦法の戦法Lv10も研究所の固定Lvとして読まれる）
+        const saved = response?.id ? sim.lands.find((l) => String(l.id) === String(response.id)) : null;
+        const npcLv10 = d.members.some((m) =>
+          [skillOf(heroOf(m.hero)?.unique_skill), ...m.skills.map(skillOf)].some((skill, k) => skill?.fixed_skill_level && skill.fixed_skill_level !== 10 && m.skillLevels[k] === 10));
+        const lost = [d.troopLv != null ? "兵種Lv" : "", npcLv10 ? "NPC専用の戦法のLv10" : ""].filter(Boolean);
+        const oldApi = saved && saved.team?.conditions?.version !== LAND_CONDITIONS_VERSION && lost.length;
+        if (update && !response?.id) showToast("API が古いため、上書きではなく新しく登録されました。API を 2.8.1 にしてから、古いほうを削除してください。", "error");
+        else if (oldApi) showToast(`API が古いため、${lost.join("と")}を保存できませんでした。API を 2.8.1 にしてから、もう一度保存してください。`, "error");
+        else showToast(update ? "土地守備軍を上書き保存しました。" : "土地守備軍を登録しました。", "success");
         sim.landResult = null;
         sim.landMany = null;
         renderBody();
@@ -1425,6 +1466,7 @@ export function createSimulator(deps) {
           ...d,
           name: d.name || (b.members[0]?.hero ? `${b.members[0].hero}軍` : ""),
           troopType: b.troopType,
+          troopLv: troopInfo(b, toLineup(b)).level,
           members: b.members.map((m) => ({ hero: m.hero, level: m.level, bt: m.bt, troops: m.troops, skills: m.skills, skillLevels: m.skillLevels })),
         });
         persistLand();
