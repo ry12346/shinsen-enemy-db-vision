@@ -1,8 +1,9 @@
-import { createSimulator } from "./sim.js?v=2.8.2";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.2";
+import { createSimulator } from "./sim.js?v=2.9.0";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.9.0";
 
-const APP_VERSION = "2.8.2";
+const APP_VERSION = "2.9.0";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
+const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
 const TROOP_LEVEL_MAX = 11;
 const FORMATION_CONSULTATION_DRAFT_PREFIX = "shinsen-formation-consultation-draft-v1:";
@@ -90,6 +91,8 @@ const state = {
   intel: null,
   myInventory: null,
   myFormations: [],
+  // マイ編成の一覧で開いている種類（共存編成・自由編成）
+  formationListKind: (() => { try { return localStorage.getItem(FORMATION_LIST_KIND_KEY) === "free" ? "free" : "coexist"; } catch { return "coexist"; } })(),
   myFormationShareSets: [],
   formationShareSelection: [],
   formationShareTitle: "",
@@ -3427,7 +3430,7 @@ function renderIntelBody() {
 }
 
 
-function newFormationDraft() {
+function newFormationDraft(kind = "coexist") {
   return {
     id: "",
     name: "",
@@ -3435,6 +3438,7 @@ function newFormationDraft() {
     troopLevel: "",
     note: "",
     tags: [],
+    kind: kind === "free" ? "free" : "coexist",
     isShared: false,
     shareToken: null,
     members: [1, 2, 3].map((slot) => ({
@@ -3463,6 +3467,7 @@ function cloneFormationForEdit(formation) {
   draft.troopLevel = formation.troopLevel ?? "";
   draft.note = formation.note || "";
   draft.tags = Array.isArray(formation.tags) ? [...formation.tags] : [];
+  draft.kind = formationKind(formation);
   draft.isShared = Boolean(formation.isShared);
   draft.shareToken = formation.shareToken || null;
   for (const member of formation.members ?? []) {
@@ -3600,8 +3605,14 @@ function renderMyFormationsBody() {
   const singleShared = state.myFormations.filter((formation) => formation.isShared);
   const draftData = state.formationDraftRemote?.payload;
   const hasDraft = draftData && typeof draftData === "object" && ((draftData.name || "").trim() || (draftData.note || "").trim() || draftData.troopType || (draftData.tags ?? []).length || (draftData.members ?? []).some((row) => row.generalQookkaId || row.tactic1QookkaId || row.tactic2QookkaId));
-  const formationCards = state.myFormations.length
-    ? `<div class="formation-card-grid">${state.myFormations.map((formation, index) => `
+  // 共存編成・自由編成を分けて出す（並び替えも同じ種類の中だけ）
+  const listKind = state.formationListKind === "free" ? "free" : "coexist";
+  const otherKind = listKind === "free" ? "coexist" : "free";
+  const kindCounts = { coexist: 0, free: 0 };
+  for (const formation of state.myFormations) kindCounts[formationKind(formation)] += 1;
+  const listed = state.myFormations.filter((formation) => formationKind(formation) === listKind);
+  const formationCards = listed.length
+    ? `<div class="formation-card-grid">${listed.map((formation, index) => `
       <article class="card formation-card">
         <div class="formation-card-head">
           <div>
@@ -3613,19 +3624,27 @@ function renderMyFormationsBody() {
           </div>
           <div class="formation-order-actions" aria-label="並び替え">
             <button type="button" class="icon-button" data-action="move-formation" data-id="${escapeAttr(formation.id)}" data-direction="up" ${index === 0 ? "disabled" : ""} aria-label="上へ">↑</button>
-            <button type="button" class="icon-button" data-action="move-formation" data-id="${escapeAttr(formation.id)}" data-direction="down" ${index === state.myFormations.length - 1 ? "disabled" : ""} aria-label="下へ">↓</button>
+            <button type="button" class="icon-button" data-action="move-formation" data-id="${escapeAttr(formation.id)}" data-direction="down" ${index === listed.length - 1 ? "disabled" : ""} aria-label="下へ">↓</button>
           </div>
         </div>
         ${formationTagsHtml(formation)}
+        ${listKind === "coexist" ? formationConflictNoticeHtml(formationConflicts(formation)) : ""}
         <div class="formation-summary">${formationSummaryMembers(formation)}</div>
         ${formation.note ? `<p class="formation-note">${escapeHtml(formation.note)}</p>` : ""}
         <div class="formation-card-primary-row">
           <button type="button" class="primary-button formation-edit-button" data-action="edit-my-formation" data-id="${escapeAttr(formation.id)}">編成を編集</button>
           ${!formation.isShared ? `<button type="button" class="secondary-button compact-button" data-action="share-my-formation" data-id="${escapeAttr(formation.id)}">共有</button>` : ""}
+          <button type="button" class="secondary-button compact-button" data-action="set-formation-kind" data-id="${escapeAttr(formation.id)}" data-kind="${otherKind}">${FORMATION_KIND_LABEL[otherKind]}へ移す</button>
         </div>
         ${formationHistoryHtml(formation)}
       </article>`).join("")}</div>`
-    : `<div class="card empty-state"><strong>まだ編成がありません</strong><p class="muted">「編成を登録」から最初の編成を作成できます。</p></div>`;
+    : state.myFormations.length
+      ? `<div class="card empty-state"><strong>${FORMATION_KIND_LABEL[listKind]}はまだありません</strong><p class="muted">「編成を登録」で${FORMATION_KIND_LABEL[listKind]}を作るか、${FORMATION_KIND_LABEL[otherKind]}のカードの「${FORMATION_KIND_LABEL[listKind]}へ移す」で移せます。</p></div>`
+      : `<div class="card empty-state"><strong>まだ編成がありません</strong><p class="muted">「編成を登録」から最初の編成を作成できます。</p></div>`;
+  const kindTabs = `<div class="segmented formation-kind-tabs" role="tablist" aria-label="編成の種類">
+    ${["coexist", "free"].map((kind) => `<button type="button" role="tab" aria-selected="${listKind === kind}" class="${listKind === kind ? "active" : ""}" data-action="formation-list-kind" data-kind="${kind}">${FORMATION_KIND_LABEL[kind]} ${kindCounts[kind]}</button>`).join("")}
+  </div>
+  <p class="muted compact-note formation-kind-help">${escapeHtml(FORMATION_KIND_HELP[listKind])}</p>`;
 
   const consultationHtml = consultationManagementHtml();
   const shareManagementHtml = (singleShared.length || shareSets.length) ? `
@@ -3643,7 +3662,7 @@ function renderMyFormationsBody() {
     content: `
       <div class="page-content formation-page">
         <div class="formation-primary-actions">
-          <button type="button" class="primary-button create-formation-button" data-action="new-my-formation" ${hasInventory ? "" : "disabled"}>＋ 編成を登録</button>
+          <button type="button" class="primary-button create-formation-button" data-action="new-my-formation" ${hasInventory ? "" : "disabled"}>＋ ${FORMATION_KIND_LABEL[listKind]}を登録</button>
           <button type="button" class="secondary-button create-formation-button" data-action="begin-share-formations" ${state.myFormations.length ? "" : "disabled"}>複数編成をまとめて共有</button>
           <button type="button" class="secondary-button create-formation-button consultation-create-button" data-action="new-formation-consultation" ${hasInventory ? "" : "disabled"}>編成相談を作成</button>
           <button type="button" class="secondary-button create-formation-button" data-action="open-formation-support">他人の編成を組む</button>
@@ -3653,6 +3672,7 @@ function renderMyFormationsBody() {
         ${consultationHtml}
         ${shareManagementHtml}
         <div class="section-heading"><h2>保存した編成</h2><span>${state.myFormations.length}件</span></div>
+        ${kindTabs}
         ${formationCards}
       </div>`,
     activeNav: "formations",
@@ -3808,29 +3828,78 @@ function formationHasTag(formation, tag) {
   return Array.isArray(formation?.tags) && formation.tags.includes(tag);
 }
 
+// マイ編成の種類
+//   共存編成：同時に使う部隊。共存編成どうしでは同じ武将・同じ戦法（奮戦は2つまで）を使えない
+//   自由編成：いろいろ試すための編成。ほかの編成で使っている武将・戦法も使える
+// API 2.9.0 より前は kind がないので、これまでどおり「スタダ」タグの編成を自由編成として扱う
+const FORMATION_KIND_LABEL = { coexist: "共存編成", free: "自由編成" };
+const FORMATION_KIND_HELP = {
+  coexist: "同時に使う部隊です。共存編成どうしでは、同じ武将・同じ戦法を使えません（奮戦は2つまで）。",
+  free: "いろいろ試すための編成です。ほかの編成で使っている武将・戦法も使えます。",
+};
+
+function formationKind(formation) {
+  if (formation?.kind === "free" || formation?.kind === "coexist") return formation.kind;
+  return formationHasTag(formation, "スタダ") ? "free" : "coexist";
+}
+
+// 共存編成で使っている武将・戦法（excludeFormationId は今編集している編成）
+//   general / tactic：ID → 使っている編成名、tacticCount：ID → 使っている数
 function formationUsageMaps(excludeFormationId = "") {
   const general = new Map();
   const tactic = new Map();
+  const tacticCount = new Map();
+  const push = (map, id, name) => {
+    const list = map.get(id) ?? [];
+    if (!list.includes(name)) list.push(name);
+    map.set(id, list);
+  };
   for (const formation of state.myFormations ?? []) {
     if (excludeFormationId && String(formation.id) === String(excludeFormationId)) continue;
+    if (formationKind(formation) !== "coexist") continue;
+    const formationName = formation.name || "名称未設定";
     for (const member of formation.members ?? []) {
-      if (member.generalQookkaId) {
-        const list = general.get(member.generalQookkaId) ?? [];
-        const formationName = formation.name || "名称未設定";
-        if (!list.includes(formationName)) list.push(formationName);
-        general.set(member.generalQookkaId, list);
-      }
-      if (formationHasTag(formation, "スタダ")) continue;
+      if (member.generalQookkaId) push(general, member.generalQookkaId, formationName);
       for (const id of [member.tactic1QookkaId, member.tactic2QookkaId]) {
         if (!id) continue;
-        const list = tactic.get(id) ?? [];
-        const formationName = formation.name || "名称未設定";
-        if (!list.includes(formationName)) list.push(formationName);
-        tactic.set(id, list);
+        push(tactic, id, formationName);
+        tacticCount.set(id, (tacticCount.get(id) ?? 0) + 1);
       }
     }
   }
-  return { general, tactic };
+  return { general, tactic, tacticCount };
+}
+
+// ほかの共存編成と重なっている武将・戦法（「名前（使っている編成）」の形）
+function formationConflicts(formation) {
+  const usage = formationUsageMaps(formation?.id || "");
+  const generals = [];
+  const own = new Map();
+  for (const member of formation?.members ?? []) {
+    if (member.generalQookkaId && usage.general.has(member.generalQookkaId)) {
+      generals.push(`${member.generalName || "武将"}（${usage.general.get(member.generalQookkaId).join("・")}）`);
+    }
+    for (const [id, name] of [[member.tactic1QookkaId, member.tactic1Name], [member.tactic2QookkaId, member.tactic2Name]]) {
+      if (!id) continue;
+      const current = own.get(id) ?? { name: name || "戦法", count: 0 };
+      current.count += 1;
+      own.set(id, current);
+    }
+  }
+  const tactics = [];
+  for (const [id, { name, count }] of own.entries()) {
+    const used = usage.tacticCount.get(id) ?? 0;
+    if (used && used + count > maxTacticCopies({ name })) tactics.push(`${name}（${usage.tactic.get(id).join("・")}）`);
+  }
+  return { generals, tactics, any: generals.length > 0 || tactics.length > 0 };
+}
+
+function formationConflictNoticeHtml(conflicts, { editing = false } = {}) {
+  if (!conflicts.any) return "";
+  return `<div class="notice warning formation-conflict-notice"><strong>ほかの共存編成と重なっています</strong>
+    ${conflicts.generals.length ? `<div>武将：${conflicts.generals.map(escapeHtml).join("、")}</div>` : ""}
+    ${conflicts.tactics.length ? `<div>戦法：${conflicts.tactics.map(escapeHtml).join("、")}</div>` : ""}
+    <small>${editing ? "このままでは保存できません。入れ替えるか、自由編成にしてください。" : "どちらかの編成を自由編成に移すか、入れ替えてください。"}</small></div>`;
 }
 
 function syncFormationDraftFromEditor() {
@@ -3869,6 +3938,18 @@ function favoriteFirst(items) {
   return [...(items ?? [])].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || String(a.name || "").localeCompare(String(b.name || ""), "ja"));
 }
 
+// 編成の種類（共存編成・自由編成）。共存編成で、ほかの共存編成と重なっているときは注意を出す
+function formationKindEditorHtml(draft) {
+  const kind = formationKind(draft);
+  return `<div class="card formation-kind-card"><div class="field"><span>種類</span>
+    <div class="segmented formation-kind-tabs" role="radiogroup" aria-label="編成の種類">
+      ${["coexist", "free"].map((value) => `<button type="button" role="radio" aria-checked="${kind === value}" class="${kind === value ? "active" : ""}" data-action="set-draft-formation-kind" data-kind="${value}">${FORMATION_KIND_LABEL[value]}</button>`).join("")}
+    </div>
+    <small class="muted">${escapeHtml(FORMATION_KIND_HELP[kind])}</small></div>
+    ${kind === "coexist" ? formationConflictNoticeHtml(formationConflicts(draft), { editing: true }) : ""}
+  </div>`;
+}
+
 function formationTagEditorHtml(draft) {
   const suggestions = ["主力", "スタダ", "対計略", "対兵刃", "攻城", "試作"];
   const selected = new Set(draft.tags ?? []);
@@ -3887,8 +3968,6 @@ function currentPickerOptions() {
   const selectedIds = picker.selectedIds ?? [];
   const selectedSet = new Set(selectedIds);
   const tacticUseCounts = new Map();
-  const usage = formationUsageMaps(state.formationDraft?.id || "");
-  const startupDraft = formationHasTag(state.formationDraft, "スタダ");
 
   if (picker.kind === "tactic") {
     for (const row of state.formationDraft?.members ?? []) {
@@ -3937,15 +4016,24 @@ function formationPickerListHtml() {
   if (!picker) return "";
   const options = currentPickerOptions();
   const selectedIds = picker.selectedIds ?? [];
+  // 共存編成のときだけ、ほかの共存編成で使っている武将・戦法を選べなくする（自由編成は「使用中」と出すだけ）
   const usage = formationUsageMaps(state.formationDraft?.id || "");
+  const coexistDraft = formationKind(state.formationDraft) === "coexist";
+  const localTacticCounts = new Map();
+  if (picker.kind === "tactic") {
+    for (const row of state.formationDraft?.members ?? []) {
+      if (Number(row.slot) === Number(picker.slot)) continue;
+      for (const id of [row.tactic1QookkaId, row.tactic2QookkaId]) if (id) localTacticCounts.set(id, (localTacticCounts.get(id) || 0) + 1);
+    }
+  }
   return options.length
     ? options.map((item) => {
       const selectionLabel = formationPickerSelectionLabel(picker, item.qookkaId);
       const selected = selectedIds.includes(item.qookkaId);
       const usedIn = picker.kind === "general" ? (usage.general.get(item.qookkaId) ?? []) : (usage.tactic.get(item.qookkaId) ?? []);
       const usageText = usedIn.length ? `使用中：${usedIn.slice(0, 2).join(" / ")}${usedIn.length > 2 ? ` ほか${usedIn.length - 2}` : ""}` : "";
-      const startupDraft = formationHasTag(state.formationDraft, "スタダ");
-      const blockedByUsage = picker.kind === "tactic" && !selected && !startupDraft && usedIn.length >= maxTacticCopies(item);
+      const usedCount = picker.kind === "general" ? usedIn.length : (usage.tacticCount.get(item.qookkaId) ?? 0) + (localTacticCounts.get(item.qookkaId) ?? 0);
+      const blockedByUsage = coexistDraft && !selected && usedIn.length > 0 && (picker.kind === "general" || usedCount >= maxTacticCopies(item));
       return `<div class="choice-option-row ${selected ? "selected" : ""} ${blockedByUsage ? "usage-blocked" : ""}">
         <button type="button" class="choice-option ${selected ? "selected multi-selected" : ""}" data-action="toggle-formation-choice" data-id="${escapeAttr(item.qookkaId)}" data-name="${escapeAttr(item.name)}" aria-pressed="${selected ? "true" : "false"}" ${blockedByUsage ? "disabled" : ""}>
           <div class="choice-option-main"><strong title="${escapeAttr(item.name)}">${escapeHtml(item.name)}</strong><span class="choice-selection-badge ${selectionLabel ? "" : "empty"}" ${selectionLabel ? "" : 'aria-hidden="true"'}>${escapeHtml(selectionLabel || (picker.kind === "general" ? "副将2" : "第2戦法"))}</span></div>
@@ -6229,6 +6317,7 @@ function renderFormationEditor() {
               <label class="field"><span>兵種Lv</span><select name="troopLevel" data-formation-path="troopLevel"><option value="">未設定</option>${Array.from({length:TROOP_LEVEL_MAX},(_,i)=>i+1).map((lv)=>`<option value="${lv}" ${Number(draft.troopLevel)===lv?"selected":""}>Lv${lv}${lv>10?"（兵種大将）":""}</option>`).join("")}</select></label>
             </div>
           </div>
+          ${formationKindEditorHtml(draft)}
           ${formationTagEditorHtml(draft)}
           ${formationGeneralBatchButtonHtml()}
           <div class="formation-dnd-help">武将・戦法は <strong>⋮⋮</strong> をドラッグして入れ替えできます。戦法は武将欄をタップして開き、別武将へ動かすときは両方を開いてください。</div>
@@ -7912,6 +8001,30 @@ document.addEventListener("click", async (event) => {
     tags.add(tag); state.formationDraft.tags = [...tags];
     scheduleFormationDraftSave(); renderFormationEditor(); return;
   }
+  if (action === "formation-list-kind") {
+    state.formationListKind = button.dataset.kind === "free" ? "free" : "coexist";
+    try { localStorage.setItem(FORMATION_LIST_KIND_KEY, state.formationListKind); } catch {}
+    renderMyFormationsBody();
+    return;
+  }
+  if (action === "set-draft-formation-kind") {
+    if (!state.formationDraft) return;
+    state.formationDraft.kind = button.dataset.kind === "free" ? "free" : "coexist";
+    scheduleFormationDraftSave(); renderFormationEditor(); return;
+  }
+  if (action === "set-formation-kind") {
+    const kind = button.dataset.kind === "free" ? "free" : "coexist";
+    showLoading(`${FORMATION_KIND_LABEL[kind]}へ移しています...`);
+    try {
+      await apiRequest("my_formation_set_kind", { id: button.dataset.id, kind });
+      await loadMyFormationData({ force: true });
+      showToast(`${FORMATION_KIND_LABEL[kind]}へ移しました。`, "success");
+      renderMyFormationsBody();
+    } catch (error) {
+      showToast(error.code === "UNKNOWN_ACTION" ? "API が古いため移せません。API を 2.9.0 にしてください。" : error.message, "error");
+    } finally { hideLoading(); }
+    return;
+  }
   if (action === "resume-formation-draft") {
     const payload = state.formationDraftRemote?.payload;
     if (!payload) return;
@@ -7934,8 +8047,12 @@ document.addEventListener("click", async (event) => {
     const id = button.dataset.id || "";
     const direction = button.dataset.direction === "up" ? -1 : 1;
     const index = state.myFormations.findIndex((row) => row.id === id);
-    const target = index + direction;
-    if (index < 0 || target < 0 || target >= state.myFormations.length) return;
+    if (index < 0) return;
+    // 同じ種類（共存編成・自由編成）の中で、隣の編成と入れ替える
+    const kind = formationKind(state.myFormations[index]);
+    let target = index + direction;
+    while (target >= 0 && target < state.myFormations.length && formationKind(state.myFormations[target]) !== kind) target += direction;
+    if (target < 0 || target >= state.myFormations.length) return;
     const next = [...state.myFormations];
     [next[index], next[target]] = [next[target], next[index]];
     state.myFormations = next;
@@ -7994,6 +8111,7 @@ document.addEventListener("click", async (event) => {
       draft.isShared = false;
       draft.shareToken = null;
       draft.name = `${source.name || "共有編成"}（コピー）`;
+      draft.kind = "free"; // 共有された編成は、まず自由編成で試す
       const ownedGenerals = new Set((state.myInventory?.generals ?? []).map((row) => row.qookkaId));
       const ownedTactics = new Set((state.myInventory?.tactics ?? []).map((row) => row.qookkaId));
       for (const member of draft.members ?? []) {
@@ -8082,11 +8200,11 @@ document.addEventListener("click", async (event) => {
     finally { hideLoading(); }
   }
   if (action === "adopt-formation-consultation-proposal") {
-    if (!window.confirm("この提案をマイ編成へコピーしますか？既存編成は変更しません。")) return;
+    if (!window.confirm("この提案をマイ編成の自由編成へコピーしますか？既存編成は変更しません。共存編成として使うときは、コピーしたあとで「共存編成へ移す」を押してください。")) return;
     showLoading("提案をマイ編成へ採用中...");
     try {
       const response = await apiRequest("my_formation_consultation_adopt", { proposalId: button.dataset.id });
-      showToast(`${response.formations?.length || 0}部隊をマイ編成へ追加しました。`, "success");
+      showToast(`${response.formations?.length || 0}部隊をマイ編成の自由編成へ追加しました。`, "success");
       await renderFormationConsultationDetail();
     } catch (error) { showToast(error.message, "error"); }
     finally { hideLoading(); }
@@ -8294,7 +8412,7 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "new-my-formation") {
     if (!state.myInventory?.generals?.length) { showToast("先に所持情報を同期してください。", "error"); return; }
-    state.formationDraft = newFormationDraft();
+    state.formationDraft = newFormationDraft(state.formationListKind);
     state.formationPicker = null;
     state.formationSwap = null;
     state.formationExpandedTacticSlots = [];

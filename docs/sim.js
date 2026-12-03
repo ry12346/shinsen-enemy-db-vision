@@ -12,8 +12,8 @@
 //   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を1だけ上回る分を振る）
-import * as RI from "./ri/ri-core.js?v=2.8.2";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.2";
+import * as RI from "./ri/ri-core.js?v=2.9.0";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.9.0";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -218,7 +218,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.8.2`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.9.0`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -918,8 +918,10 @@ export function createSimulator(deps) {
       </select></label>`;
   }
 
+  // 自由編成（API 2.9.0 より前は「スタダ」タグの編成）には印を付ける
   function myFormationOptions() {
-    return (state.myFormations ?? []).map((f) => ({ value: `my:${f.id}`, label: `マイ編成：${f.name || (f.members ?? []).map((m) => m.generalName).join("・")}` }));
+    const isFree = (f) => f.kind === "free" || (!f.kind && (f.tags ?? []).includes("スタダ"));
+    return (state.myFormations ?? []).map((f) => ({ value: `my:${f.id}`, label: `マイ編成${isFree(f) ? "（自由編成）" : ""}：${f.name || (f.members ?? []).map((m) => m.generalName).join("・")}` }));
   }
 
   function templateOptions() {
