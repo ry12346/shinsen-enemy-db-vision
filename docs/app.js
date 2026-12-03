@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.7.1";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.7.1";
+import { createSimulator } from "./sim.js?v=2.8.0";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.0";
 
-const APP_VERSION = "2.7.1";
+const APP_VERSION = "2.8.0";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
 const TROOP_LEVEL_MAX = 11;
@@ -1346,8 +1346,13 @@ function navHtml(active) {
     ...(admin ? [["usage", "▥", "使用状況"]] : []),
     ["settings", "⚙", "設定"],
   ];
+  // PC（幅1024px以上）では左のメニューになる。ロゴ・管理者の表示はPCだけ（CSSで出し分け）
   return `
     <nav class="bottom-nav" aria-label="主要メニュー" style="--nav-count:${items.length}">
+      <div class="nav-brand" aria-hidden="true">
+        <span class="brand-mark brand-text">信長<br />真戦</span>
+        <span class="nav-brand-text"><strong>作戦室</strong><small>v${escapeHtml(APP_VERSION)}</small></span>
+      </div>
       ${items
         .map(
           ([view, icon, label]) => `
@@ -1357,6 +1362,7 @@ function navHtml(active) {
             </button>`,
         )
         .join("")}
+      ${admin ? `<div class="nav-foot"><span class="badge role-pill">管理者</span></div>` : ""}
     </nav>`;
 }
 
@@ -1370,7 +1376,7 @@ function pageHtml({
   shellClass = "",
 }) {
   return `
-    <main class="page-shell ${escapeAttr(shellClass)}">
+    <main class="page-shell ${showNav ? "has-nav" : "no-nav"} ${escapeAttr(shellClass)}">
       <header class="page-header">
         ${
           backAction
@@ -2853,18 +2859,19 @@ function renderReview() {
     showNav: false,
     shellClass: "review-shell",
     content: `
-      <section class="page-content review-page-content">
+      <section class="page-content review-page-content ${file ? "review-with-image" : ""}">
         ${suggestionsHtml()}
         ${
           file
-            ? `<div class="card preview-card">
+            ? `<div class="review-image-column"><div class="card preview-card">
                 <button type="button" class="image-preview-button" data-action="open-review-image">
                   <img src="${file.previewUrl}" alt="確認用の戦報画像" />
                   <span class="image-preview-caption"><span>画像を拡大して照合</span><span>${file.orientation === "portrait" ? "縦画面" : "横画面"}</span></span>
                 </button>
-              </div>`
+              </div></div>`
             : ""
         }
+        <div class="review-form-column">
         <div class="notice ${draft.completenessScore >= 75 ? "success" : "warning"}">
           敵側の各文字欄を切り出して拡大したOCR結果です。一門名は長い名称まで広く切り出し、先頭の紋章記号を補正します。スマホ標準スクリーンショットでは凸数も珠の色から判定します。内容は登録前に確認してください。横画面のゲーム内スクショでは第2戦法が画像外になる場合があります。
           <div class="badge-row" style="margin-top:8px"><span class="badge info">シーズン：${escapeHtml(draft.seasonName || state.currentSeason || "未設定")}</span></div>
@@ -2961,6 +2968,7 @@ function renderReview() {
         <div class="review-sticky-bar">
           <button type="button" class="secondary-button" data-action="back-to-upload">戻る</button>
           <button type="button" class="primary-button" data-action="save-observation">確認して登録</button>
+        </div>
         </div>
       </section>`,
   });
@@ -3593,7 +3601,7 @@ function renderMyFormationsBody() {
   const draftData = state.formationDraftRemote?.payload;
   const hasDraft = draftData && typeof draftData === "object" && ((draftData.name || "").trim() || (draftData.note || "").trim() || draftData.troopType || (draftData.tags ?? []).length || (draftData.members ?? []).some((row) => row.generalQookkaId || row.tactic1QookkaId || row.tactic2QookkaId));
   const formationCards = state.myFormations.length
-    ? state.myFormations.map((formation, index) => `
+    ? `<div class="formation-card-grid">${state.myFormations.map((formation, index) => `
       <article class="card formation-card">
         <div class="formation-card-head">
           <div>
@@ -3616,7 +3624,7 @@ function renderMyFormationsBody() {
           ${!formation.isShared ? `<button type="button" class="secondary-button compact-button" data-action="share-my-formation" data-id="${escapeAttr(formation.id)}">共有</button>` : ""}
         </div>
         ${formationHistoryHtml(formation)}
-      </article>`).join("")
+      </article>`).join("")}</div>`
     : `<div class="card empty-state"><strong>まだ編成がありません</strong><p class="muted">「編成を登録」から最初の編成を作成できます。</p></div>`;
 
   const consultationHtml = consultationManagementHtml();
@@ -6556,7 +6564,7 @@ async function renderSettings() {
     title: "設定",
     subtitle: state.member?.role === "admin" ? (state.member?.displayName ?? "") : "",
     activeNav: "settings",
-    content: `<section class="page-content"><div class="card"><p class="muted" style="margin:0">読み込み中...</p></div></section>`,
+    content: `<section class="page-content settings-page"><div class="card"><p class="muted" style="margin:0">読み込み中...</p></div></section>`,
   });
 
   try {
@@ -6614,7 +6622,7 @@ function renderSettingsBody() {
       <span>Safari下部の共有ボタン →「ホーム画面に追加」を選ぶと、アプリのように全画面で使えます。</span>
     </div>
 
-    <div class="notice info" style="font-size:.8rem">アプリバージョン：${escapeHtml(APP_VERSION)}</div>
+    <div class="notice info settings-version" style="font-size:.8rem">アプリバージョン：${escapeHtml(APP_VERSION)}</div>
 
     <div class="card">
       <div class="card-header"><div><h2>マイ編成の所持情報</h2><small>低頻度の設定・更新</small></div></div>

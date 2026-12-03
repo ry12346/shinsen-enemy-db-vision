@@ -10,8 +10,8 @@
 //   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （研究所のテンプレの「行動順」と同じく、相手を1だけ上回る分を振る）
-import * as RI from "./ri/ri-core.js?v=2.7.1";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.7.1";
+import * as RI from "./ri/ri-core.js?v=2.8.0";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.0";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -209,7 +209,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.7.1`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.8.0`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -958,18 +958,37 @@ export function createSimulator(deps) {
     </div>`;
   }
 
+  // PC（幅1360px以上）では左に入力、右に操作と結果を並べる。スマホは今までどおり縦に並ぶ
+  function workspaceHtml(main, side, hasResult) {
+    return `<div class="sim-workspace">
+      <div class="sim-main">${main}</div>
+      <div class="sim-side">${side}${hasResult ? "" : `<p class="sim-side-empty muted">結果はここに出ます。</p>`}</div>
+    </div>`;
+  }
+
+  // 結果を見えるところへ動かす。PCの2列表示では右の欄にすでに見えているので、ページは動かさない
+  function revealResult() {
+    const result = document.querySelector(".sim-result");
+    if (!result) return;
+    const side = result.closest(".sim-side");
+    if (side && getComputedStyle(side).position === "sticky") return;
+    result.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function mockHtml() {
-    return `
-      ${teamEditorHtml("A", "自軍", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"))}
-      ${teamEditorHtml("B", "敵軍", sourceSelectHtml("B", [...templateOptions(), ...landOptions(), ...myFormationOptions()], "テンプレ・土地守備軍から読み込む"))}
-      <div class="button-row sim-actions">
+    return workspaceHtml(
+      `${teamEditorHtml("A", "自軍", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"))}
+      ${teamEditorHtml("B", "敵軍", sourceSelectHtml("B", [...templateOptions(), ...landOptions(), ...myFormationOptions()], "テンプレ・土地守備軍から読み込む"))}`,
+      `<div class="button-row sim-actions">
         <button type="button" class="secondary-button" data-action="sim-swap">入れ替え</button>
         <button type="button" class="secondary-button" data-action="sim-run-many" ${sim.busy ? "disabled" : ""}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
         <button type="button" class="primary-button" data-action="sim-run-one">1戦する</button>
       </div>
       <p class="muted">敵一覧の部隊からも「模擬対戦」で読み込めます。</p>
       ${sim.many ? manyHtml(sim.many, ["自軍", "敵軍"]) : ""}
-      ${battleHtml(sim.result, ["自軍", "敵軍"])}`;
+      ${battleHtml(sim.result, ["自軍", "敵軍"])}`,
+      Boolean(sim.many || sim.result),
+    );
   }
 
   function landHtml() {
@@ -989,7 +1008,7 @@ export function createSimulator(deps) {
       }).join("")}<small>${escapeHtml(troopLabel(lineup.troopType) || "兵種未設定")}${land.note ? `・${escapeHtml(land.note)}` : ""}</small></div>
       ${isAdmin() ? `<div class="button-row sim-actions"><button type="button" class="secondary-button" data-action="sim-land-edit">この守備軍を編集</button><button type="button" class="secondary-button" data-action="sim-land-delete" data-id="${escapeAttr(land.id)}">削除</button></div>` : ""}`;
     }
-    return `
+    return workspaceHtml(`
       <div class="card">
         <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは3人の特性の分だけで計算します</small></div></div>
         ${sorted.length
@@ -1000,21 +1019,23 @@ export function createSimulator(deps) {
         ${preview}
       </div>
       ${isAdmin() ? landEditorHtml(sim.landEditorOpen ?? (!sim.lands.length || Boolean(sim.landDraft.id))) : ""}
-      ${teamEditorHtml("A", "自軍", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"))}
-      <div class="button-row sim-actions">
+      ${teamEditorHtml("A", "自軍", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"))}`,
+      `<div class="button-row sim-actions">
         <button type="button" class="secondary-button" data-action="sim-land-many" ${land && !sim.busy ? "" : "disabled"}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
         <button type="button" class="primary-button" data-action="sim-land-one" ${land ? "" : "disabled"}>1戦する</button>
       </div>
       ${sim.landMany ? manyHtml(sim.landMany, ["自軍", "守備軍"]) : ""}
-      ${battleHtml(sim.landResult, ["自軍", "守備軍"])}`;
+      ${battleHtml(sim.landResult, ["自軍", "守備軍"])}`,
+      Boolean(sim.landMany || sim.landResult),
+    );
   }
 
   function tierHtml() {
     const templates = tierTemplates();
     const tier = sim.tier;
-    return `
-      ${teamEditorHtml("A", "測定する編成", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"), { tier: true })}
-      <div class="card">
+    return workspaceHtml(
+      teamEditorHtml("A", "測定する編成", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"), { tier: true }),
+      `<div class="card">
         <div class="card-header"><div><h2>Tier測定</h2><small>Tier0・Tier0.5の完凸テンプレ${templates.length}編成と、それぞれ${TIER_RUNS}戦</small></div></div>
         ${templates.length ? `<details class="sim-tier-templates"><summary>相手のテンプレ${templates.length}編成の中身（凸・振り先・戦法・兵学）</summary>${templates.map(tierTemplateHtml).join("")}</details>` : ""}
         <label class="field sim-check"><input type="checkbox" data-sim-field="tierSubmit" ${sim.tierSubmit ? "checked" : ""} /> <span>T0・T0.5、または勝率70%以上なら「テンプレ候補」として管理者に送る</span></label>
@@ -1032,7 +1053,9 @@ export function createSimulator(deps) {
         <div class="table-scroll"><table class="sim-table"><thead><tr><th>相手</th><th>勝率</th><th>損害比</th></tr></thead><tbody>${tier.rows
           .map((r) => `<tr><td>${escapeHtml(r.name)}<small class="muted">${escapeHtml(r.source)}</small></td><td>${pct(r.winRate)}</td><td>${Number(r.exchange).toFixed(2)}</td></tr>`)
           .join("")}</tbody></table></div>
-      </div>` : ""}`;
+      </div>` : ""}`,
+      true,
+    );
   }
 
   // Tier測定の相手1編成ぶん：武将・凸・振り先・戦法・兵学
@@ -1299,7 +1322,7 @@ export function createSimulator(deps) {
           });
         }
         renderBody();
-        document.querySelector(".sim-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        revealResult();
       } else if (action === "sim-land-one" || action === "sim-land-many") {
         const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
         if (!land) return true;
@@ -1319,11 +1342,11 @@ export function createSimulator(deps) {
           });
         }
         renderBody();
-        document.querySelector(".sim-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        revealResult();
       } else if (action === "sim-tier-run") {
         await runWithProgress(runTier);
         renderBody();
-        document.querySelector(".sim-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        revealResult();
       } else if (action === "sim-admin-refresh") {
         await loadServer({ force: true });
         renderBody();
