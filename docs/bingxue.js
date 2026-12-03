@@ -1,5 +1,5 @@
 // 真戦 作戦室：兵学（系統・主兵法・副兵法）の入力と表示。マイ編成と模擬戦で使う。
-// 形と決まりは研究所（真戦シミュレーター）と同じ：
+// 形と決まりは計算部分と同じ：
 //   { direction: "機略", major: "破陣の勢い", minors: [{ name: "鬼気", level: 2 }, ...] }
 //   主兵法は武将ごと・系統ごとの候補から1つ。副兵法は候補から選び、1つLv1〜2、重複なし、合計5まで。
 // 候補は ri/ri-heroes.json の hero.bingxue（{ 武略: { major: [...], minor: [...] }, ... }）。
@@ -7,13 +7,13 @@
 export const BINGXUE_DIRECTIONS = ["武略", "陣立", "機略", "臨戦"];
 export const MINOR_TOTAL = 5;
 export const MINOR_LEVEL_MAX = 2;
-const RI_DATA_VERSION = "2.8.1";
+const RI_DATA_VERSION = "2.8.2";
 
 let heroesPromise = null;
 let heroIndex = null;
 const key = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/gu, "");
 
-// 研究所の武将データ（模擬戦と同じファイル。2回目からはブラウザのキャッシュ）
+// 計算部分の武将データ（模擬戦と同じファイル。2回目からはブラウザのキャッシュ）
 export function loadRiHeroes() {
   heroesPromise ??= fetch(new URL(`./ri/ri-heroes.json?v=${RI_DATA_VERSION}`, import.meta.url))
     .then((r) => {
@@ -38,7 +38,7 @@ export function loadRiHeroes() {
 
 export const riHeroesReady = () => heroIndex !== null;
 
-// 武将名（データ帳・Qookka・研究所のどの名前でも）→ 兵学の候補。データがなければ null
+// 武将名（データ帳・Qookka・計算部分のどの名前でも）→ 兵学の候補。データがなければ null
 export function bingxueOptionsFor(name) {
   const hero = heroIndex?.get(key(name));
   return hero?.bingxue && Object.keys(hero.bingxue).length ? hero.bingxue : null;

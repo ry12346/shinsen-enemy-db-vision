@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.8.1";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.1";
+import { createSimulator } from "./sim.js?v=2.8.2";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.8.2";
 
-const APP_VERSION = "2.8.1";
+const APP_VERSION = "2.8.2";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
 const TROOP_LEVEL_MAX = 11;
@@ -4143,7 +4143,7 @@ function tacticDndSlotHtml({ context, formationIndex = null, member, field, labe
   </div>`;
 }
 
-// 兵学（系統・主兵法・副兵法）。候補は研究所の武将データ（ri/ri-heroes.json）から
+// 兵学（系統・主兵法・副兵法）。候補は計算部分の武将データ（ri/ri-heroes.json）から
 function formationBingxueBoxHtml(member) {
   if (!member?.generalName) return "";
   if (!riHeroesReady()) {

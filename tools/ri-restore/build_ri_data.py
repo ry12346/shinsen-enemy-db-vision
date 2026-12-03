@@ -244,10 +244,10 @@ CORE_PATCHES = [
     ("name:`連携－家門バフ`", "name:`家門属性バフ`"),
 ]
 
-# NPC専用の戦法（土地守備軍）は、研究所では見たときの戦法Lv（fixed_skill_level）で固定され、効果量も
+# NPC専用の戦法（土地守備軍）は、元の計算では見たときの戦法Lv（fixed_skill_level）で固定され、効果量も
 # その戦法Lvの値が計算に直接書かれている。実際は土地Lvで戦法Lvが変わる（例：土地Lv4の稲葉重通は一鉄之守Lv5）。
 # 作戦室では、渡された戦法Lvで計算する（fixed_skill_level は戦法Lvを渡さないときの値として残す）。
-# 効果量はほかの戦法と同じ伸び方（Lv1＝Lv10の半分、Lv10まで同じ幅で増える。研究所の yx）で、
+# 効果量はほかの戦法と同じ伸び方（Lv1＝Lv10の半分、Lv10まで同じ幅で増える。計算部分の yx）で、
 # fixed_skill_level のときの値から換算する。例：一鉄之守 Lv6 武勇+31.11 → Lv5 +28.89、Lv10 +40.00
 NPC_LEVEL_PATCHES = [
     ("simulation_level:$y(Math.round(e.fixed_skill_level??t[n]??10),1,10)",
@@ -281,6 +281,15 @@ NPC_LEVEL_PATCHES = [
 ]
 CORE_PATCHES += NPC_LEVEL_PATCHES
 
+# 兵種大将の特性（部隊の○○レベル+3、レベル上限+1）は、同じ兵種の武将が2人以上いても上限11まで
+# （模擬対戦の兵種Lvの入力・app.js の TROOP_LEVEL_MAX と同じ）。
+# 元の計算は人数分だけ上限を足す（騎兵大将3人で13）ので、Tier測定（兵舎Lv5）やテンプレも11までにする。
+TROOP_CAP_PATCHES = [
+    ("return Object.fromEntries(La.map(e=>[e,{level:Math.min(r[e].level,10+r[e].capBonus),cap:10+r[e].capBonus}]))}",
+     "return Object.fromEntries(La.map(e=>{let t=10+Math.min(1,r[e].capBonus);return[e,{level:Math.min(r[e].level,t),cap:t}]}))}"),
+]
+CORE_PATCHES += TROOP_CAP_PATCHES
+
 
 def patch_core(text):
     for old, new in CORE_PATCHES:
@@ -294,8 +303,8 @@ core = patch_core(core)
 fa = re.search(r"var Fa=\{.*?\};\n", core, re.S)
 assert fa, "Fa not found"
 core = core[:fa.start()] + "var Fa=JSON.parse(`" + as_template_literal(growth) + "`);\n" + core[fa.end():]
-header = ("// 研究所（真戦シミュレーター）の計算部分（ビルド済みファイルから復元）。tools/ri-restore/build_ri_data.py で生成。\n"
-          "// 能力値は真戦データ帳を正とし、研究所にない武将・戦法はデータ帳から研究所の形式で追加している。\n")
+header = ("// 模擬戦の計算部分（ビルド済みファイルから復元）。tools/ri-restore/build_ri_data.py で生成。\n"
+          "// 能力値は真戦データ帳を正とし、計算部分のデータにない武将・戦法はデータ帳から同じ形式で追加している。\n")
 core += "export { ja as RI_SKILLS };\n"
 (out / "ri-core.js").write_text(header + core.split("\n", 1)[1], encoding="utf-8")
 (out / "ri-heroes.json").write_text(json.dumps(ri_heroes, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
