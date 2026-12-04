@@ -7,7 +7,7 @@
 export const BINGXUE_DIRECTIONS = ["武略", "陣立", "機略", "臨戦"];
 export const MINOR_TOTAL = 5;
 export const MINOR_LEVEL_MAX = 2;
-const RI_DATA_VERSION = "2.9.1";
+const RI_DATA_VERSION = "2.10.0";
 
 let heroesPromise = null;
 let heroIndex = null;
