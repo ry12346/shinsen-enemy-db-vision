@@ -20,8 +20,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.6";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.6";
+import * as RI from "./ri/ri-core.js?v=2.10.7";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.7";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -29,7 +29,9 @@ const TROOP_ALIAS = { 兵器: "器械", 馬: "騎兵", 弓: "弓兵" };
 const ROLES = ["main", "vice1", "vice2"];
 const ROLE_LABEL = { main: "大将", vice1: "副将1", vice2: "副将2" };
 // ポイントの振り先（読み込んだテンプレなどは「読み込んだ値のまま」も選べる）
-const FOCUS = ["武勇", "知略", "統率", "速度"];
+// 「武勇＋知略」は半分ずつ（計算部分の oo：割り切れない1ポイントは知略へ。速度順で速度に振った残りを分ける）
+const FOCUS = ["武勇", "知略", "武勇＋知略", "統率", "速度"];
+const FOCUS_LABEL = { "武勇＋知略": "武勇＋知略（半分ずつ）" };
 const SPEED_ORDER = { "": "未指定", first: "最初に行動", second: "2番目に行動" };
 const TIER_OPTIONS = ["tier0", "tier05", "tier1", "tier15", "tier2", "tier3"];
 const TIER_LABEL = { tier0: "Tier0", tier05: "Tier0.5", tier1: "Tier1", tier15: "Tier1.5", tier2: "Tier2", tier3: "Tier3" };
@@ -251,7 +253,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.6`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.7`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1003,7 +1005,7 @@ export function createSimulator(deps) {
         <label class="field"><span class="field-label">第1戦法</span><input ${f("skill0")} list="sim-skill-list" value="${escapeAttr(m.skills[0])}" placeholder="戦法名" autocomplete="off" /></label>
         <label class="field"><span class="field-label">第2戦法</span><input ${f("skill1")} list="sim-skill-list" value="${escapeAttr(m.skills[1])}" placeholder="戦法名" autocomplete="off" /></label>
         ${m.skillLevels.some((n) => n < 10) ? `<small class="muted">戦法Lv：固有 ${m.skillLevels[0]}・第1 ${m.skillLevels[1]}・第2 ${m.skillLevels[2]}（土地守備軍の設定）</small>` : ""}
-        <label class="field"><span class="field-label">ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", "読み込んだ値のまま"]] : []), ...FOCUS.map((k) => [k, k])].map(([k, v]) => `<option value="${escapeAttr(k)}" ${focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
+        <label class="field"><span class="field-label">ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", "読み込んだ値のまま"]] : []), ...FOCUS.map((k) => [k, FOCUS_LABEL[k] ?? k])].map(([k, v]) => `<option value="${escapeAttr(k)}" ${focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         <label class="field"><span class="field-label">速度順</span><select ${f("speedOrder")}>${Object.entries(SPEED_ORDER).map(([k, v]) => `<option value="${escapeAttr(k)}" ${(m.speedOrder || "") === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${bxSpd ? `＋兵学${bxSpd}` : ""}${rank && computed.order.length > 1 ? `（${rank}番目に行動${spdNote}）` : ""}</small>` : ""}
         ${bingxueBoxHtml(side, i)}
