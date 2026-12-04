@@ -350,6 +350,17 @@ TROOP_AFFINITY_PATCHES = [
 ]
 CORE_PATCHES += TROOP_AFFINITY_PATCHES
 
+# 伊達の粋：説明は「兵刃ダメージと計略ダメージをそれぞれ1回ずつ（各ダメージの対象はランダム）」。大将技の追加の1回ずつも同じ。
+# 元の計算は、1人を選んで兵刃・計略の両方を当てていた。ダメージごとに対象を選び直す
+# （ほかの戦法と同じ Av で選ぶので、牽制・混乱のときの対象の選び方もほかの戦法と同じになる）。
+DATE_IKI_PATCHES = [
+    ("let i=e.enemies.filter(e=>e.hp>0),a=i[Math.floor(e.rng()*i.length)];if(a&&(t.dealSkillDamage(e,a,92,`physical`),t.dealSkillDamage(e,a,92,`strategy`)),r){"
+     "let n=e.enemies.filter(e=>e.hp>0),r=n[Math.floor(e.rng()*n.length)];r&&(Q(e.logs,e,`伊達の粋: 大将効果の追加攻撃`),t.dealSkillDamage(e,r,134,`physical`),t.dealSkillDamage(e,r,134,`strategy`))}",
+     "{let a=Av(e,t,e.enemies);a&&t.dealSkillDamage(e,a,92,`physical`);let o=Av(e,t,e.enemies);o&&t.dealSkillDamage(e,o,92,`strategy`)}if(r){"
+     "Q(e.logs,e,`伊達の粋: 大将効果の追加攻撃`);let n=Av(e,t,e.enemies);n&&t.dealSkillDamage(e,n,134,`physical`);let i=Av(e,t,e.enemies);i&&t.dealSkillDamage(e,i,134,`strategy`)}"),
+]
+CORE_PATCHES += DATE_IKI_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
