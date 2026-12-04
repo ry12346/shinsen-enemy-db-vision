@@ -189,6 +189,8 @@ def generic_skill(d):
         "control_type": control, "control_turns": int(turns.group(1)) if control and turns else None,
         "buff_types": "", "debuff_types": "", "effect_value": "", "trigger": trig, "troops": d.get("troops") or [],
         "source": "databook",
+        # 公式の設定データにしかない戦法（ゲームに未実装）。模擬戦では選べないようにする
+        "unreleased": bool(d.get("officialOnly")) and not d.get("npcOnly"),
     }
     if kind == "能動":
         s["battle"] = {"type": typ, "trigger": trig, "rate": prob if prob is not None else 0.35, "prepTurns": int(prep.group(1)) if prep else 0}
@@ -302,6 +304,107 @@ LEVEL_POINT_PATCHES = [
 CORE_PATCHES += LEVEL_POINT_PATCHES
 
 
+# 事件戦法（PK3）。データ帳の説明どおりに動かす（汎用の処理では、敵を回復するなど正しく動かない）
+# - 能鷹隠爪：通常攻撃後、2～4回ランダムに「敵軍単体に計略ダメージ142%（知略）」か「自軍単体を回復130%（知略）」
+# - 身命一擲：通常攻撃後、連撃状態ではない友軍が敵軍単体にダメージ160%（その友軍の武勇・知略の高い方）、
+#   連撃状態の友軍は回復172%（統率）。連撃状態は、連撃が付いているとき（確率の連撃も含む）
+EVENT_SKILL_PATCHES = [
+    ("case`所向無敵`:return wv(e.enemies).forEach(n=>t.dealSkillDamage(e,n,254,`physical`)),!0;",
+     "case`能鷹隠爪`:{let n=2+Math.floor(e.rng()*3);for(let r=0;r<n;r++)if(e.rng()<.5){let n=Av(e,t,e.enemies);"
+     "n&&t.dealSkillDamage(e,n,142,`strategy`)}else{let n=Pv(e,t,1)[0];n&&t.healBySkill(e,n,130,`strategy`)}return!0}"
+     "case`身命一擲`:{let n=e.turn;return wv(e.allies).filter(t=>t.id!==e.caster.id).forEach(r=>{"
+     "if((r.specialState.doubleAttackUntil??0)>=n||(r.specialState.comboChanceUntil??0)>=n&&(r.specialState.comboChance??0)>0)"
+     "{t.healBySkill(e,r,172,`leadership`);return}let i=Av(e,t,e.enemies);"
+     "i&&t.dealSkillDamage({...e,caster:r,damageOwner:e.caster},i,160,t.statOf(r,`val`)>=t.statOf(r,`int`)?`physical`:`strategy`)}),!0}"
+     "case`所向無敵`:return wv(e.enemies).forEach(n=>t.dealSkillDamage(e,n,254,`physical`)),!0;"),
+]
+CORE_PATCHES += EVENT_SKILL_PATCHES
+
+
+# 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
+# 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
+# （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
+# 戦法の説明にある「50→100」のような幅（Lv1→Lv10）を使って、渡された戦法Lvの値に直す。
+# - 能力の増減（addTimedModifier と、ずっと続く増減）・持続ダメージのダメージ率：
+#   値が説明の幅の右の値と同じなら、その幅で直す（Lv4 なら 50＋(100−50)×3/9＝66.67）。
+#   同じ値がない（能力に依存して計算した値など）ときは、説明に幅があれば yx と同じ割合で直す
+# - 確率（計算に書かれた数）：説明の幅の右の値と同じときだけ直す（50% の二択などはそのまま）
+# - 発動率：「20%→40%」のように幅があるときだけ直す
+# 元の計算で戦法Lvを自分で掛けている戦法（skillLevelEffectMultiplier）と、NPC専用の戦法
+# （ignore_skill_level_scaling。npcLvScale で直している）には掛けない。戦法Lv10 のときは何も変わらない。
+def self_scaled_cases(text):
+    labels = [(m.start(), m.end(), m.group(1)) for m in re.finditer(r"case`([^`]+)`:", text)]
+    names = set()
+    for m in re.finditer(r"skillLevelEffectMultiplier\(", text):
+        prev = [lb for lb in labels if lb[0] < m.start()]
+        if not prev:
+            continue
+        k = len(prev) - 1
+        names.add(prev[k][2])
+        while k > 0 and prev[k - 1][1] == prev[k][0]:  # case`A`:case`B`:{...}
+            k -= 1
+            names.add(prev[k][2])
+    return sorted(names)
+
+
+SKILL_LEVEL_HELPERS = r"""
+var skLvSelf=new Set(__SELF__);
+var skLvArrowCache=new Map;
+var skLvArrows=e=>{let t=`${e?.description_jp??e?.description??``}\n${e?.commander_description_jp??``}`,n=skLvArrowCache.get(t);return n||(n=[...t.matchAll(/(\d+(?:\.\d+)?)[%％]?\s*→\s*(\d+(?:\.\d+)?)/g)].map(e=>[Number(e[1]),Number(e[2])]),skLvArrowCache.set(t,n)),n};
+var skLvT=e=>!e||e.ignore_skill_level_scaling||e.simulation_level==null||skLvSelf.has(e.name_jp)||skLvSelf.has(e.name)||skLvSelf.has(e.dname)?null:($y(Math.round(e.simulation_level),1,10)-1)/9;
+var skLvFactor=(e,t,n=!0)=>{let r=skLvT(e);if(r==null||r>=1)return 1;let i=skLvArrows(e),a=Math.abs(Number(t)||0);if(a>0){let e=i.find(([,e])=>e>0&&(Math.abs(e-a)<.011||Math.abs(e-a*100)<.011));if(e)return(e[0]+(e[1]-e[0])*r)/e[1]}return n&&i.length?.5+r*.5:1};
+var skLvRate=e=>{let t=ib(e),n=skLvT(e);if(n==null||n>=1)return t;let r=String(e.activation_rate??``).match(/(\d+(?:\.\d+)?)\s*[%％]\s*→\s*(\d+(?:\.\d+)?)\s*[%％]/);if(!r)return t;let i=Number(r[1]),a=Number(r[2]);return Math.abs(a/100-t)<.005?$y((i+(a-i)*n)/100,0,1):t};"""
+
+SKILL_LEVEL_PATCHES = [
+    # 能力の増減（時間で切れるもの）
+    ("var SS=(e,t,n,r,i,a=1/0,o,s)=>{if(!Ab(t)||r===0)return;",
+     "var SS=(e,t,n,r,i,a=1/0,o,s)=>{if(!Ab(t)||r===0)return;r*=skLvFactor(e.skill,r);"),
+    # 能力の増減（ずっと続くもの）と、そのログ
+    ("var mv=(e,t,n,r)=>{", "var mv=(e,t,n,r)=>{r*=skLvFactor(e.skill,r);"),
+    ("${n.name}の${a}が${Math.abs(s).toFixed(2)}",
+     "${n.name}の${a}が${Math.abs(s*skLvFactor(e.skill,s)).toFixed(2)}"),
+    # 持続ダメージ（火傷・水攻めなど）のダメージ率
+    ("damage_rate_max:l.dotRate,battle_type:l.dotType===",
+     "damage_rate_max:l.dotRate*skLvFactor(d,l.dotRate),battle_type:l.dotType==="),
+    # 戦法データの確率（状態異常の付与など）
+    ("var Jv=(e,t,n,r)=>{let i=Math.max(0,Math.min(1,xv(Uv(e.skill,n,1)))),a=",
+     "var Jv=(e,t,n,r)=>{let i=Math.max(0,Math.min(1,xv(Uv(e.skill,n,1))));i<1&&(i*=skLvFactor(e.skill,i,!1));let a="),
+    # 発動率
+    ("o=r===`不意打ち`?.2+.25*bx(t):ib(t)", "o=r===`不意打ち`?.2+.25*bx(t):skLvRate(t)"),
+]
+
+
+def skill_level_patch(text, self_names):
+    anchor = "\nvar ey=(e,t)=>{let n=t.skillDisplayName(e.skill)"
+    assert text.count(anchor) == 1, "ey not found"
+    helpers = SKILL_LEVEL_HELPERS.replace("__SELF__", json.dumps(self_names, ensure_ascii=False))
+    text = text.replace(anchor, helpers + anchor)
+    for old, new in SKILL_LEVEL_PATCHES:
+        assert text.count(old) == 1, f"patch target not found: {old}"
+        text = text.replace(old, new)
+
+    # 計算に直接書かれた確率（1 未満の数）。説明の幅と同じ値のときだけ直る。
+    # 戦法ごとの処理（g_・ey。e.skill がその戦法）の中だけ。ほかの処理の e.skill は別の戦法のことがある
+    def roll(m):
+        v = m.group(1)
+        return m.group(0) if float(v) >= 1 else f"t.roll(e.rng,{v}*skLvFactor(e.skill,{v},!1))"
+
+    def hv(m):
+        v = m.group(1)
+        return m.group(0) if float(v) >= 1 else f"hv({v}*skLvFactor(e.skill,{v},!1),["
+
+    n_roll = n_hv = 0
+    for head in ("\nvar g_=(e,t)=>", "\nvar ey=(e,t)=>"):
+        a = text.index(head)
+        b = text.index("\nvar ", a + 1)
+        body, n1 = re.subn(r"t\.roll\(e\.rng,(\.\d+|\d+(?:\.\d+)?)\)", roll, text[a:b])
+        body, n2 = re.subn(r"hv\((\.\d+|\d+(?:\.\d+)?),\[(?=t\.statOf\(e\.caster|X\(e\.caster)", hv, body)
+        text = text[:a] + body + text[b:]
+        n_roll, n_hv = n_roll + n1, n_hv + n2
+    print(json.dumps({"skillLevel": {"selfScaled": len(self_names), "rolls": n_roll, "hv": n_hv}}, ensure_ascii=False))
+    return text
+
+
 def patch_core(text):
     for old, new in CORE_PATCHES:
         assert text.count(old) == 1, f"patch target not found: {old}"
@@ -309,8 +412,10 @@ def patch_core(text):
     return text
 
 
+self_names = self_scaled_cases(core)
 core = core[:start] + as_template_literal(ri_skills) + core[end:]
 core = patch_core(core)
+core = skill_level_patch(core, self_names)
 fa = re.search(r"var Fa=\{.*?\};\n", core, re.S)
 assert fa, "Fa not found"
 core = core[:fa.start()] + "var Fa=JSON.parse(`" + as_template_literal(growth) + "`);\n" + core[fa.end():]

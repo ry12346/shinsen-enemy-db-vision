@@ -17,8 +17,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.1";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.1";
+import * as RI from "./ri/ri-core.js?v=2.10.2";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.2";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -245,7 +245,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.1`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.2`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -288,6 +288,8 @@ export function createSimulator(deps) {
 
   const heroOf = (name) => (name ? sim.heroMap.get(name) ?? null : null);
   const skillOf = (name) => (name ? sim.skillMap.get(name) ?? null : null);
+  // ゲームに未実装の戦法（データ帳で「公式データのみ」）。候補に出さず、入っていれば戦えない
+  const unreleasedOf = (names) => names.filter((n) => n && skillOf(n)?.unreleased);
   const riData = () => ({ heroes: sim.heroes, skills: sim.skills });
   const emptyBingxue = () => ({ direction: "", major: null, minors: [] });
 
@@ -721,6 +723,7 @@ export function createSimulator(deps) {
       if (hero) seen.add(hero);
       m.skills.forEach((s) => {
         if (s && !skillOf(s)) errors.push(`${role}：「${s}」はデータにない戦法です。`);
+        else if (s && skillOf(s).unreleased) errors.push(`${role}：「${s}」はゲームに未実装の戦法です。`);
       });
       if (m.skills[0] && m.skills[0] === m.skills[1]) errors.push(`${role}：第1戦法と第2戦法が同じです。`);
     });
@@ -736,6 +739,7 @@ export function createSimulator(deps) {
       .map((h) => `<option value="${escapeAttr(label(h))}">${escapeHtml(`${h.npc_only ? "NPC専用 " : ""}★${h.rarity ?? ""} ${h.faction_jp || h.faction || ""}`)}</option>`)
       .join("");
     const skills = [...sim.skills]
+      .filter((s) => !s.unreleased)
       .sort(npcFirst)
       .map((s) => `<option value="${escapeAttr(label(s))}">${escapeHtml(`${s.npc_only ? "NPC専用 " : ""}${s.is_unique && !s.is_teachable ? "固有 " : ""}${s.rarity ?? ""} ${kindLabel(s)}`)}</option>`)
       .join("");
@@ -764,7 +768,7 @@ export function createSimulator(deps) {
       const hero = heroOf(m.hero);
       const unique = hero ? skillOf(hero.unique_skill) : null;
       const sk = m.skills.map(skillOf);
-      const bad = [m.hero && !hero ? "データにない武将" : "", ...m.skills.map((s, k) => (s && !sk[k] ? `データにない戦法：${s}` : ""))].filter(Boolean);
+      const bad = [m.hero && !hero ? "データにない武将" : "", ...m.skills.map((s, k) => (s && !sk[k] ? `データにない戦法：${s}` : s && sk[k].unreleased ? `未実装の戦法：${s}` : ""))].filter(Boolean);
       return `<div class="sim-slot">
         <div class="sim-slot-head"><strong>${ROLE_LABEL[ROLES[i]]}</strong>${hero?.npc_only ? `<span class="badge info">NPC専用</span>` : ""}${bad.map((b) => `<span class="badge danger">${escapeHtml(b)}</span>`).join("")}</div>
         <label class="field"><span class="field-label">武将</span><input ${f(`${i}.hero`)} list="sim-land-hero-list" value="${escapeAttr(m.hero)}" placeholder="${i ? "いなければ空のまま" : "武将名"}" autocomplete="off" /></label>
@@ -935,7 +939,7 @@ export function createSimulator(deps) {
       .map((h) => `<option value="${escapeAttr(label(h))}">${escapeHtml(`★${h.rarity ?? ""} ${h.faction_jp || h.faction || ""}`)}</option>`)
       .join("");
     const skills = sim.skills
-      .filter((s) => !s.npc_only && !(s.is_unique && !s.is_teachable))
+      .filter((s) => !s.npc_only && !s.unreleased && !(s.is_unique && !s.is_teachable))
       .map((s) => `<option value="${escapeAttr(label(s))}">${escapeHtml(`${s.rarity ?? ""} ${kindLabel(s)}`)}</option>`)
       .join("");
     sim.datalists = `<datalist id="sim-hero-list">${heroes}</datalist><datalist id="sim-skill-list">${skills}</datalist>`;
@@ -980,8 +984,9 @@ export function createSimulator(deps) {
       const spdNote = spd == null ? "" : computed.ranked.has(i) || (focus === "速度" && spd) ? `・速度に${spd}／${computed.free[i]}振り` : "";
       const bxSpd = computed.bingxueSpd[i];
       const missing = [m.skills[0] && !skillOf(m.skills[0]) ? m.skills[0] : "", m.skills[1] && !skillOf(m.skills[1]) ? m.skills[1] : ""].filter(Boolean);
+      const unreleased = unreleasedOf(m.skills);
       return `<div class="sim-slot">
-        <div class="sim-slot-head"><strong>${ROLE_LABEL[ROLES[i]]}</strong>${m.hero && !hero ? `<span class="badge danger">データにない武将</span>` : ""}${missing.length ? `<span class="badge danger">データにない戦法：${escapeHtml(missing.join("・"))}</span>` : ""}</div>
+        <div class="sim-slot-head"><strong>${ROLE_LABEL[ROLES[i]]}</strong>${m.hero && !hero ? `<span class="badge danger">データにない武将</span>` : ""}${missing.length ? `<span class="badge danger">データにない戦法：${escapeHtml(missing.join("・"))}</span>` : ""}${unreleased.length ? `<span class="badge danger">未実装の戦法：${escapeHtml(unreleased.join("・"))}</span>` : ""}</div>
         <label class="field"><span class="field-label">武将</span><input ${f("hero")} list="sim-hero-list" value="${escapeAttr(m.hero)}" placeholder="武将名" autocomplete="off" /></label>
         <div class="sim-row3">
           <label class="field"><span class="field-label">Lv</span><input ${f("level")} type="number" inputmode="numeric" min="1" max="50" value="${escapeAttr(m.level)}" /></label>
@@ -1012,7 +1017,7 @@ export function createSimulator(deps) {
         <label class="field"><span class="field-label">家門属性バフLv</span><select data-sim-field="${buffField}.clan">${CLAN_BUFF.map((v, n) => `<option value="${n}" ${buffs.clan === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v, 0)}` : "なし"}</option>`).join("")}</select></label>`}
       </div>
       ${tier ? `<p class="muted sim-troop-note">Tier測定では、両軍とも兵種Lvを「3人の特性＋5」（上限10、兵種大将の特性があれば11）、勢力属性バフをLv10（${pctText(FACTION_BUFF[10])}）、家門属性バフをLv3（${pctText(CLAN_BUFF[3], 0)}）にして測ります。${hasHero ? escapeHtml(tierTroopNote(team, lineup)) : ""}</p>` : ""}
-      ${hasHero && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}${troop.want < troop.traits ? `・3人の特性だけでLv${troop.traits}になります` : ""}${troop.want > troop.cap ? `・Lv${troop.want}には兵種大将の特性（兵種と凸の条件）が必要なので、Lv${troop.cap}で計算します` : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[buffs.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[buffs.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}${mode === "land" ? "<br /><small>土地模擬の勢力・家門属性バフは、模擬対戦とは別に設定します（初めはなし）。</small>" : ""}</p>` : ""}
+      ${hasHero && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}${troop.want < troop.traits ? `・3人の特性だけでLv${troop.traits}になります` : ""}${troop.want > troop.cap ? `・Lv${troop.want}には兵種大将の特性（兵種と凸の条件）が必要なので、Lv${troop.cap}で計算します` : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[buffs.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[buffs.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}${mode === "land" ? "<br /><small>土地模擬の勢力・家門属性バフは、模擬対戦とは別に設定します（初めはなし）。自軍の戦法は、すべて戦法Lv10で計算します。</small>" : ""}</p>` : ""}
       ${orderLine}
       ${notes}
       <div class="sim-slots">${team.members.map(slot).join("")}</div>
@@ -1548,6 +1553,8 @@ export function createSimulator(deps) {
     if (!team.members[0]?.hero) throw new Error(`${text}の大将を選んでください。`);
     const unknown = team.members.filter((m) => m.hero && !heroOf(m.hero)).map((m) => m.hero);
     if (unknown.length) throw new Error(`${text}：データにない武将です（${unknown.join("・")}）。`);
+    const unreleased = team.members.flatMap((m) => (m.hero ? unreleasedOf(m.skills) : []));
+    if (unreleased.length) throw new Error(`${text}：ゲームに未実装の戦法が入っています（${unreleased.join("・")}）。別の戦法にしてください。`);
     const cost = RI.Di(toLineup(team));
     if (cost > 20) throw new Error(`${text}：コストが${cost}です（上限20）。`);
   }
