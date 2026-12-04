@@ -8,6 +8,7 @@
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
 //              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
+//              マイ編成に兵種Lvがなければ、兵種Lvは「なし」（模擬対戦ではLv10）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
 //              自軍の勢力・家門属性バフは模擬対戦とは別に持つ（スタダが多いので初期値はなし）
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
@@ -1075,10 +1076,12 @@ export function createSimulator(deps) {
     return sim.lands.map((l) => ({ value: `land:${l.id}`, label: `土地Lv${l.land_level}：${l.name}` }));
   }
 
-  function formationToTeam(f) {
+  // land：土地模擬で読み込むとき。編成に兵種Lvがなければ「なし」（模擬対戦ではLv10）
+  function formationToTeam(f, { land = false } = {}) {
     const team = blankTeam(f.name || "");
     team.troopType = TROOP_FROM_APP[f.troopType] || "騎兵";
     if (Number(f.troopLevel) >= 1) team.troopLv = Number(f.troopLevel);
+    else if (land) team.troopLv = 0;
     [1, 2, 3].forEach((slot, i) => {
       const m = (f.members ?? []).find((x) => Number(x.slot) === slot) ?? {};
       // 凸は所持武将の凸数（マイ編成の dupeCount）
@@ -1110,7 +1113,7 @@ export function createSimulator(deps) {
     let team = null;
     if (kind === "my") {
       const f = (state.myFormations ?? []).find((x) => String(x.id) === id);
-      if (f) team = formationToTeam(f);
+      if (f) team = formationToTeam(f, { land: side === "A" && sim.tab === "land" });
     } else if (kind === "db") {
       const t = sim.templates.find((x) => String(x.id) === id);
       if (t) team = fromBlob(t.team, { name: t.name });
