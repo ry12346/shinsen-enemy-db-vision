@@ -5289,12 +5289,6 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-table td small { display: block; }
 .sim-table tr.sim-a td:first-child { border-left: 3px solid #4f8cff; }
 .sim-table tr.sim-b td:first-child { border-left: 3px solid #e05a5a; }
-.sim-log { display: grid; gap: 6px; margin-top: 10px; }
-.sim-log summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
-.sim-log-line { font-size: .82rem; line-height: 1.5; padding: 3px 0 3px 8px; border-left: 3px solid transparent; }
-.sim-log-line span { font-weight: 700; margin-right: 6px; }
-.sim-log-line.sim-a { border-left-color: #4f8cff; }
-.sim-log-line.sim-b { border-left-color: #e05a5a; }
 .sim-candidate { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, .08); }
 .sim-team-line { font-size: .85rem; line-height: 1.5; word-break: break-all; }
 .sim-land-team { display: grid; gap: 4px; margin-top: 8px; font-size: .85rem; }
@@ -5323,7 +5317,6 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
   .sim-stats { grid-template-columns: repeat(2, 1fr); }
   .battle-review .battle-troop-row { grid-template-columns: 1fr 1fr; }
 }
-.sim-log-line em { font-style: normal; font-weight: 700; opacity: .85; margin-right: 4px; }
 .sim-troop-note { margin: 0 0 8px; font-size: .85rem; }
 /* 「信長真戦」を2行で入れるロゴ */
 .brand-mark.brand-text { font-size: 1.12rem; line-height: 1.12; letter-spacing: .08em; text-align: center; white-space: nowrap; }
@@ -5724,7 +5717,7 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
     font-size: .8rem;
   }
 
-  /* 右の欄は狭いので折り返す。1戦の部隊の表は、負傷・戦死だけ折り返す */
+  /* 右の欄は狭いので、表の中身を折り返す */
   .sim-side .sim-table:has(thead) td,
   .sim-side .sim-table td:nth-child(4) {
     white-space: normal;
@@ -5795,4 +5788,124 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
   .settings-page > .install-hint {
     display: none;
   }
+}
+
+/* ---------------- 1戦の結果（明るい紙面。色分けを読みやすくする） ---------------- */
+.sim-report {
+  --rep-paper: #fbf8f2;
+  --rep-card: #ffffff;
+  --rep-line: #e4dacb;
+  --rep-line-soft: #efe8dc;
+  --rep-text: #1f2a37;
+  --rep-muted: #69737f;
+  --rep-ally: #1f6fd0;
+  --rep-ally-bg: #e9f1fc;
+  --rep-enemy: #c63d2f;
+  --rep-enemy-bg: #fcebe7;
+  --rep-dmg: #cf3426;
+  --rep-heal: #3b8406;
+  --rep-status: #b4560f;
+  background: var(--rep-paper);
+  border-color: var(--rep-line);
+  color: var(--rep-text);
+}
+.sim-report .card-header h2 { color: var(--rep-text); }
+.sim-report .card-header small, .sim-report small { color: var(--rep-muted); }
+.sim-report b { color: var(--rep-text); }
+.tk-ally, .sim-report .side-ally .rep-side-name { color: var(--rep-ally); font-weight: 700; }
+.tk-enemy, .sim-report .side-enemy .rep-side-name { color: var(--rep-enemy); font-weight: 700; }
+.sim-report .tk-dmg, .sim-report b.tk-dmg { color: var(--rep-dmg); font-weight: 700; }
+.sim-report .tk-heal, .sim-report b.tk-heal { color: var(--rep-heal); font-weight: 700; }
+.sim-report .tk-status { color: var(--rep-status); font-weight: 700; }
+.sim-report .tk-hp { color: var(--rep-muted); font-size: .82em; white-space: nowrap; }
+.sim-report .tk-ok { color: var(--rep-heal); font-weight: 700; }
+.sim-report .tk-miss { color: var(--rep-muted); font-weight: 700; }
+.rep-tag { display: inline-block; flex: none; margin-right: 6px; padding: 0 6px; border-radius: 6px; font-size: .72rem; font-weight: 700; line-height: 1.6; vertical-align: 1px; }
+.rep-tag.side-ally { background: var(--rep-ally-bg); color: var(--rep-ally); }
+.rep-tag.side-enemy { background: var(--rep-enemy-bg); color: var(--rep-enemy); }
+
+/* 両軍の兵力 */
+.rep-score { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: center; margin-bottom: 12px; }
+.rep-side { display: grid; gap: 3px; padding: 9px 11px; border: 1px solid var(--rep-line); border-radius: 12px; background: var(--rep-card); min-width: 0; }
+.rep-side.side-enemy { text-align: right; }
+.rep-side-name { font-size: .8rem; overflow-wrap: anywhere; }
+.rep-side strong { font-size: 1.15rem; color: var(--rep-text); }
+.rep-side strong small { font-size: .78rem; font-weight: 600; }
+.rep-bar { height: 7px; border-radius: 4px; background: #ebe3d6; overflow: hidden; }
+.rep-bar i { display: block; height: 100%; border-radius: 4px; background: var(--rep-ally); }
+.rep-side.side-enemy .rep-bar { transform: scaleX(-1); }
+.rep-side.side-enemy .rep-bar i { background: var(--rep-enemy); }
+.rep-outcome { display: grid; place-items: center; width: 74px; height: 74px; border: 3px solid var(--rep-muted); border-radius: 50%; background: var(--rep-card); text-align: center; line-height: 1.15; }
+.rep-outcome b { font-size: 1.2rem; white-space: nowrap; }
+.rep-outcome.outcome-draw b { font-size: .92rem; }
+.rep-outcome small { font-size: .7rem; }
+.rep-outcome.outcome-ally { border-color: var(--rep-ally); }
+.rep-outcome.outcome-ally b { color: var(--rep-ally); }
+.rep-outcome.outcome-enemy { border-color: var(--rep-enemy); }
+.rep-outcome.outcome-enemy b { color: var(--rep-enemy); }
+
+/* 武将ごとの成績 */
+.rep-members-box > summary { margin-bottom: 6px; color: var(--rep-text); font-size: .9rem; font-weight: 700; cursor: pointer; }
+.rep-members { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.rep-member { padding: 8px 10px; border: 1px solid var(--rep-line); border-top: 3px solid var(--rep-ally); border-radius: 10px; background: var(--rep-card); min-width: 0; }
+.rep-member.side-enemy { border-top-color: var(--rep-enemy); }
+.rep-member header { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; }
+.rep-member header strong { font-size: .98rem; }
+.rep-member.side-ally header strong { color: var(--rep-ally); }
+.rep-member.side-enemy header strong { color: var(--rep-enemy); }
+.rep-role { font-size: .72rem; font-weight: 700; color: var(--rep-muted); }
+.rep-member header small { margin-left: auto; font-size: .75rem; }
+.rep-hp { display: flex; flex-wrap: wrap; gap: 0 8px; justify-content: space-between; margin: 3px 0 5px; font-size: .82rem; }
+.rep-hp small { font-size: .75rem; }
+.rep-skills { width: 100%; border-collapse: collapse; font-size: .76rem; }
+.rep-skills th { padding: 3px 2px; border-bottom: 1px solid var(--rep-line); color: var(--rep-muted); font-weight: 600; text-align: right; white-space: nowrap; }
+.rep-skills td { padding: 3px 2px; border-bottom: 1px solid var(--rep-line-soft); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rep-skills th:first-child, .rep-skills td:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.rep-skills tr:last-child td { border-bottom: 0; }
+
+/* ターンごとの詳細（最初はすべて閉じる） */
+.rep-title { margin: 16px 0 8px; padding-left: 9px; border-left: 4px solid #b8892c; font-size: 1rem; color: var(--rep-text); }
+.rep-turns { display: grid; gap: 8px; }
+.rep-turn { border: 1px solid var(--rep-line); border-radius: 12px; background: var(--rep-card); overflow: hidden; }
+.rep-turn > summary { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 9px 12px; background: #22324a; color: #f3d58a; cursor: pointer; list-style: none; }
+.rep-turn > summary::-webkit-details-marker { display: none; }
+.rep-turn > summary::before { content: "▸"; color: #f3d58a; transition: transform .15s; }
+.rep-turn[open] > summary::before { transform: rotate(90deg); }
+.rep-turn-title { font-weight: 800; letter-spacing: .04em; }
+.rep-turn-sum { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-left: auto; font-size: .78rem; color: #d9e2ee; }
+.rep-turn-sum b { color: #ffffff; }
+.rep-turn-sum .side-ally { color: #9cc6ff; }
+.rep-turn-sum .side-enemy { color: #ffb1a6; }
+.rep-turn-body { display: grid; gap: 8px; padding: 10px; background: #f4efe6; }
+.rep-prep, .rep-act { border: 1px solid var(--rep-line); border-radius: 10px; background: var(--rep-card); overflow: hidden; }
+.rep-prep h4 { margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--rep-line); font-size: .84rem; color: var(--rep-text); background: #f7f3ec; }
+.rep-prep ol, .rep-act ol { margin: 0; padding: 0; list-style: none; }
+.rep-prep li { display: flex; align-items: baseline; padding: 6px 12px; border-top: 1px solid var(--rep-line-soft); font-size: .84rem; line-height: 1.6; }
+.rep-prep li:first-child, .rep-act li:first-child { border-top: 0; }
+.rep-inline-eff { margin-right: 6px; color: var(--rep-text); }
+.rep-msg { min-width: 0; overflow-wrap: anywhere; }
+.rep-act header { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 7px 12px; border-bottom: 1px solid var(--rep-line); background: #f3f0ea; }
+.rep-act.side-ally header { background: var(--rep-ally-bg); }
+.rep-act.side-enemy header { background: var(--rep-enemy-bg); }
+.rep-act header strong { font-size: .95rem; }
+.rep-act header small { font-size: .75rem; }
+.rep-act-sum { margin-left: auto; font-size: .78rem; color: var(--rep-muted); }
+.rep-act li { display: grid; grid-template-columns: 7.2em minmax(0, 1fr); gap: 10px; padding: 6px 12px; border-top: 1px solid var(--rep-line-soft); font-size: .86rem; line-height: 1.6; }
+.rep-act li.from-ally { box-shadow: inset 3px 0 0 var(--rep-ally); }
+.rep-act li.from-enemy { box-shadow: inset 3px 0 0 var(--rep-enemy); }
+.rep-eff { font-weight: 700; color: #3b4652; overflow-wrap: anywhere; }
+.rep-eff small { display: block; font-size: .7rem; font-weight: 700; line-height: 1.4; }
+.rep-act li.is-damage .rep-eff { color: var(--rep-dmg); }
+.rep-act li.is-healing .rep-eff { color: var(--rep-heal); }
+@media (max-width: 520px) {
+  .rep-score { gap: 6px; }
+  .rep-side { padding: 7px 8px; }
+  .rep-side strong { font-size: 1rem; }
+  .rep-outcome { width: 58px; height: 58px; }
+  .rep-outcome b { font-size: 1rem; }
+  .rep-outcome.outcome-draw b { font-size: .78rem; }
+  .rep-turn-body { padding: 6px; gap: 6px; }
+  .rep-act li { grid-template-columns: 5.6em minmax(0, 1fr); gap: 8px; padding: 6px 9px; font-size: .82rem; }
+  .rep-prep li { padding: 6px 9px; font-size: .8rem; }
+  .rep-act header { padding: 7px 9px; }
 }
