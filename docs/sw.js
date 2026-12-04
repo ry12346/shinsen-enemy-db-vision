@@ -1,14 +1,14 @@
-const CACHE_NAME = "shinsen-enemy-db-v68-frontend-v2103";
+const CACHE_NAME = "shinsen-enemy-db-v68-frontend-v2104";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=2.10.3",
-  "./app.js?v=2.10.3",
-  "./sim.js?v=2.10.3",
-  "./bingxue.js?v=2.10.3",
-  "./ri/ri-core.js?v=2.10.3",
-  "./ri/ri-heroes.json?v=2.10.3",
-  "./ri/ri-templates.json?v=2.10.3",
+  "./styles.css?v=2.10.4",
+  "./app.js?v=2.10.4",
+  "./sim.js?v=2.10.4",
+  "./bingxue.js?v=2.10.4",
+  "./ri/ri-core.js?v=2.10.4",
+  "./ri/ri-heroes.json?v=2.10.4",
+  "./ri/ri-templates.json?v=2.10.4",
   "./config.js",
   "./manifest.webmanifest",
   "./robots.txt",
