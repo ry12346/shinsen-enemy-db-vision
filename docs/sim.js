@@ -6,7 +6,9 @@
 //              兵種Lvは両軍とも3人の特性＋5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
-//              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb）
+//              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
+//              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
+//              マイ編成に兵種Lvがなければ、兵種Lvは「なし」（模擬対戦ではLv10）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
 //              自軍の勢力・家門属性バフは模擬対戦とは別に持つ（スタダが多いので初期値はなし）
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
@@ -18,8 +20,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.4";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.4";
+import * as RI from "./ri/ri-core.js?v=2.10.5";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.5";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -52,6 +54,9 @@ const factionLvFromPercent = (percent) => {
 const pctText = (v, digits = 1) => `+${Number(v).toFixed(digits)}%`;
 // 1ターン目の速度（小数第1位まで）
 const speedText = (v) => String(Math.round(Number(v) * 10) / 10);
+
+// 土地模擬の自軍の初期値（土地Lvごとの武将Lv・兵力）。守備軍を選んだとき・マイ編成を読み込んだときに入れる（あとから変えられる）
+const LAND_ALLY_DEFAULTS = { 4: { level: 8, troops: 800 }, 5: { level: 16, troops: 1600 } };
 
 function blankMember() {
   // statsLv：stats（読み込んだ能力値）が何Lvの値か
@@ -246,7 +251,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.4`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.5`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1071,10 +1076,12 @@ export function createSimulator(deps) {
     return sim.lands.map((l) => ({ value: `land:${l.id}`, label: `土地Lv${l.land_level}：${l.name}` }));
   }
 
-  function formationToTeam(f) {
+  // land：土地模擬で読み込むとき。編成に兵種Lvがなければ「なし」（模擬対戦ではLv10）
+  function formationToTeam(f, { land = false } = {}) {
     const team = blankTeam(f.name || "");
     team.troopType = TROOP_FROM_APP[f.troopType] || "騎兵";
     if (Number(f.troopLevel) >= 1) team.troopLv = Number(f.troopLevel);
+    else if (land) team.troopLv = 0;
     [1, 2, 3].forEach((slot, i) => {
       const m = (f.members ?? []).find((x) => Number(x.slot) === slot) ?? {};
       // 凸は所持武将の凸数（マイ編成の dupeCount）
@@ -1087,6 +1094,18 @@ export function createSimulator(deps) {
     return cloneTeam(team);
   }
 
+  // 土地模擬：選んだ守備軍の土地Lvに合わせて、自軍の武将Lv・兵力を初期値にする
+  function applyLandAllyDefaults() {
+    const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
+    const d = land ? LAND_ALLY_DEFAULTS[Number(land.land_level)] : null;
+    if (!d) return;
+    sim.teams.A.members.forEach((m) => {
+      if (m.stats && m.statsLv == null) m.statsLv = m.level;
+      m.level = d.level;
+      m.troops = d.troops;
+    });
+  }
+
   function loadSource(side, value) {
     if (!value) return;
     const kind = value.slice(0, value.indexOf(":"));
@@ -1094,7 +1113,7 @@ export function createSimulator(deps) {
     let team = null;
     if (kind === "my") {
       const f = (state.myFormations ?? []).find((x) => String(x.id) === id);
-      if (f) team = formationToTeam(f);
+      if (f) team = formationToTeam(f, { land: side === "A" && sim.tab === "land" });
     } else if (kind === "db") {
       const t = sim.templates.find((x) => String(x.id) === id);
       if (t) team = fromBlob(t.team, { name: t.name });
@@ -1110,6 +1129,7 @@ export function createSimulator(deps) {
     }
     if (!team) return;
     sim.teams[side] = team;
+    if (side === "A" && sim.tab === "land") applyLandAllyDefaults();
     sim.result = null;
     sim.many = null;
     if (side === "A") {
@@ -1400,7 +1420,7 @@ export function createSimulator(deps) {
     );
   }
 
-  // 兵種相性（計算部分の Gy：足軽→騎兵→弓兵→鉄砲→足軽の順に有利。兵器はどれとも相性なし）
+  // 兵種相性（計算部分の Gy：足軽→騎兵→弓兵→鉄砲→足軽の順に有利。兵器はどの兵種にも不利）
   function affinityText(allyType, enemyType, names) {
     if (!allyType || !enemyType) return "";
     const { allyTroopAffinity: a } = RI.Gy(allyType, enemyType);
@@ -1672,6 +1692,8 @@ export function createSimulator(deps) {
     }
     if (target.dataset.actionChange === "sim-land-select") {
       sim.landId = target.value;
+      applyLandAllyDefaults();
+      persist();
       sim.landResult = null;
       sim.landMany = null;
       renderBody();
