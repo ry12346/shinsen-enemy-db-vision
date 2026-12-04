@@ -290,6 +290,17 @@ TROOP_CAP_PATCHES = [
 ]
 CORE_PATCHES += TROOP_CAP_PATCHES
 
+# 振れるポイント（Ka）は、武将のLv10ごとに10（Lv50で50、Lv9までは0）＋凸数×10（＋立身出世などの特性）。
+# 元の計算は Lv に関係なく 50 だった（Lv を渡す Hs でも 50 のまま）。
+# oo（振り先から能力値を作る）にも武将のLvを渡せるようにする（6つ目。渡さなければ Lv50 のまま）。
+LEVEL_POINT_PATCHES = [
+    ("var Ka=(e,t=0,n=50)=>50+Ua(t)*10+Ga(e,t,n);",
+     "var Ka=(e,t=0,n=50)=>Math.floor(Math.max(1,Math.min(50,Math.trunc(Number(n)||1)))/10)*10+Ua(t)*10+Ga(e,t,n);"),
+    ("var oo=(e,t,n=5,r,i=null)=>{let a=$a(e),", "var oo=(e,t,n=5,r,i=null,lv=50)=>{let a=Qa(e,lv),"),
+    ("l=Ka(e,n),u=i!==null;", "l=Ka(e,n,lv),u=i!==null;"),
+]
+CORE_PATCHES += LEVEL_POINT_PATCHES
+
 
 def patch_core(text):
     for old, new in CORE_PATCHES:
