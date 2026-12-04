@@ -340,6 +340,16 @@ SELF_SCALED_DAMAGE_PATCHES = [
 ]
 CORE_PATCHES += SELF_SCALED_DAMAGE_PATCHES
 
+# 兵種相性：元の計算（Gy）は 足軽→騎兵→弓兵→鉄砲→足軽 の4すくみだけで、兵器（器械）はどれとも相性なしだった。
+# ゲームでは兵器はどの兵種にも不利なので、兵器と兵器以外の組み合わせは兵器の側を不利にする（不利の倍率は bb の 0.875）。
+TROOP_AFFINITY_PATCHES = [
+    ("var Gy=(e,t)=>!e||!t||e===t?{allyTroopAffinity:`neutral`,enemyTroopAffinity:`neutral`}:",
+     "var Gy=(e,t)=>!e||!t||e===t?{allyTroopAffinity:`neutral`,enemyTroopAffinity:`neutral`}:"
+     "e===`器械`?{allyTroopAffinity:`disadvantage`,enemyTroopAffinity:`advantage`}:"
+     "t===`器械`?{allyTroopAffinity:`advantage`,enemyTroopAffinity:`disadvantage`}:"),
+]
+CORE_PATCHES += TROOP_AFFINITY_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。

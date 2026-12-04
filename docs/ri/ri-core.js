@@ -372,7 +372,7 @@ var Vy=e=>{if(e.outcome===`ally`)return`win`;if(e.outcome===`enemy`)return`loss`
 var Hy=(e,t)=>{e[Vy(t)]+=1};
 var Uy=e=>{let t=By();return e.forEach(({outcomeCounts:e})=>{zy.forEach(n=>{t[n]+=e[n]})}),t};
 var Wy={足軽:`騎兵`,騎兵:`弓兵`,弓兵:`鉄砲`,鉄砲:`足軽`};
-var Gy=(e,t)=>!e||!t||e===t?{allyTroopAffinity:`neutral`,enemyTroopAffinity:`neutral`}:Wy[e]===t?{allyTroopAffinity:`advantage`,enemyTroopAffinity:`disadvantage`}:Wy[t]===e?{allyTroopAffinity:`disadvantage`,enemyTroopAffinity:`advantage`}:{allyTroopAffinity:`neutral`,enemyTroopAffinity:`neutral`};
+var Gy=(e,t)=>!e||!t||e===t?{allyTroopAffinity:`neutral`,enemyTroopAffinity:`neutral`}:e===`器械`?{allyTroopAffinity:`disadvantage`,enemyTroopAffinity:`advantage`}:t===`器械`?{allyTroopAffinity:`advantage`,enemyTroopAffinity:`disadvantage`}:Wy[e]===t?{allyTroopAffinity:`advantage`,enemyTroopAffinity:`disadvantage`}:Wy[t]===e?{allyTroopAffinity:`disadvantage`,enemyTroopAffinity:`advantage`}:{allyTroopAffinity:`neutral`,enemyTroopAffinity:`neutral`};
 var Ky=1e4;
 var qy=new Map;
 var $={push:()=>0};
