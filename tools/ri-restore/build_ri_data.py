@@ -321,6 +321,25 @@ EVENT_SKILL_PATCHES = [
 CORE_PATCHES += EVENT_SKILL_PATCHES
 
 
+# 戦法Lvを自分で掛けている戦法のうち、ダメージ率・回復率にも掛けているもの。
+# dealSkillDamage・healBySkill の中でも戦法Lvを掛ける（yx）ので、戦法Lvが10より小さいと二重に下がっていた
+# （例：矢石飛交 Lv4 は 84%×0.67×0.67＝37%。正しくは 56%）。ダメージ率・回復率からだけ外す（確率・能力の増減はそのまま）。
+# 矢石飛交は、ゲームのログでは1回ごとに対象が変わる（2～4回、毎回ランダムな敵軍単体）。元の計算は同じ相手に当て続けていた。
+SELF_SCALED_DAMAGE_PATCHES = [
+    ("case`矢石飛交`:{let n=r??Av(e,t,e.enemies);if(!n)return!0;let i=2+Math.floor(e.rng()*3),a=84*t.skillLevelEffectMultiplier(e.skill);"
+     "for(let r=0;r<i&&n.hp>0;r+=1)t.dealSkillDamage(e,n,a,`physical`);return!0}",
+     "case`矢石飛交`:{let i=2+Math.floor(e.rng()*3);for(let r=0;r<i;r+=1){let n=Av(e,t,e.enemies);if(!n)break;"
+     "t.dealSkillDamage(e,n,84,`physical`)}return!0}"),
+    ("?170:148)*t.skillLevelEffectMultiplier(e.skill);return t.dealSkillDamage(e,n,i,`physical`)",
+     "?170:148);return t.dealSkillDamage(e,n,i,`physical`)"),
+    ("t.dealSkillDamage(e,r,126*n,`physical`)", "t.dealSkillDamage(e,r,126,`physical`)"),
+    ("t.dealSkillDamage(e,r,156*n,a)", "t.dealSkillDamage(e,r,156,a)"),
+    ("t.healBySkill(e,r,96*n,`strategy`)", "t.healBySkill(e,r,96,`strategy`)"),
+    ("let n=t.skillLevelEffectMultiplier(e.skill),i=102*n,a=50*n,o=10*n;", "let n=t.skillLevelEffectMultiplier(e.skill),i=102,a=50*n,o=10*n;"),
+    ("let o=(70+(Jg(e.caster)?14:0))*n;", "let o=70+(Jg(e.caster)?14:0);"),
+]
+CORE_PATCHES += SELF_SCALED_DAMAGE_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
