@@ -5294,6 +5294,9 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-team-line { font-size: .85rem; line-height: 1.5; word-break: break-all; }
 .sim-land-team { display: grid; gap: 4px; margin-top: 8px; font-size: .85rem; }
 .sim-land-team small { display: block; opacity: .8; }
+/* 守備軍の兵種：守備軍の中身の先頭に、目立つように出す */
+.sim-land-troop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px; font-size: .9rem; }
+.sim-land-troop .badge { min-height: 26px; padding: 3px 10px; font-size: .88rem; }
 /* 土地守備軍の入力（管理者） */
 .sim-land-editor > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; }
 .sim-land-editor[open] > summary { margin-bottom: 10px; }

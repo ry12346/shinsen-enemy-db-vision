@@ -6,6 +6,7 @@
 //              兵種Lvは両軍とも3人の特性＋5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
+//              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
 //              自軍の勢力・家門属性バフは模擬対戦とは別に持つ（スタダが多いので初期値はなし）
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
 //              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
@@ -16,8 +17,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.0";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.0";
+import * as RI from "./ri/ri-core.js?v=2.10.1";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.1";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -167,7 +168,7 @@ function makeRenamer(items) {
 }
 
 export function createSimulator(deps) {
-  const { app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast } = deps;
+  const { app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast, loadMyFormationData } = deps;
   const isAdmin = () => state.member?.role === "admin";
   const sim = {
     tab: "mock",
@@ -244,7 +245,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.0`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.1`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -888,7 +889,19 @@ export function createSimulator(deps) {
     } catch (error) {
       sim.error = `模擬戦のデータを読み込めませんでした（${error.message}）`;
     }
+    await loadFormations();
     renderBody();
+  }
+
+  // マイ編成（共存編成・自由編成）。編成の画面をまだ開いていなければ、ここで読む（所持武将のLvも使う）
+  async function loadFormations() {
+    if (Array.isArray(state.myFormations) && state.myInventory) return;
+    try {
+      await loadMyFormationData?.();
+      sim.formationError = "";
+    } catch (error) {
+      sim.formationError = `マイ編成を読み込めませんでした（${error.message}）`;
+    }
   }
 
   function tabsHtml() {
@@ -1006,19 +1019,39 @@ export function createSimulator(deps) {
     </div>`;
   }
 
+  // options の group があれば、まとまりごとに分けて出す
   function sourceSelectHtml(side, options, text) {
     if (!options.length) return "";
+    const optionHtml = (o) => `<option value="${escapeAttr(o.value)}">${escapeHtml(o.label)}</option>`;
+    const groups = [...new Set(options.map((o) => o.group ?? ""))];
+    const body = groups.length > 1 || groups[0]
+      ? groups.map((g) => `<optgroup label="${escapeAttr(g || "その他")}">${options.filter((o) => (o.group ?? "") === g).map(optionHtml).join("")}</optgroup>`).join("")
+      : options.map(optionHtml).join("");
     return `<label class="field"><span class="field-label">${escapeHtml(text)}</span>
       <select data-action-change="sim-load" data-side="${side}">
         <option value="">選ぶと読み込みます</option>
-        ${options.map((o) => `<option value="${escapeAttr(o.value)}">${escapeHtml(o.label)}</option>`).join("")}
+        ${body}
       </select></label>`;
   }
 
-  // 自由編成（API 2.9.0 より前は「スタダ」タグの編成）には印を付ける
-  function myFormationOptions() {
+  // 土地模擬の自軍：マイ編成の共存編成・自由編成から選ぶ（テンプレは出さない）
+  function landAllySourceHtml() {
+    const options = myFormationOptions({ grouped: true });
+    if (options.length) return sourceSelectHtml("A", options, "マイ編成から読み込む");
+    const why = sim.formationError
+      ? escapeHtml(sim.formationError)
+      : "マイ編成に編成がありません。「編成」で共存編成・自由編成を登録すると、ここから読み込めます。";
+    return `<p class="muted sim-troop-note">${why}</p>`;
+  }
+
+  // 自由編成（API 2.9.0 より前は「スタダ」タグの編成）には印を付ける。
+  // grouped：共存編成・自由編成のまとまりに分ける（土地模擬）
+  function myFormationOptions({ grouped = false } = {}) {
     const isFree = (f) => f.kind === "free" || (!f.kind && (f.tags ?? []).includes("スタダ"));
-    return (state.myFormations ?? []).map((f) => ({ value: `my:${f.id}`, label: `マイ編成${isFree(f) ? "（自由編成）" : ""}：${f.name || (f.members ?? []).map((m) => m.generalName).join("・")}` }));
+    const nameOf = (f) => f.name || (f.members ?? []).map((m) => m.generalName).join("・");
+    const list = (state.myFormations ?? []).map((f) => ({ f, free: isFree(f) }));
+    if (!grouped) return list.map(({ f, free }) => ({ value: `my:${f.id}`, label: `マイ編成${free ? "（自由編成）" : ""}：${nameOf(f)}` }));
+    return [...list.filter((x) => !x.free), ...list.filter((x) => x.free)].map(({ f, free }) => ({ value: `my:${f.id}`, label: nameOf(f), group: free ? "自由編成" : "共存編成" }));
   }
 
   function templateOptions() {
@@ -1073,6 +1106,10 @@ export function createSimulator(deps) {
     sim.teams[side] = team;
     sim.result = null;
     sim.many = null;
+    if (side === "A") {
+      sim.landResult = null;
+      sim.landMany = null;
+    }
     persist();
     renderBody();
   }
@@ -1357,13 +1394,29 @@ export function createSimulator(deps) {
     );
   }
 
+  // 守備軍の兵種と兵種Lv（「騎兵 兵種Lv4（特性の分だけ）」）
+  function landTroopText(land) {
+    try {
+      const { lineup, settings } = landOpponent(land);
+      if (!lineup.troopType) return { type: "", text: "兵種未設定" };
+      const lv = landTroopLevel(lineup, settings);
+      return { type: troopLabel(lineup.troopType), text: `兵種Lv${lv}${land.team?.conditions?.troopLevel ? "" : "（特性の分だけ）"}` };
+    } catch {
+      return { type: "", text: "" };
+    }
+  }
+
   function landHtml() {
     const land = sim.lands.find((l) => String(l.id) === String(sim.landId)) ?? null;
     const sorted = [...sim.lands].sort((a, b) => a.land_level - b.land_level || a.name.localeCompare(b.name, "ja"));
     let preview = "";
     if (land) {
       const { lineup, settings } = landOpponent(land);
-      preview = `<div class="sim-land-team">${ROLES.map((role) => {
+      const troop = landTroopText(land);
+      preview = `<div class="sim-land-troop">${troop.type
+        ? `<span class="field-label">兵種</span><span class="badge info">${escapeHtml(troop.type)}</span><span>${escapeHtml(troop.text)}</span>`
+        : `<span class="badge warning">${escapeHtml(troop.text || "兵種未設定")}</span>`}</div>
+      <div class="sim-land-team">${ROLES.map((role) => {
         const m = lineup[role];
         if (!m?.hero) return "";
         const r = settings.roles[role];
@@ -1371,7 +1424,7 @@ export function createSimulator(deps) {
           .map((s, k) => (s ? `${label(s)} Lv${r.skillLevels[k]}` : ""))
           .filter(Boolean);
         return `<div><strong>${ROLE_LABEL[role]}：${escapeHtml(label(m.hero))}${m.hero.npc_only ? "（NPC専用）" : ""}</strong><small>Lv${r.level}・${m.breakthrough ?? 0}凸・兵力${r.troops.toLocaleString()}</small><small>${escapeHtml(skills.join("／") || "戦法なし")}</small></div>`;
-      }).join("")}<small>${lineup.troopType ? `${escapeHtml(troopLabel(lineup.troopType))} 兵種Lv${landTroopLevel(lineup, settings)}${land.team?.conditions?.troopLevel ? "" : "（特性の分だけ）"}` : "兵種未設定"}${land.note ? `・${escapeHtml(land.note)}` : ""}</small></div>
+      }).join("")}${land.note ? `<small>${escapeHtml(land.note)}</small>` : ""}</div>
       ${isAdmin() ? `<div class="button-row sim-actions"><button type="button" class="secondary-button" data-action="sim-land-edit">この守備軍を編集</button><button type="button" class="secondary-button" data-action="sim-land-delete" data-id="${escapeAttr(land.id)}">削除</button></div>` : ""}`;
     }
     return workspaceHtml(`
@@ -1379,13 +1432,16 @@ export function createSimulator(deps) {
         <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）で計算します</small></div></div>
         ${sorted.length
           ? `<label class="field"><span class="field-label">守備軍</span><select data-action-change="sim-land-select"><option value="">選んでください</option>${sorted
-              .map((l) => `<option value="${escapeAttr(l.id)}" ${String(l.id) === String(sim.landId) ? "selected" : ""}>土地Lv${l.land_level}：${escapeHtml(l.name)}</option>`)
+              .map((l) => {
+                const troop = landTroopText(l).type;
+                return `<option value="${escapeAttr(l.id)}" ${String(l.id) === String(sim.landId) ? "selected" : ""}>土地Lv${l.land_level}：${escapeHtml(l.name)}${troop ? `（${escapeHtml(troop)}）` : ""}</option>`;
+              })
               .join("")}</select></label>`
           : `<div class="empty-state"><span>まだ登録された土地守備軍がありません。${isAdmin() ? "下の「土地守備軍を登録」から登録できます。" : "管理者に登録を依頼してください。"}</span></div>`}
         ${preview}
       </div>
       ${isAdmin() ? landEditorHtml(sim.landEditorOpen ?? (!sim.lands.length || Boolean(sim.landDraft.id))) : ""}
-      ${teamEditorHtml("A", "自軍", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"), { mode: "land" })}`,
+      ${teamEditorHtml("A", "自軍", landAllySourceHtml(), { mode: "land" })}`,
       `<div class="button-row sim-actions">
         <button type="button" class="secondary-button" data-action="sim-land-many" ${land && !sim.busy ? "" : "disabled"}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
         <button type="button" class="primary-button" data-action="sim-land-one" ${land ? "" : "disabled"}>1戦する</button>
