@@ -20,8 +20,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.7";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.7";
+import * as RI from "./ri/ri-core.js?v=2.10.8";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.8";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -253,7 +253,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.7`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.8`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -332,7 +332,7 @@ export function createSimulator(deps) {
     return { move: 10 * lv("機動"), dash: 20 * lv("早駆") };
   }
 
-  // 1ターン目の速度を、計算部分（mb → KS → Yb）と同じ順に出すための条件。
+  // 1ターン目の速度を、計算部分（mb → KS → Yb）と同じ順に出すための条件（兵種Lvを掛ける前に整数へ丸めない。ゲームと同じ）。
   //   凸ボーナス（全能力+凸数×2。土地模擬はなし）→ 兵種Lv（全能力+Lv×2%）→ 勢力・家門属性バフ（3人そろったとき）→ 兵学
   // mode：mock＝模擬対戦、land＝土地模擬の自軍、tier＝Tier測定・テンプレや守備軍の保存（兵種Lvは特性＋5、属性バフはLv10・Lv3）
   function battleTerms(team, mode) {
@@ -367,7 +367,7 @@ export function createSimulator(deps) {
     });
     // 能力値の速度 → 1ターン目の速度
     const startSpeed = (r, spd) => {
-      let v = Math.round(Math.round(spd + (terms.btBonus ? r.bt * 2 : 0)) * terms.troopMult * 100) / 100;
+      let v = Math.round((spd + (terms.btBonus ? r.bt * 2 : 0)) * terms.troopMult * 100) / 100;
       if (terms.linkPct) v = Math.round(v * (1 + terms.linkPct / 100) * 100) / 100;
       return v + r.bx;
     };
