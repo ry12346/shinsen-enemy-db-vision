@@ -396,7 +396,7 @@ var ub=e=>{let t=e.name_jp||e.name;if([`如水`,`千成瓢箪`].includes(t))retu
 var db=e=>[...new Set(e.map(e=>sb(e)))];
 var fb=e=>{let t=S_[e.name_jp||e.name]??[],n=e.triggers??[],r=w_(e)?[]:X_(e),i=db([...t,...n,...r]);return i.length>0?i:[ub(e)]};
 var pb=(e,t)=>{let n=sb(t);return fb(e).some(e=>e===`always`||e===n)};
-var mb=(e,t,n=Zy(e.breakthrough),r=!1)=>{let i={},a=$a(e.hero),o=r?si(e.equipment):null;return Yy.forEach(r=>{let s=Number(e.stats[r]??a[r]??100),c=Math.round(s+n*2);i[r]=Math.round((c+(o?.[r]??0))*t*100)/100}),i.damageDealt=0,i.damageTaken=0,i.strategyDamageDealt=0,i.attackDamage=0,i.normalAttackDamage=0,i};
+var mb=(e,t,n=Zy(e.breakthrough),r=!1)=>{let i={},a=$a(e.hero),o=r?si(e.equipment):null;return Yy.forEach(r=>{let s=Number(e.stats[r]??a[r]??100),c=s+n*2;i[r]=Math.round((c+(o?.[r]??0))*t*100)/100}),i.damageDealt=0,i.damageTaken=0,i.strategyDamageDealt=0,i.attackDamage=0,i.normalAttackDamage=0,i};
 var hb=ja;
 var gb=e=>e.sim_id||e.id||e.name_jp||e.name;
 var _b=(e,t)=>e.map((e,t)=>({item:e,slotIndex:t})).sort((e,n)=>M_(t(e.item),t(n.item))||e.slotIndex-n.slotIndex).map(({item:e})=>e);
