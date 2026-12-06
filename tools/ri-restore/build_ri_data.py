@@ -369,7 +369,7 @@ STAT_ROUNDING_PATCHES = [
 CORE_PATCHES += STAT_ROUNDING_PATCHES
 
 # 与ダメージの倍率（武将ごと）：設定の roles[役割].damageDealtMultiplier を武将に持たせ、与えるダメージ（通常攻撃・戦法・持続ダメージ）に掛ける。
-# 作戦室では、土地模擬の守備軍に使う（ゲームの実測では、守備軍の与えるダメージが式の約0.72倍（土地Lv4）・約0.9倍（土地Lv5）・約0.72倍（土地Lv6）だった）。指定がなければ1倍。
+# 作戦室では、土地模擬の守備軍に使う（ゲームの実測では、守備軍の与えるダメージが式の約0.72倍（土地Lv4）・約0.9倍（土地Lv5）だった）。指定がなければ1倍。
 DAMAGE_DEALT_MULTIPLIER_PATCHES = [
     ("troopAffinityModifier:bb(r)}}", "troopAffinityModifier:bb(r),damageDealtMultiplier:Number(s.damageDealtMultiplier)>0?Number(s.damageDealtMultiplier):1}}"),
     ("e.troopAffinityModifier*T;", "e.troopAffinityModifier*T*(e.damageDealtMultiplier??1);"),

@@ -7,7 +7,7 @@
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
-//              守備軍の与えるダメージは土地Lvごとの倍率（LAND_DEFENDER_DAMAGE。Lv4は×0.72、Lv5は×0.9、Lv6は×0.72。ゲームの実測に合わせた補正。表にない土地Lvは補正なし）
+//              守備軍の与えるダメージは土地Lvごとの倍率（LAND_DEFENDER_DAMAGE。Lv4は×0.72、Lv5は×0.9。ゲームの実測に合わせた補正。表にない土地Lvは補正なし）
 //              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
 //              マイ編成に兵種Lvがなければ、兵種Lvは「なし」（模擬対戦ではLv10）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
@@ -63,9 +63,10 @@ const LAND_ALLY_DEFAULTS = { 4: { level: 8, troops: 800 }, 5: { level: 16, troop
 // 土地模擬の守備軍の与ダメージ倍率（土地Lvごと）。ゲームの実測で、守備軍の与えるダメージは、兵種相性・被ダメージ低下を入れた式の
 //   土地Lv4（Lv15の守備軍。安藤守就軍・脇坂安治軍の通常攻撃・戦法11件）：約0.72倍
 //   土地Lv5（Lv27の守備軍。仙石権兵衛軍・宍戸隆家軍の通常攻撃9件）：約0.9倍
-//   土地Lv6（Lv30の守備軍。坂井政尚・山内一豊の通常攻撃2件）：約0.72倍（暫定。安藤守就の1件は0.38倍で、まだ説明できていない）
 // だった（こちらの与えるダメージは式どおり）。表にない土地Lvは補正なし（1倍）
-const LAND_DEFENDER_DAMAGE = { 4: 0.72, 5: 0.9, 6: 0.72 };
+// 土地Lv6（Lv30の守備軍）は、自軍Lv45で約0.57倍（坂井政尚・山内一豊の2件。安藤守就の1件は0.38倍）。
+// 自軍とのLv差が関係していそうなので、自軍Lv30前後での実測を待って決める
+const LAND_DEFENDER_DAMAGE = { 4: 0.72, 5: 0.9 };
 const landDefenderDamage = (land) => LAND_DEFENDER_DAMAGE[Number(land?.land_level)] ?? 1;
 
 function blankMember() {
@@ -1436,8 +1437,8 @@ export function createSimulator(deps) {
     const { allyTroopAffinity: a } = RI.Gy(allyType, enemyType);
     const [me, you] = names;
     const head = `兵種の相性：${me}の${troopLabel(allyType)}と${you}の${troopLabel(enemyType)}`;
-    if (a === "advantage") return `${head}は、${me}が有利です（${me}の与えるダメージ×1.125、${you}の与えるダメージ×0.875）。`;
-    if (a === "disadvantage") return `${head}は、${me}が不利です（${me}の与えるダメージ×0.875、${you}の与えるダメージ×1.125）。`;
+    if (a === "advantage") return `${head}は、${me}が有利です。`;
+    if (a === "disadvantage") return `${head}は、${me}が不利です。`;
     return `${head}は、相性なしです。`;
   }
 
@@ -1447,7 +1448,7 @@ export function createSimulator(deps) {
       const { lineup, settings } = landOpponent(land);
       if (!lineup.troopType) return { type: "", text: "兵種未設定" };
       const lv = landTroopLevel(lineup, settings);
-      return { type: troopLabel(lineup.troopType), text: `兵種Lv${lv}${land.team?.conditions?.troopLevel ? "" : "（特性の分だけ）"}` };
+      return { type: troopLabel(lineup.troopType), text: `兵種Lv${lv}` };
     } catch {
       return { type: "", text: "" };
     }
@@ -1477,7 +1478,7 @@ export function createSimulator(deps) {
     }
     return workspaceHtml(`
       <div class="card">
-        <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）で計算します。守備軍の与えるダメージは${Object.entries(LAND_DEFENDER_DAMAGE).map(([lv, m]) => `土地Lv${lv}で×${m}`).join("、")}です（ゲームの実測に合わせた補正）</small></div></div>
+        <div class="card-header"><div><h2>土地守備軍</h2></div></div>
         ${sorted.length
           ? `<label class="field"><span class="field-label">守備軍</span><select data-action-change="sim-land-select"><option value="">選んでください</option>${sorted
               .map((l) => {
