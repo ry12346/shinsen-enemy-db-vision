@@ -333,6 +333,62 @@ export function createSimulator(deps) {
 
   const heroOf = (name) => (name ? sim.heroMap.get(name) ?? null : null);
   const skillOf = (name) => (name ? sim.skillMap.get(name) ?? null : null);
+
+  // 兵種戦法が使える兵種（「鉄砲が、…に進化」「適應兵種：鐵炮」などから読む）。兵種戦法でなければ null
+  const TROOP_WORD = { 足軽: "足軽", 足輕: "足軽", 弓兵: "弓兵", 騎兵: "騎兵", 鉄砲: "鉄砲", 鐵炮: "鉄砲", 鐵砲: "鉄砲" };
+  function skillTroop(skill) {
+    if (!skill || RI.A_(skill) !== "兵種") return null;
+    for (const text of [skill.description_jp, skill.description, skill.raw_text]) {
+      if (!text) continue;
+      const m = text.match(/適應兵種：(足軽|足輕|弓兵|騎兵|鉄砲|鐵炮|鐵砲)/) || text.match(/^\s*將?(足軽|足輕|弓兵|騎兵|鉄砲|鐵炮|鐵砲)(?:が|進階)/);
+      if (m) return TROOP_WORD[m[1]];
+    }
+    return null;
+  }
+
+  // 会盟の陣の発動条件（計算部分と同じ：3人の所属勢力がすべて違い、大将の固有戦法が能動・突撃）。満たしていれば ""
+  function allianceProblem(heroes) {
+    const factions = heroes.map((h) => h?.faction).filter(Boolean);
+    if (factions.length !== 3 || new Set(factions).size !== 3) return "3人の所属勢力がすべて違うときのみ";
+    const unique = skillOf(heroes[0]?.unique_skill);
+    const type = unique ? RI.A_(unique) : "";
+    if (type !== "能動" && type !== "突撃") return "大将の固有戦法が能動・突撃のときのみ";
+    return "";
+  }
+
+  // この編成ではゲームで効かない戦法なら、その理由（効くなら ""）。
+  // 兵種が合わない兵種戦法・条件を満たさない会盟の陣・ほかの武将と重なる兵種／陣法戦法。i, k は戦法を入れる枠（重なりの確認で自分を除く）
+  function skillProblem(team, i, k, name) {
+    const skill = skillOf(name);
+    if (!skill) return "";
+    const troop = skillTroop(skill);
+    if (troop && troop !== team.troopType) return `${troopLabel(troop)}の部隊のみ`;
+    if (label(skill) === "会盟の陣") {
+      const why = allianceProblem(team.members.map((m) => heroOf(m.hero)));
+      if (why) return why;
+    }
+    if (RI.N_(skill)) {
+      const kind = RI.A_(skill);
+      const clash = team.members.some((m, j) => m.hero && m.skills.some((n, kk) => n && !(j === i && kk === k) && label(skillOf(n)) !== label(skill) && skillOf(n) && RI.A_(skillOf(n)) === kind));
+      if (clash) return `ほかの${kind}戦法と重なるため`;
+    }
+    return "";
+  }
+
+  // 戦う前に、兵種が合わない兵種戦法を外す（ゲームでは発動しない。計算部分は兵種を確かめないため）
+  function playable(lineup) {
+    if (!lineup) return lineup;
+    let copy = null;
+    for (const role of ROLES) {
+      for (const slot of ["skill1", "skill2"]) {
+        const troop = skillTroop(lineup[role]?.[slot]);
+        if (!troop || troop === lineup.troopType) continue;
+        copy ??= { ...lineup };
+        copy[role] = { ...copy[role], [slot]: null };
+      }
+    }
+    return copy ?? lineup;
+  }
   // ゲームに未実装の戦法（データ帳で「公式データのみ」）。候補に出さず、入っていれば戦えない
   const unreleasedOf = (names) => names.filter((n) => n && skillOf(n)?.unreleased);
   const riData = () => ({ heroes: sim.heroes, skills: sim.skills });
@@ -454,6 +510,19 @@ export function createSimulator(deps) {
       const n = ahead(second).length;
       if (n === 0) notes.push(`${who(second)}は速度に振らなくても最初に行動します。`);
       else if (n >= 2) notes.push(`${who(second)}は速度に全部振っても2番目に行動できません。`);
+    }
+    // ゲームで効かない戦法（兵種が合わない兵種戦法・条件を満たさない会盟の陣）
+    for (const r of live) {
+      r.m.skills.forEach((name, k) => {
+        const skill = skillOf(name);
+        if (!skill) return;
+        const troop = skillTroop(skill);
+        if (troop && troop !== team.troopType) notes.push(`${who(r)}の${label(skill)}は${troopLabel(troop)}の部隊でしか効かないため、この兵種では発動しません。`);
+        else if (label(skill) === "会盟の陣") {
+          const why = allianceProblem(team.members.map((m) => heroOf(m.hero)));
+          if (why) notes.push(`${who(r)}の会盟の陣は発動しません（${why}）。`);
+        }
+      });
     }
     const order = [...live].sort((a, b) => start[b.i] - start[a.i] || a.i - b.i);
     return {
@@ -916,9 +985,11 @@ export function createSimulator(deps) {
 
   async function runMany(lineupA, lineupB, options, total, onProgress) {
     const parts = [];
+    const a = playable(lineupA);
+    const b = playable(lineupB);
     for (let done = 0; done < total; done += TIER_CHUNK) {
       const runs = Math.min(TIER_CHUNK, total - done);
-      parts.push(RI.eC(lineupA, lineupB, { ...options, runs, seed: `${options.seed}-${done}` }));
+      parts.push(RI.eC(a, b, { ...options, runs, seed: `${options.seed}-${done}` }));
       onProgress?.(done + runs, total);
       await tick();
     }
@@ -1734,6 +1805,7 @@ export function createSimulator(deps) {
     if (target.dataset.simOpt === "target") {
       sim.opt.target = target.value;
       persistOpt();
+      renderBody();
       return true;
     }
     if (target.dataset.simOptSkill) {
@@ -1857,6 +1929,8 @@ export function createSimulator(deps) {
 
   function optHtml(land) {
     const pool = optSkillPool();
+    const [ti, tk] = sim.opt.target.split(".").map(Number);
+    const problem = (s) => (sim.teams.A.members[ti]?.hero ? skillProblem(sim.teams.A, ti, tk, label(s)) : "");
     const checked = new Set(sim.opt.skills);
     const count = pool.filter((s) => checked.has(label(s))).length;
     const targets = optTargets();
@@ -1870,7 +1944,7 @@ export function createSimulator(deps) {
     const kinds = [...groups.keys()].sort((x, y) => (order.indexOf(x) + 1 || 99) - (order.indexOf(y) + 1 || 99));
     const list = kinds.map((k) => `<div class="sim-opt-group"><strong>${escapeHtml(k)}</strong><div class="sim-opt-list">${groups.get(k)
       .sort((x, y) => label(x).localeCompare(label(y), "ja"))
-      .map((s) => `<label class="sim-check"><input type="checkbox" data-sim-opt-skill="${escapeAttr(label(s))}" ${checked.has(label(s)) ? "checked" : ""} /> <span>${escapeHtml(label(s))}</span></label>`)
+      .map((s) => `<label class="sim-check"><input type="checkbox" data-sim-opt-skill="${escapeAttr(label(s))}" ${checked.has(label(s)) ? "checked" : ""} /> <span>${escapeHtml(label(s))}${problem(s) ? ` <small class="muted">（効きません）</small>` : ""}</span></label>`)
       .join("")}</div></div>`).join("");
     const running = sim.busy && sim.progress.startsWith("最適化");
     return `<div class="card sim-opt">
@@ -1902,8 +1976,8 @@ export function createSimulator(deps) {
       ${r.rows.length
         ? `<div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>戦法</th><th>平均点</th><th>勝率</th><th></th></tr></thead><tbody>${r.rows.map((x, n) => row(x, n + 1)).join("")}</tbody></table></div>`
         : `<p class="muted">比べられた戦法がありません。</p>`}
-      ${r.current ? `<p class="muted" style="margin:8px 0 0">今の戦法（${escapeHtml(r.current.name)}）：${r.current.avg.toFixed(1)}点（${r.current.min === r.current.max ? `${r.current.min}点` : `${r.current.min}〜${r.current.max}点`}）・勝率${pct(r.current.win)}</p>` : ""}
-      <p class="muted" style="margin:8px 0 0">${r.cancelled ? `${r.compared}個を比べたところで止めました。` : r.screened ? `${r.compared}個を500戦ずつ比べ、上位${r.finalists}個を500戦×${r.rounds}回で比べました。` : `${r.compared}個を500戦×${r.rounds}回で比べました。`}${r.skipped.length ? `自軍のほかの戦法と同じため外した戦法：${escapeHtml(r.skipped.join("・"))}` : ""}</p>
+      ${r.current ? `<p class="muted" style="margin:8px 0 0">今の戦法（${escapeHtml(r.current.name)}${r.current.why ? "・この編成では効きません" : ""}）：${r.current.avg.toFixed(1)}点（${r.current.min === r.current.max ? `${r.current.min}点` : `${r.current.min}〜${r.current.max}点`}）・勝率${pct(r.current.win)}</p>` : ""}
+      <p class="muted" style="margin:8px 0 0">${r.cancelled ? `${r.compared}個を比べたところで止めました。` : r.screened ? `${r.compared}個を500戦ずつ比べ、上位${r.finalists}個を500戦×${r.rounds}回で比べました。` : `${r.compared}個を500戦×${r.rounds}回で比べました。`}${r.skipped.length ? `自軍のほかの戦法と同じため外した戦法：${escapeHtml(r.skipped.join("・"))}。` : ""}${r.inactive?.length ? `この編成では効かないため外した戦法：${escapeHtml(r.inactive.map((x) => `${x.name}（${x.why}）`).join("・"))}。` : ""}</p>
     </div>`;
   }
 
@@ -1919,8 +1993,10 @@ export function createSimulator(deps) {
     const checked = new Set(sim.opt.skills);
     const pool = optSkillPool().map(label).filter((n) => checked.has(n));
     const skipped = pool.filter((n) => used.has(n));
-    const names = pool.filter((n) => !used.has(n));
-    if (!names.length) throw new Error("比べられる戦法がありません（自軍のほかの戦法と同じものは入れられません）。");
+    const inactive = pool.filter((n) => !used.has(n)).map((n) => ({ name: n, why: skillProblem(base, i, k, n) })).filter((x) => x.why);
+    const off = new Set(inactive.map((x) => x.name));
+    const names = pool.filter((n) => !used.has(n) && !off.has(n));
+    if (!names.length) throw new Error("比べられる戦法がありません（自軍のほかの戦法と同じもの・この編成では効かないものは外しています）。");
     const seedBase = seed("opt");
     const setup = (name) => {
       const team = cloneTeam(base);
@@ -2000,6 +2076,7 @@ export function createSimulator(deps) {
         }
         if (list.length) current = summary(now, list);
       }
+      if (current) current.why = skillProblem(base, i, k, now);
     }
     sim.optResult = {
       landId: String(land.id),
@@ -2012,6 +2089,7 @@ export function createSimulator(deps) {
       screened,
       rounds: OPT_ROUNDS,
       skipped,
+      inactive,
       cancelled: cancelled || sim.optCancel,
     };
   }
@@ -2047,7 +2125,7 @@ export function createSimulator(deps) {
         const a = toLineup(sim.teams.A);
         const b = toLineup(sim.teams.B);
         const options = { ...RI.Gy(a.troopType, b.troopType), allySettings: toSettings(sim.teams.A), enemySettings: toSettings(sim.teams.B) };
-        if (action === "sim-run-one") sim.result = RI.qS(a, b, { ...options, seed: seed("mock"), collectLogs: true });
+        if (action === "sim-run-one") sim.result = RI.qS(playable(a), playable(b), { ...options, seed: seed("mock"), collectLogs: true });
         else {
           await runWithProgress(async () => {
             sim.many = await runMany(a, b, { ...options, seed: seed("mock") }, 500, (done, total) => {
@@ -2098,7 +2176,7 @@ export function createSimulator(deps) {
         const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
         if (!land) return true;
         const { a, b, options } = landBattle(sim.teams.A, land);
-        if (action === "sim-land-one") sim.landResult = RI.qS(a, b, { ...options, seed: seed("land"), collectLogs: true });
+        if (action === "sim-land-one") sim.landResult = RI.qS(playable(a), playable(b), { ...options, seed: seed("land"), collectLogs: true });
         else {
           await runWithProgress(async () => {
             sim.landMany = await runMany(a, b, { ...options, seed: seed("land") }, 500, (done, total) => {
