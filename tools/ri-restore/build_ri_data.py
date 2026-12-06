@@ -368,13 +368,17 @@ STAT_ROUNDING_PATCHES = [
 ]
 CORE_PATCHES += STAT_ROUNDING_PATCHES
 
-# 与ダメージの倍率（武将ごと）：設定の roles[役割].damageDealtMultiplier を武将に持たせ、与えるダメージ（通常攻撃・戦法・持続ダメージ）に掛ける。
-# 作戦室では、土地模擬の守備軍に使う（ゲームの実測では、守備軍の与えるダメージが式の約0.72倍（土地Lv4）・約0.9倍（土地Lv5）だった）。指定がなければ1倍。
-DAMAGE_DEALT_MULTIPLIER_PATCHES = [
-    ("troopAffinityModifier:bb(r)}}", "troopAffinityModifier:bb(r),damageDealtMultiplier:Number(s.damageDealtMultiplier)>0?Number(s.damageDealtMultiplier):1}}"),
-    ("e.troopAffinityModifier*T;", "e.troopAffinityModifier*T*(e.damageDealtMultiplier??1);"),
+# ダメージの兵力の部分の倍率（武将ごと）：設定の roles[役割].troopDamageMultiplier を武将に持たせ、
+# ダメージの式（Ry：兵力の部分＋（武勇−統率）×0.9）の兵力の部分だけに掛ける。ダメージの最低値（Ex）には掛けない。
+# 作戦室では、土地模擬の守備軍に使う。ゲームの実測では、守備軍の攻撃は兵力の部分が小さく（土地Lv4で約0.76倍、土地Lv5で約0.88倍）、
+# 最低値（兵力×0.0185＋0.25 に兵種相性を掛けた値）はそのままだった。指定がなければ1倍。
+TROOP_DAMAGE_MULTIPLIER_PATCHES = [
+    ("troopAffinityModifier:bb(r)}}", "troopAffinityModifier:bb(r),troopDamageMultiplier:Number(s.troopDamageMultiplier)>0?Number(s.troopDamageMultiplier):1}}"),
+    ("var Ry=(e,t,n,r=.9,i=Iy)=>{let a=Math.max(0,n);return(a>=2e3?Math.sqrt(a)*5.59:a*.125)+(e-t)*r};",
+     "var Ry=(e,t,n,r=.9,i=Iy,o=1)=>{let a=Math.max(0,n);return(a>=2e3?Math.sqrt(a)*5.59:a*.125)*o+(e-t)*r};"),
+    ("e.hp,a?.coefficient,e.damageFormula)", "e.hp,a?.coefficient,e.damageFormula,e.troopDamageMultiplier??1)"),
 ]
-CORE_PATCHES += DAMAGE_DEALT_MULTIPLIER_PATCHES
+CORE_PATCHES += TROOP_DAMAGE_MULTIPLIER_PATCHES
 
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
