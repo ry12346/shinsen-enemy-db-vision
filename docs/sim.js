@@ -14,6 +14,9 @@
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
 //              自軍の勢力・家門属性バフは模擬対戦とは別に持つ（スタダが多いので初期値はなし）
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
+//              戦法の最適化：自軍の1人の第1・第2戦法の1つを、チェックしたS戦法に1つずつ入れ替えて守備軍と戦わせる。
+//              ほかの武将・戦法は今のまま。まず全候補を500戦ずつ（ふるい分け）、得点の高い10個は500戦×5回の平均点で比べ、上位3つを出す。
+//              回ごとの乱数の種は全候補で同じにして、候補どうしの差が乱数で動きにくいようにする
 //              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
 //   兵種Lv    … 入力は部隊の兵種Lv（なし、Lv1〜10。兵種大将の特性がある武将がいれば11）。計算部分へは「兵種Lv−特性」を兵舎Lvとして渡す
 //   能力値    … 武将のLvの能力値（Lv1の値＋成長値×(Lv−1)）＋振れるポイント（Lv10ごとに10＋凸数×10。Lv9までは凸数×10だけ）。
@@ -22,8 +25,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.10";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.10";
+import * as RI from "./ri/ri-core.js?v=2.10.11";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.11";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -44,6 +47,12 @@ const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
 const LAND_DRAFT_KEY = "shinsen-sim-land-draft-v1";
 // 土地模擬の自軍の勢力・家門属性バフLv（模擬対戦とは別。初期値はなし）
 const LAND_ALLY_KEY = "shinsen-sim-land-ally-v1";
+// 土地模擬の戦法の最適化（候補にチェックしたS戦法・最適化する戦法の欄）
+const LAND_OPT_KEY = "shinsen-sim-land-opt-v1";
+const OPT_RUNS = 500; // 1回あたりの戦闘数
+const OPT_ROUNDS = 5; // 上位の候補をくり返す回数（ふるい分けの1回目を含む）
+const OPT_FINALISTS = 10; // ふるい分けで残す数
+const OPT_SHOW = 3; // 結果に出す数
 // 勢力属性バフ：Lv → 上昇率（%）
 const FACTION_BUFF = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0];
 // 家門属性バフ：Lv → 上昇率（%）
@@ -215,6 +224,9 @@ export function createSimulator(deps) {
     tierSubmit: true,
     busy: false,
     progress: "",
+    opt: { target: "0.0", skills: [], listOpen: false },
+    optResult: null,
+    optCancel: false,
   };
   state.sim = sim;
   try {
@@ -225,6 +237,7 @@ export function createSimulator(deps) {
   // 土地守備軍の入力欄の開閉を覚えておく（toggle は伝わらないので capture で拾う）
   document.addEventListener("toggle", (event) => {
     if (event.target?.matches?.("[data-sim-land-editor]")) sim.landEditorOpen = event.target.open;
+    if (event.target?.matches?.("[data-sim-opt-list]")) sim.opt.listOpen = event.target.open;
   }, true);
   try {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
@@ -238,6 +251,20 @@ export function createSimulator(deps) {
   } catch {
     // 保存がなくても動く（属性バフなし）
   }
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(LAND_OPT_KEY) || "null");
+    if (Array.isArray(saved?.skills)) sim.opt.skills = saved.skills.filter((n) => typeof n === "string").slice(0, 300);
+    if (/^[012]\.[01]$/.test(saved?.target ?? "")) sim.opt.target = saved.target;
+  } catch {
+    // 保存がなくても動く（候補なし）
+  }
+  const persistOpt = () => {
+    try {
+      window.localStorage.setItem(LAND_OPT_KEY, JSON.stringify({ skills: sim.opt.skills, target: sim.opt.target }));
+    } catch {
+      // 保存できない環境でも最適化はできる
+    }
+  };
   const persistLand = () => {
     try {
       window.localStorage.setItem(LAND_DRAFT_KEY, JSON.stringify(sim.landDraft));
@@ -263,7 +290,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.10`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.11`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1491,14 +1518,16 @@ export function createSimulator(deps) {
         ${preview}
       </div>
       ${isAdmin() ? landEditorHtml(sim.landEditorOpen ?? (!sim.lands.length || Boolean(sim.landDraft.id))) : ""}
-      ${teamEditorHtml("A", "自軍", landAllySourceHtml(), { mode: "land" })}`,
+      ${teamEditorHtml("A", "自軍", landAllySourceHtml(), { mode: "land" })}
+      ${optHtml(land)}`,
       `<div class="button-row sim-actions">
         <button type="button" class="secondary-button" data-action="sim-land-many" ${land && !sim.busy ? "" : "disabled"}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
         <button type="button" class="primary-button" data-action="sim-land-one" ${land ? "" : "disabled"}>1戦する</button>
       </div>
+      ${optResultHtml()}
       ${sim.landMany ? manyHtml(sim.landMany, ["自軍", "守備軍"]) : ""}
       ${battleHtml(sim.landResult, ["自軍", "守備軍"])}`,
-      Boolean(sim.landMany || sim.landResult),
+      Boolean(sim.optResult || sim.landMany || sim.landResult),
     );
   }
 
@@ -1702,12 +1731,33 @@ export function createSimulator(deps) {
       loadSource(target.dataset.side, target.value);
       return true;
     }
+    if (target.dataset.simOpt === "target") {
+      sim.opt.target = target.value;
+      persistOpt();
+      return true;
+    }
+    if (target.dataset.simOptSkill) {
+      const name = target.dataset.simOptSkill;
+      const set = new Set(sim.opt.skills);
+      if (target.checked) set.add(name);
+      else set.delete(name);
+      sim.opt.skills = [...set];
+      persistOpt();
+      const names = new Set(optSkillPool().map(label));
+      const count = sim.opt.skills.filter((n) => names.has(n)).length;
+      const el = document.querySelector("[data-sim-opt-count]");
+      if (el) el.textContent = String(count);
+      const run = document.querySelector('[data-action="sim-opt-run"]');
+      if (run) run.disabled = !(count && sim.landId && optTargets().length && !sim.busy);
+      return true;
+    }
     if (target.dataset.actionChange === "sim-land-select") {
       sim.landId = target.value;
       applyLandAllyDefaults();
       persist();
       sim.landResult = null;
       sim.landMany = null;
+      sim.optResult = null;
       renderBody();
       return true;
     }
@@ -1765,6 +1815,191 @@ export function createSimulator(deps) {
     return false;
   }
 
+  // 土地模擬の戦闘の準備（自軍 team と守備軍 land）。1戦・500戦・戦法の最適化で使う
+  function landBattle(team, land) {
+    checkTeam(team, "自軍");
+    const a = toLineup(team, teamStats(team, "land"));
+    const { lineup: b, settings } = landOpponent(land);
+    if (!b.troopType) throw new Error("この土地守備軍は兵種が未設定です。");
+    const allySettings = toSettings(team, { mode: "land" });
+    for (const role of ROLES) {
+      settings.roles[role].troopDamageLevel = LAND_TROOP_DAMAGE;
+      if (allySettings.roles?.[role]) allySettings.roles[role].troopDamageLevel = LAND_TROOP_DAMAGE;
+    }
+    return { a, b, options: { ...RI.Gy(a.troopType, b.troopType), disableBreakthroughBattleBonuses: true, applyEquipmentBonuses: true, allySettings, enemySettings: settings } };
+  }
+
+  // ------------------------------------------------------------ 戦法の最適化（土地模擬）
+  // 候補：S戦法（NPC専用・未実装・伝授できない固有戦法を除く）
+  function optSkillPool() {
+    return sim.skills.filter((s) => s.rarity === "S" && !s.npc_only && !s.unreleased && !(s.is_unique && !s.is_teachable));
+  }
+
+  function optTargets() {
+    const team = sim.teams.A;
+    return team.members.flatMap((m, i) => (m.hero
+      ? [0, 1].map((k) => ({ value: `${i}.${k}`, text: `${ROLE_LABEL[ROLES[i]]} ${m.hero} の第${k + 1}戦法（今：${m.skills[k] || "なし"}）` }))
+      : []));
+  }
+
+  // 自軍のほかの欄・固有戦法と同じ戦法は入れられないので外す
+  function optUsedSkills(team, i, k) {
+    const used = new Set();
+    team.members.forEach((m, j) => {
+      const hero = heroOf(m.hero);
+      if (hero) used.add(label(skillOf(hero.unique_skill)) || hero.unique_skill);
+      m.skills.forEach((name, kk) => {
+        if (name && !(j === i && kk === k)) used.add(label(skillOf(name)) || name);
+      });
+    });
+    return used;
+  }
+
+  function optHtml(land) {
+    const pool = optSkillPool();
+    const checked = new Set(sim.opt.skills);
+    const count = pool.filter((s) => checked.has(label(s))).length;
+    const targets = optTargets();
+    const groups = new Map();
+    for (const s of pool) {
+      const k = kindLabel(s) || "その他";
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(s);
+    }
+    const order = ["能動", "突撃", "受動", "指揮", "兵種"];
+    const kinds = [...groups.keys()].sort((x, y) => (order.indexOf(x) + 1 || 99) - (order.indexOf(y) + 1 || 99));
+    const list = kinds.map((k) => `<div class="sim-opt-group"><strong>${escapeHtml(k)}</strong><div class="sim-opt-list">${groups.get(k)
+      .sort((x, y) => label(x).localeCompare(label(y), "ja"))
+      .map((s) => `<label class="sim-check"><input type="checkbox" data-sim-opt-skill="${escapeAttr(label(s))}" ${checked.has(label(s)) ? "checked" : ""} /> <span>${escapeHtml(label(s))}</span></label>`)
+      .join("")}</div></div>`).join("");
+    const running = sim.busy && sim.progress.startsWith("最適化");
+    return `<div class="card sim-opt">
+      <div class="card-header"><div><h2>戦法の最適化</h2><small>チェックしたS戦法を1つずつ入れて、この守備軍と戦わせます。ほかの武将・戦法は今のままです。</small></div></div>
+      ${targets.length
+        ? `<label class="field"><span class="field-label">入れ替える戦法</span><select data-sim-opt="target">${targets.map((t) => `<option value="${escapeAttr(t.value)}" ${t.value === sim.opt.target ? "selected" : ""}>${escapeHtml(t.text)}</option>`).join("")}</select></label>`
+        : `<p class="muted">自軍の武将を選ぶと使えます。</p>`}
+      <details class="sim-opt-pick" data-sim-opt-list ${sim.opt.listOpen ? "open" : ""}>
+        <summary>候補のS戦法（<span data-sim-opt-count>${count}</span>個を選択中）</summary>
+        <div class="button-row sim-opt-bulk"><button type="button" class="secondary-button" data-action="sim-opt-all">すべて選ぶ</button><button type="button" class="secondary-button" data-action="sim-opt-none">すべて外す</button></div>
+        ${list}
+      </details>
+      <p class="muted sim-troop-note">まず候補を500戦ずつ戦わせ、得点の高い${OPT_FINALISTS}個を500戦×${OPT_ROUNDS}回の平均点で比べて、上位${OPT_SHOW}つを出します。候補が多いと数分かかります。</p>
+      <div class="button-row sim-actions">
+        ${running
+          ? `<button type="button" class="secondary-button" data-action="sim-opt-stop">止める</button><span class="muted" data-sim-opt-progress>${escapeHtml(sim.progress)}</span>`
+          : `<button type="button" class="primary-button" data-action="sim-opt-run" ${land && targets.length && count && !sim.busy ? "" : "disabled"}>最適化する</button>`}
+      </div>
+    </div>`;
+  }
+
+  function optResultHtml() {
+    const r = sim.optResult;
+    if (!r) return "";
+    const row = (x, rank) => `<tr><td>${rank}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.avg.toFixed(1)}点<small>${x.min === x.max ? `${x.min}点` : `${x.min}〜${x.max}点`}${x.rounds < r.rounds ? `（${x.rounds}回）` : ""}</small></td><td>${pct(x.win)}</td><td>${rank ? `<button type="button" class="secondary-button" data-action="sim-opt-apply" data-skill="${escapeAttr(x.name)}">この戦法にする</button>` : ""}</td></tr>`;
+    return `<div class="card sim-result">
+      <div class="card-header"><div><h2>戦法の最適化の結果</h2><small>${escapeHtml(r.title)}</small></div></div>
+      ${r.cancelled ? `<div class="notice warning">途中で止めました。止めるまでに比べた分の結果です。</div>` : ""}
+      ${r.rows.length
+        ? `<div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>戦法</th><th>平均点</th><th>勝率</th><th></th></tr></thead><tbody>${r.rows.map((x, n) => row(x, n + 1)).join("")}</tbody></table></div>`
+        : `<p class="muted">比べられた戦法がありません。</p>`}
+      ${r.current ? `<p class="muted" style="margin:8px 0 0">今の戦法（${escapeHtml(r.current.name)}）：${r.current.avg.toFixed(1)}点（${r.current.min === r.current.max ? `${r.current.min}点` : `${r.current.min}〜${r.current.max}点`}）・勝率${pct(r.current.win)}</p>` : ""}
+      <p class="muted" style="margin:8px 0 0">${r.cancelled ? `${r.compared}個を比べたところで止めました。` : `${r.compared}個を500戦ずつ比べ、上位${r.finalists}個を500戦×${r.rounds}回で比べました。`}${r.skipped.length ? `自軍のほかの戦法と同じため外した戦法：${escapeHtml(r.skipped.join("・"))}` : ""}</p>
+    </div>`;
+  }
+
+  async function runOptimizer() {
+    const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
+    if (!land) return;
+    const [i, k] = sim.opt.target.split(".").map(Number);
+    const base = cloneTeam(sim.teams.A);
+    const m = base.members[i];
+    if (!m?.hero) throw new Error("入れ替える戦法の武将を選んでください。");
+    landBattle(base, land);
+    const used = optUsedSkills(base, i, k);
+    const checked = new Set(sim.opt.skills);
+    const pool = optSkillPool().map(label).filter((n) => checked.has(n));
+    const skipped = pool.filter((n) => used.has(n));
+    const names = pool.filter((n) => !used.has(n));
+    if (!names.length) throw new Error("比べられる戦法がありません（自軍のほかの戦法と同じものは入れられません）。");
+    const seedBase = seed("opt");
+    const setup = (name) => {
+      const team = cloneTeam(base);
+      team.members[i].skills[k] = name;
+      team.members[i].skillLevels[k + 1] = defaultSkillLv(skillOf(name));
+      return landBattle(team, land);
+    };
+    const show = (text) => {
+      sim.progress = `最適化 ${text}`;
+      const el = document.querySelector("[data-sim-opt-progress]");
+      if (el) el.textContent = sim.progress;
+    };
+    const runRound = async (name, round) => {
+      const { a, b, options } = name === null ? landBattle(base, land) : setup(name);
+      return runMany(a, b, { ...options, seed: `${seedBase}-${round}` }, OPT_RUNS);
+    };
+    const results = new Map();
+    let cancelled = false;
+    sim.optCancel = false;
+    sim.optResult = null;
+    renderBody();
+    // ふるい分け：全候補を1回ずつ
+    for (let n = 0; n < names.length; n += 1) {
+      show(`ふるい分け ${n + 1}/${names.length}`);
+      results.set(names[n], [await runRound(names[n], 0)]);
+      if (sim.optCancel) { cancelled = true; break; }
+    }
+    const first = (name) => results.get(name)?.[0]?.scoreValue ?? -Infinity;
+    const finalists = [...results.keys()].sort((x, y) => first(y) - first(x)).slice(0, OPT_FINALISTS);
+    // 上位の候補を、残りの回もくり返す
+    if (!cancelled) {
+      for (let n = 0; n < finalists.length && !cancelled; n += 1) {
+        for (let round = 1; round < OPT_ROUNDS; round += 1) {
+          show(`上位${finalists.length}個を${OPT_ROUNDS}回ずつ ${n + 1}/${finalists.length}`);
+          results.get(finalists[n]).push(await runRound(finalists[n], round));
+          if (sim.optCancel) { cancelled = true; break; }
+        }
+      }
+    }
+    const summary = (name, list) => {
+      const scores = list.map((r) => r.scoreValue);
+      return {
+        name,
+        avg: scores.reduce((x, y) => x + y, 0) / scores.length,
+        min: Math.min(...scores),
+        max: Math.max(...scores),
+        win: list.reduce((x, r) => x + r.allyWinRate, 0) / list.length,
+        rounds: list.length,
+      };
+    };
+    const rows = finalists.map((name) => summary(name, results.get(name))).sort((x, y) => y.avg - x.avg).slice(0, OPT_SHOW);
+    // 今の戦法も同じ条件で（候補に入っていて上位に残っていれば、その値を使う）
+    let current = null;
+    const now = m.skills[k] ? label(skillOf(m.skills[k])) || m.skills[k] : "";
+    if (now && !cancelled) {
+      if (finalists.includes(now)) current = summary(now, results.get(now));
+      else {
+        const list = [];
+        for (let round = 0; round < OPT_ROUNDS && !sim.optCancel; round += 1) {
+          show(`今の戦法 ${round + 1}/${OPT_ROUNDS}`);
+          list.push(await runRound(null, round));
+        }
+        if (list.length) current = summary(now, list);
+      }
+    }
+    sim.optResult = {
+      landId: String(land.id),
+      target: sim.opt.target,
+      title: `${land.name}・${ROLE_LABEL[ROLES[i]]} ${m.hero} の第${k + 1}戦法`,
+      rows,
+      current,
+      compared: results.size,
+      finalists: finalists.length,
+      rounds: OPT_ROUNDS,
+      skipped,
+      cancelled: cancelled || sim.optCancel,
+    };
+  }
+
   async function runWithProgress(fn) {
     if (sim.busy) return;
     sim.busy = true;
@@ -1808,19 +2043,45 @@ export function createSimulator(deps) {
         }
         renderBody();
         revealResult();
+      } else if (action === "sim-opt-all" || action === "sim-opt-none") {
+        sim.opt.skills = action === "sim-opt-all" ? optSkillPool().map(label) : [];
+        sim.opt.listOpen = true;
+        persistOpt();
+        renderBody();
+      } else if (action === "sim-opt-run") {
+        if (sim.busy) return true;
+        sim.busy = true;
+        sim.progress = "最適化 準備中";
+        try {
+          await runOptimizer();
+        } finally {
+          sim.busy = false;
+          sim.progress = "";
+          sim.optCancel = false;
+        }
+        renderBody();
+        revealResult();
+      } else if (action === "sim-opt-stop") {
+        sim.optCancel = true;
+        button.disabled = true;
+        button.textContent = "止めています...";
+      } else if (action === "sim-opt-apply") {
+        const r = sim.optResult;
+        if (!r) return true;
+        const [i, k] = r.target.split(".").map(Number);
+        const m = sim.teams.A.members[i];
+        if (!m) return true;
+        m.skills[k] = button.dataset.skill;
+        m.skillLevels[k + 1] = defaultSkillLv(skillOf(button.dataset.skill));
+        persist();
+        const y = window.scrollY;
+        renderBody();
+        window.scrollTo({ top: y });
+        showToast(`${m.hero}の第${k + 1}戦法を「${button.dataset.skill}」にしました。`, "success");
       } else if (action === "sim-land-one" || action === "sim-land-many") {
         const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
         if (!land) return true;
-        checkTeam(sim.teams.A, "自軍");
-        const a = toLineup(sim.teams.A, teamStats(sim.teams.A, "land"));
-        const { lineup: b, settings } = landOpponent(land);
-        if (!b.troopType) throw new Error("この土地守備軍は兵種が未設定です。");
-        const allySettings = toSettings(sim.teams.A, { mode: "land" });
-        for (const role of ROLES) {
-          settings.roles[role].troopDamageLevel = LAND_TROOP_DAMAGE;
-          if (allySettings.roles?.[role]) allySettings.roles[role].troopDamageLevel = LAND_TROOP_DAMAGE;
-        }
-        const options = { ...RI.Gy(a.troopType, b.troopType), disableBreakthroughBattleBonuses: true, applyEquipmentBonuses: true, allySettings, enemySettings: settings };
+        const { a, b, options } = landBattle(sim.teams.A, land);
         if (action === "sim-land-one") sim.landResult = RI.qS(a, b, { ...options, seed: seed("land"), collectLogs: true });
         else {
           await runWithProgress(async () => {
