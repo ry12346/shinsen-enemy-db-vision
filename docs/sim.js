@@ -7,8 +7,8 @@
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
-//              守備軍のダメージの兵力の部分に、土地Lvごとの倍率（LAND_DEFENDER_DAMAGE。Lv4は×0.76、Lv5は×0.88）を掛ける。
-//              ゲームの実測に合わせた補正。ダメージの最低値には掛けない。表にない土地Lvは補正なし。画面には出さない
+//              守備軍のダメージの兵力の部分に、攻撃を受ける武将とのLv差で決まる倍率（LAND_DEFENDER_TROOP_DAMAGE）を掛ける。
+//              ゲームの実測に合わせた補正。ダメージの最低値には掛けない。画面には出さない
 //              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
 //              マイ編成に兵種Lvがなければ、兵種Lvは「なし」（模擬対戦ではLv10）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
@@ -61,15 +61,13 @@ const speedText = (v) => String(Math.round(Number(v) * 10) / 10);
 
 // 土地模擬の自軍の初期値（土地Lvごとの武将Lv・兵力）。守備軍を選んだとき・マイ編成を読み込んだときに入れる（あとから変えられる）
 const LAND_ALLY_DEFAULTS = { 4: { level: 8, troops: 800 }, 5: { level: 16, troops: 1600 } };
-// 土地模擬の守備軍の、ダメージの兵力の部分の倍率（土地Lvごと）。ダメージの式は「兵力の部分＋（武勇−統率）×0.9」で、
-// ゲームの実測では、守備軍の攻撃は兵力の部分だけが小さかった（こちらの攻撃は式どおり）。
-//   土地Lv4（Lv15の守備軍・自軍Lv20〜21。安藤守就軍・脇坂安治軍の11件）：約0.76倍
-//   土地Lv5（Lv27の守備軍。仙石権兵衛軍・宍戸隆家軍の9件）：約0.88倍
-//   土地Lv6（Lv30の守備軍・自軍Lv45。3件）：約0.6倍。自軍とのLv差が関係していそうなので、自軍Lv30前後での実測を待って決める
+// 土地模擬の守備軍の、ダメージの兵力の部分の倍率。ダメージの式は「兵力の部分＋（武勇−統率）×0.9」で、
+// ゲームの実測では、守備軍の攻撃は兵力の部分だけが小さく、攻撃を受ける武将のLvが守備軍より高いほど小さかった（こちらの攻撃は式どおり）。
+// 倍率＝0.82 − 0.012 ×（受ける側のLv − 守備軍のLv）、1倍まで。土地Lv4〜Lv6の実測29件から（ゲーム÷計算は0.87〜1.25）。
+//   受ける側が10低い：約0.94（実測 0.89〜1.02）／7低い：約0.90（土地Lv5、0.84〜0.94）／1高い：約0.81（0.71）
+//   5〜6高い：約0.75（土地Lv4、0.66〜0.82）／7高い：約0.73（0.72〜0.92）／15高い：約0.64（0.56〜0.57）
 // ダメージの最低値（兵力×0.0185＋0.25 に兵種相性を掛けた値）には掛けない（Lv50の自軍と武田義信軍の実測で、最低値どおりだった）。
-// 表にない土地Lvは補正なし（1倍）
-const LAND_DEFENDER_DAMAGE = { 4: 0.76, 5: 0.88 };
-const landDefenderDamage = (land) => LAND_DEFENDER_DAMAGE[Number(land?.land_level)] ?? 1;
+const LAND_DEFENDER_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 
 function blankMember() {
   // statsLv：stats（読み込んだ能力値）が何Lvの値か
@@ -1815,7 +1813,7 @@ export function createSimulator(deps) {
         checkTeam(sim.teams.A, "自軍");
         const a = toLineup(sim.teams.A, teamStats(sim.teams.A, "land"));
         const { lineup: b, settings } = landOpponent(land);
-        for (const role of ROLES) settings.roles[role].troopDamageMultiplier = landDefenderDamage(land);
+        for (const role of ROLES) settings.roles[role].troopDamageLevel = LAND_DEFENDER_TROOP_DAMAGE;
         if (!b.troopType) throw new Error("この土地守備軍は兵種が未設定です。");
         const options = { ...RI.Gy(a.troopType, b.troopType), disableBreakthroughBattleBonuses: true, applyEquipmentBonuses: true, allySettings: toSettings(sim.teams.A, { mode: "land" }), enemySettings: settings };
         if (action === "sim-land-one") sim.landResult = RI.qS(a, b, { ...options, seed: seed("land"), collectLogs: true });

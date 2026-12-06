@@ -368,15 +368,19 @@ STAT_ROUNDING_PATCHES = [
 ]
 CORE_PATCHES += STAT_ROUNDING_PATCHES
 
-# ダメージの兵力の部分の倍率（武将ごと）：設定の roles[役割].troopDamageMultiplier を武将に持たせ、
-# ダメージの式（Ry：兵力の部分＋（武勇−統率）×0.9）の兵力の部分だけに掛ける。ダメージの最低値（Ex）には掛けない。
-# 作戦室では、土地模擬の守備軍に使う。ゲームの実測では、守備軍の攻撃は兵力の部分が小さく（土地Lv4で約0.76倍、土地Lv5で約0.88倍）、
-# 最低値（兵力×0.0185＋0.25 に兵種相性を掛けた値）はそのままだった。指定がなければ1倍。
+# ダメージの兵力の部分の倍率（武将ごと）：ダメージの式（Ry：兵力の部分＋（武勇−統率）×0.9）の兵力の部分だけに掛ける。
+# ダメージの最低値（Ex）には掛けない。設定の roles[役割] に
+#   troopDamageLevel：{ base, slope, min?, max? } … 攻撃を受ける武将とのLv差で決める（base − slope ×（受ける側のLv − 攻撃する側のLv）、min〜max、既定 0〜1）
+#   troopDamageMultiplier：決まった倍率（troopDamageLevel がないとき）
+# を渡す。どちらもなければ1倍。
+# 作戦室では、土地模擬の守備軍に使う。ゲームの実測では、守備軍の攻撃は兵力の部分が小さく、攻撃を受ける武将のLvが高いほど小さかった。
+# 最低値（兵力×0.0185＋0.25 に兵種相性を掛けた値）はそのままだった。
 TROOP_DAMAGE_MULTIPLIER_PATCHES = [
-    ("troopAffinityModifier:bb(r)}}", "troopAffinityModifier:bb(r),troopDamageMultiplier:Number(s.troopDamageMultiplier)>0?Number(s.troopDamageMultiplier):1}}"),
+    ("troopAffinityModifier:bb(r)}}", "troopAffinityModifier:bb(r),troopDamageMultiplier:Number(s.troopDamageMultiplier)>0?Number(s.troopDamageMultiplier):1,troopDamageLevel:s.troopDamageLevel??null}}"),
     ("var Ry=(e,t,n,r=.9,i=Iy)=>{let a=Math.max(0,n);return(a>=2e3?Math.sqrt(a)*5.59:a*.125)+(e-t)*r};",
-     "var Ry=(e,t,n,r=.9,i=Iy,o=1)=>{let a=Math.max(0,n);return(a>=2e3?Math.sqrt(a)*5.59:a*.125)*o+(e-t)*r};"),
-    ("e.hp,a?.coefficient,e.damageFormula)", "e.hp,a?.coefficient,e.damageFormula,e.troopDamageMultiplier??1)"),
+     "var Ry=(e,t,n,r=.9,i=Iy,o=1)=>{let a=Math.max(0,n);return(a>=2e3?Math.sqrt(a)*5.59:a*.125)*o+(e-t)*r};"
+     "var Rq=(e,t)=>{let n=e.troopDamageLevel;if(!n)return e.troopDamageMultiplier??1;let r=Number(n.base)-Number(n.slope)*((t?.level??e.level)-e.level);return Math.min(n.max??1,Math.max(n.min??0,r))};"),
+    ("e.hp,a?.coefficient,e.damageFormula)", "e.hp,a?.coefficient,e.damageFormula,Rq(e,t))"),
 ]
 CORE_PATCHES += TROOP_DAMAGE_MULTIPLIER_PATCHES
 
