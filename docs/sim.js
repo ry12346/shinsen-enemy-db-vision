@@ -25,8 +25,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.11";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.11";
+import * as RI from "./ri/ri-core.js?v=2.10.12";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.12";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -290,7 +290,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.11`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.12`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1883,7 +1883,7 @@ export function createSimulator(deps) {
         <div class="button-row sim-opt-bulk"><button type="button" class="secondary-button" data-action="sim-opt-all">すべて選ぶ</button><button type="button" class="secondary-button" data-action="sim-opt-none">すべて外す</button></div>
         ${list}
       </details>
-      <p class="muted sim-troop-note">まず候補を500戦ずつ戦わせ、得点の高い${OPT_FINALISTS}個を500戦×${OPT_ROUNDS}回の平均点で比べて、上位${OPT_SHOW}つを出します。候補が多いと数分かかります。</p>
+      <p class="muted sim-troop-note">候補を500戦×${OPT_ROUNDS}回ずつ戦わせ、平均点の高い上位${OPT_SHOW}つを出します。候補が${OPT_FINALISTS}個より多いときは、先に500戦ずつ戦わせて得点の高い${OPT_FINALISTS}個に絞ります。候補が多いと数分かかります。</p>
       <div class="button-row sim-actions">
         ${running
           ? `<button type="button" class="secondary-button" data-action="sim-opt-stop">止める</button><span class="muted" data-sim-opt-progress>${escapeHtml(sim.progress)}</span>`
@@ -1903,7 +1903,7 @@ export function createSimulator(deps) {
         ? `<div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>戦法</th><th>平均点</th><th>勝率</th><th></th></tr></thead><tbody>${r.rows.map((x, n) => row(x, n + 1)).join("")}</tbody></table></div>`
         : `<p class="muted">比べられた戦法がありません。</p>`}
       ${r.current ? `<p class="muted" style="margin:8px 0 0">今の戦法（${escapeHtml(r.current.name)}）：${r.current.avg.toFixed(1)}点（${r.current.min === r.current.max ? `${r.current.min}点` : `${r.current.min}〜${r.current.max}点`}）・勝率${pct(r.current.win)}</p>` : ""}
-      <p class="muted" style="margin:8px 0 0">${r.cancelled ? `${r.compared}個を比べたところで止めました。` : `${r.compared}個を500戦ずつ比べ、上位${r.finalists}個を500戦×${r.rounds}回で比べました。`}${r.skipped.length ? `自軍のほかの戦法と同じため外した戦法：${escapeHtml(r.skipped.join("・"))}` : ""}</p>
+      <p class="muted" style="margin:8px 0 0">${r.cancelled ? `${r.compared}個を比べたところで止めました。` : r.screened ? `${r.compared}個を500戦ずつ比べ、上位${r.finalists}個を500戦×${r.rounds}回で比べました。` : `${r.compared}個を500戦×${r.rounds}回で比べました。`}${r.skipped.length ? `自軍のほかの戦法と同じため外した戦法：${escapeHtml(r.skipped.join("・"))}` : ""}</p>
     </div>`;
   }
 
@@ -1942,16 +1942,31 @@ export function createSimulator(deps) {
     sim.optCancel = false;
     sim.optResult = null;
     renderBody();
-    // ふるい分け：全候補を1回ずつ
-    for (let n = 0; n < names.length; n += 1) {
-      show(`ふるい分け ${n + 1}/${names.length}`);
-      results.set(names[n], [await runRound(names[n], 0)]);
-      if (sim.optCancel) { cancelled = true; break; }
+    // 候補が OPT_FINALISTS 個以下なら全部が残るので、ふるい分けをせず1つずつ OPT_ROUNDS 回戦わせる
+    const screened = names.length > OPT_FINALISTS;
+    let finalists;
+    if (!screened) {
+      for (let n = 0; n < names.length && !cancelled; n += 1) {
+        results.set(names[n], []);
+        for (let round = 0; round < OPT_ROUNDS; round += 1) {
+          show(`${n + 1}/${names.length}（${round + 1}/${OPT_ROUNDS}回目）`);
+          results.get(names[n]).push(await runRound(names[n], round));
+          if (sim.optCancel) { cancelled = true; break; }
+        }
+      }
+      finalists = [...results.keys()];
+    } else {
+      // ふるい分け：全候補を1回ずつ
+      for (let n = 0; n < names.length; n += 1) {
+        show(`ふるい分け ${n + 1}/${names.length}`);
+        results.set(names[n], [await runRound(names[n], 0)]);
+        if (sim.optCancel) { cancelled = true; break; }
+      }
+      const first = (name) => results.get(name)?.[0]?.scoreValue ?? -Infinity;
+      finalists = [...results.keys()].sort((x, y) => first(y) - first(x)).slice(0, OPT_FINALISTS);
     }
-    const first = (name) => results.get(name)?.[0]?.scoreValue ?? -Infinity;
-    const finalists = [...results.keys()].sort((x, y) => first(y) - first(x)).slice(0, OPT_FINALISTS);
     // 上位の候補を、残りの回もくり返す
-    if (!cancelled) {
+    if (screened && !cancelled) {
       for (let n = 0; n < finalists.length && !cancelled; n += 1) {
         for (let round = 1; round < OPT_ROUNDS; round += 1) {
           show(`上位${finalists.length}個を${OPT_ROUNDS}回ずつ ${n + 1}/${finalists.length}`);
@@ -1994,6 +2009,7 @@ export function createSimulator(deps) {
       current,
       compared: results.size,
       finalists: finalists.length,
+      screened,
       rounds: OPT_ROUNDS,
       skipped,
       cancelled: cancelled || sim.optCancel,
