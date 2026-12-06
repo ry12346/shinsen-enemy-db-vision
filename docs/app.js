@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.8";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.8";
+import { createSimulator } from "./sim.js?v=2.10.10";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.10";
 
-const APP_VERSION = "2.10.8";
+const APP_VERSION = "2.10.10";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。

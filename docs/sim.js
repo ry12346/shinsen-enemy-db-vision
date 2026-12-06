@@ -7,6 +7,8 @@
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
+//              両軍のダメージの兵力の部分に、攻撃を受ける武将とのLv差で決まる倍率（LAND_TROOP_DAMAGE）を掛ける。
+//              ゲームの実測に合わせた補正。ダメージの最低値には掛けない。画面には出さない
 //              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
 //              マイ編成に兵種Lvがなければ、兵種Lvは「なし」（模擬対戦ではLv10）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
@@ -20,8 +22,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.8";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.8";
+import * as RI from "./ri/ri-core.js?v=2.10.10";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.10";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -59,6 +61,14 @@ const speedText = (v) => String(Math.round(Number(v) * 10) / 10);
 
 // 土地模擬の自軍の初期値（土地Lvごとの武将Lv・兵力）。守備軍を選んだとき・マイ編成を読み込んだときに入れる（あとから変えられる）
 const LAND_ALLY_DEFAULTS = { 4: { level: 8, troops: 800 }, 5: { level: 16, troops: 1600 } };
+// 土地模擬の、ダメージの兵力の部分の倍率（両軍）。ダメージの式は「兵力の部分＋（武勇−統率）×0.9」で、
+// ゲームの実測では、兵力の部分だけが小さく、攻撃を受ける武将のLvが攻撃する武将より高いほど小さかった。
+// 倍率＝0.82 − 0.012 ×（受ける側のLv − 攻撃する側のLv）、1倍まで。土地Lv4〜Lv6の守備軍の攻撃30件から（ゲーム÷計算は0.87〜1.25）。
+// こちらの攻撃（7件）も同じ倍率でゲーム÷計算が0.80〜1.15（平均0.99）だった（補正なしでは土地Lv6の5件が0.56〜0.75）。
+//   受ける側が10低い：約0.94（実測 0.89〜1.02）／7低い：約0.90（土地Lv5、0.84〜0.94）／1高い：約0.81（0.71）
+//   5〜6高い：約0.75（土地Lv4、0.66〜0.82）／7高い：約0.73（0.72〜0.92）／15高い：約0.64（0.56〜0.57）
+// ダメージの最低値（兵力×0.0185＋0.25 に兵種相性を掛けた値）には掛けない（Lv50の自軍と武田義信軍の実測で、最低値どおりだった）。
+const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 
 function blankMember() {
   // statsLv：stats（読み込んだ能力値）が何Lvの値か
@@ -253,7 +263,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.8`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.10`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1428,8 +1438,8 @@ export function createSimulator(deps) {
     const { allyTroopAffinity: a } = RI.Gy(allyType, enemyType);
     const [me, you] = names;
     const head = `兵種の相性：${me}の${troopLabel(allyType)}と${you}の${troopLabel(enemyType)}`;
-    if (a === "advantage") return `${head}は、${me}が有利です（${me}の与えるダメージ×1.125、${you}の与えるダメージ×0.875）。`;
-    if (a === "disadvantage") return `${head}は、${me}が不利です（${me}の与えるダメージ×0.875、${you}の与えるダメージ×1.125）。`;
+    if (a === "advantage") return `${head}は、${me}が有利です。`;
+    if (a === "disadvantage") return `${head}は、${me}が不利です。`;
     return `${head}は、相性なしです。`;
   }
 
@@ -1439,7 +1449,7 @@ export function createSimulator(deps) {
       const { lineup, settings } = landOpponent(land);
       if (!lineup.troopType) return { type: "", text: "兵種未設定" };
       const lv = landTroopLevel(lineup, settings);
-      return { type: troopLabel(lineup.troopType), text: `兵種Lv${lv}${land.team?.conditions?.troopLevel ? "" : "（特性の分だけ）"}` };
+      return { type: troopLabel(lineup.troopType), text: `兵種Lv${lv}` };
     } catch {
       return { type: "", text: "" };
     }
@@ -1469,7 +1479,7 @@ export function createSimulator(deps) {
     }
     return workspaceHtml(`
       <div class="card">
-        <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）で計算します</small></div></div>
+        <div class="card-header"><div><h2>土地守備軍</h2></div></div>
         ${sorted.length
           ? `<label class="field"><span class="field-label">守備軍</span><select data-action-change="sim-land-select"><option value="">選んでください</option>${sorted
               .map((l) => {
@@ -1805,7 +1815,12 @@ export function createSimulator(deps) {
         const a = toLineup(sim.teams.A, teamStats(sim.teams.A, "land"));
         const { lineup: b, settings } = landOpponent(land);
         if (!b.troopType) throw new Error("この土地守備軍は兵種が未設定です。");
-        const options = { ...RI.Gy(a.troopType, b.troopType), disableBreakthroughBattleBonuses: true, applyEquipmentBonuses: true, allySettings: toSettings(sim.teams.A, { mode: "land" }), enemySettings: settings };
+        const allySettings = toSettings(sim.teams.A, { mode: "land" });
+        for (const role of ROLES) {
+          settings.roles[role].troopDamageLevel = LAND_TROOP_DAMAGE;
+          if (allySettings.roles?.[role]) allySettings.roles[role].troopDamageLevel = LAND_TROOP_DAMAGE;
+        }
+        const options = { ...RI.Gy(a.troopType, b.troopType), disableBreakthroughBattleBonuses: true, applyEquipmentBonuses: true, allySettings, enemySettings: settings };
         if (action === "sim-land-one") sim.landResult = RI.qS(a, b, { ...options, seed: seed("land"), collectLogs: true });
         else {
           await runWithProgress(async () => {

@@ -368,6 +368,22 @@ STAT_ROUNDING_PATCHES = [
 ]
 CORE_PATCHES += STAT_ROUNDING_PATCHES
 
+# ダメージの兵力の部分の倍率（武将ごと）：ダメージの式（Ry：兵力の部分＋（武勇−統率）×0.9）の兵力の部分だけに掛ける。
+# ダメージの最低値（Ex）には掛けない。設定の roles[役割] に
+#   troopDamageLevel：{ base, slope, min?, max? } … 攻撃を受ける武将とのLv差で決める（base − slope ×（受ける側のLv − 攻撃する側のLv）、min〜max、既定 0〜1）
+#   troopDamageMultiplier：決まった倍率（troopDamageLevel がないとき）
+# を渡す。どちらもなければ1倍。
+# 作戦室では、土地模擬の両軍に使う。ゲームの実測では、兵力の部分が小さく、攻撃を受ける武将のLvが攻撃する武将より高いほど小さかった。
+# 最低値（兵力×0.0185＋0.25 に兵種相性を掛けた値）はそのままだった。
+TROOP_DAMAGE_MULTIPLIER_PATCHES = [
+    ("troopAffinityModifier:bb(r)}}", "troopAffinityModifier:bb(r),troopDamageMultiplier:Number(s.troopDamageMultiplier)>0?Number(s.troopDamageMultiplier):1,troopDamageLevel:s.troopDamageLevel??null}}"),
+    ("var Ry=(e,t,n,r=.9,i=Iy)=>{let a=Math.max(0,n);return(a>=2e3?Math.sqrt(a)*5.59:a*.125)+(e-t)*r};",
+     "var Ry=(e,t,n,r=.9,i=Iy,o=1)=>{let a=Math.max(0,n);return(a>=2e3?Math.sqrt(a)*5.59:a*.125)*o+(e-t)*r};"
+     "var Rq=(e,t)=>{let n=e.troopDamageLevel;if(!n)return e.troopDamageMultiplier??1;let r=Number(n.base)-Number(n.slope)*((t?.level??e.level)-e.level);return Math.min(n.max??1,Math.max(n.min??0,r))};"),
+    ("e.hp,a?.coefficient,e.damageFormula)", "e.hp,a?.coefficient,e.damageFormula,Rq(e,t))"),
+]
+CORE_PATCHES += TROOP_DAMAGE_MULTIPLIER_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
