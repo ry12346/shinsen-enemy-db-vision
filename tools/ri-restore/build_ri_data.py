@@ -373,7 +373,7 @@ CORE_PATCHES += STAT_ROUNDING_PATCHES
 #   troopDamageLevel：{ base, slope, min?, max? } … 攻撃を受ける武将とのLv差で決める（base − slope ×（受ける側のLv − 攻撃する側のLv）、min〜max、既定 0〜1）
 #   troopDamageMultiplier：決まった倍率（troopDamageLevel がないとき）
 # を渡す。どちらもなければ1倍。
-# 作戦室では、土地模擬の守備軍に使う。ゲームの実測では、守備軍の攻撃は兵力の部分が小さく、攻撃を受ける武将のLvが高いほど小さかった。
+# 作戦室では、土地模擬の両軍に使う。ゲームの実測では、兵力の部分が小さく、攻撃を受ける武将のLvが攻撃する武将より高いほど小さかった。
 # 最低値（兵力×0.0185＋0.25 に兵種相性を掛けた値）はそのままだった。
 TROOP_DAMAGE_MULTIPLIER_PATCHES = [
     ("troopAffinityModifier:bb(r)}}", "troopAffinityModifier:bb(r),troopDamageMultiplier:Number(s.troopDamageMultiplier)>0?Number(s.troopDamageMultiplier):1,troopDamageLevel:s.troopDamageLevel??null}}"),
