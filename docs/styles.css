@@ -5309,6 +5309,15 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-lv-fixed { min-height: 44px; display: flex; align-items: center; font-size: .85rem; opacity: .85; }
 .sim-land-team > div small + small { margin-top: 1px; }
 .sim-check { display: flex; gap: 8px; align-items: center; }
+/* 戦法の最適化：閉じられるカード（土地模擬の「1戦する」の下） */
+.sim-opt { display: block; }
+.sim-opt > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; }
+.sim-opt[open] > summary { margin-bottom: 6px; }
+.sim-opt > summary::-webkit-details-marker { display: none; }
+.sim-opt > summary { list-style: none; }
+.sim-opt > summary strong::before { content: "▸"; display: inline-block; width: 1.1em; color: var(--muted, #8a8f98); }
+.sim-opt[open] > summary strong::before { content: "▾"; }
+.sim-opt > * + * { margin-top: 10px; }
 .sim-opt-pick summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 .sim-opt-bulk { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
 .sim-opt-group { margin-top: 8px; }

@@ -224,7 +224,7 @@ export function createSimulator(deps) {
     tierSubmit: true,
     busy: false,
     progress: "",
-    opt: { target: "0.0", skills: [], listOpen: false },
+    opt: { target: "0.0", byHero: {}, legacy: null, listOpen: false, open: false },
     optResult: null,
     optCancel: false,
   };
@@ -238,6 +238,10 @@ export function createSimulator(deps) {
   document.addEventListener("toggle", (event) => {
     if (event.target?.matches?.("[data-sim-land-editor]")) sim.landEditorOpen = event.target.open;
     if (event.target?.matches?.("[data-sim-opt-list]")) sim.opt.listOpen = event.target.open;
+    if (event.target?.matches?.("[data-sim-opt-card]") && sim.opt.open !== event.target.open) {
+      sim.opt.open = event.target.open;
+      persistOpt();
+    }
   }, true);
   try {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
@@ -253,14 +257,38 @@ export function createSimulator(deps) {
   }
   try {
     const saved = JSON.parse(window.localStorage.getItem(LAND_OPT_KEY) || "null");
-    if (Array.isArray(saved?.skills)) sim.opt.skills = saved.skills.filter((n) => typeof n === "string").slice(0, 300);
+    const names = (list) => (Array.isArray(list) ? list.filter((n) => typeof n === "string").slice(0, 300) : null);
+    // 候補は武将ごと。2.10.11 の保存（全員で1つ）は、最初に開いた武将の候補として引き継ぐ
+    if (saved?.byHero && typeof saved.byHero === "object") {
+      for (const [hero, list] of Object.entries(saved.byHero)) if (names(list)) sim.opt.byHero[hero] = names(list);
+    }
+    sim.opt.legacy = names(saved?.legacy ?? saved?.skills);
     if (/^[012]\.[01]$/.test(saved?.target ?? "")) sim.opt.target = saved.target;
+    sim.opt.open = Boolean(saved?.open);
   } catch {
     // 保存がなくても動く（候補なし）
   }
+  // 入れ替える枠の武将と、その武将の候補（チェックした戦法名）
+  const optHero = () => sim.teams.A.members[Number(sim.opt.target.split(".")[0])]?.hero || "";
+  function optChecked() {
+    const hero = optHero();
+    if (!hero) return [];
+    if (!sim.opt.byHero[hero] && sim.opt.legacy) {
+      sim.opt.byHero[hero] = sim.opt.legacy;
+      sim.opt.legacy = null;
+      persistOpt();
+    }
+    return sim.opt.byHero[hero] ?? [];
+  }
+  function setOptChecked(list) {
+    const hero = optHero();
+    if (!hero) return;
+    sim.opt.byHero[hero] = list;
+    persistOpt();
+  }
   const persistOpt = () => {
     try {
-      window.localStorage.setItem(LAND_OPT_KEY, JSON.stringify({ skills: sim.opt.skills, target: sim.opt.target }));
+      window.localStorage.setItem(LAND_OPT_KEY, JSON.stringify({ byHero: sim.opt.byHero, legacy: sim.opt.legacy, target: sim.opt.target, open: sim.opt.open }));
     } catch {
       // 保存できない環境でも最適化はできる
     }
@@ -1589,12 +1617,12 @@ export function createSimulator(deps) {
         ${preview}
       </div>
       ${isAdmin() ? landEditorHtml(sim.landEditorOpen ?? (!sim.lands.length || Boolean(sim.landDraft.id))) : ""}
-      ${teamEditorHtml("A", "自軍", landAllySourceHtml(), { mode: "land" })}
-      ${optHtml(land)}`,
+      ${teamEditorHtml("A", "自軍", landAllySourceHtml(), { mode: "land" })}`,
       `<div class="button-row sim-actions">
         <button type="button" class="secondary-button" data-action="sim-land-many" ${land && !sim.busy ? "" : "disabled"}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
         <button type="button" class="primary-button" data-action="sim-land-one" ${land ? "" : "disabled"}>1戦する</button>
       </div>
+      ${optHtml(land)}
       ${optResultHtml()}
       ${sim.landMany ? manyHtml(sim.landMany, ["自軍", "守備軍"]) : ""}
       ${battleHtml(sim.landResult, ["自軍", "守備軍"])}`,
@@ -1810,13 +1838,12 @@ export function createSimulator(deps) {
     }
     if (target.dataset.simOptSkill) {
       const name = target.dataset.simOptSkill;
-      const set = new Set(sim.opt.skills);
+      const set = new Set(optChecked());
       if (target.checked) set.add(name);
       else set.delete(name);
-      sim.opt.skills = [...set];
-      persistOpt();
+      setOptChecked([...set]);
       const names = new Set(optSkillPool().map(label));
-      const count = sim.opt.skills.filter((n) => names.has(n)).length;
+      const count = optChecked().filter((n) => names.has(n)).length;
       const el = document.querySelector("[data-sim-opt-count]");
       if (el) el.textContent = String(count);
       const run = document.querySelector('[data-action="sim-opt-run"]');
@@ -1931,9 +1958,10 @@ export function createSimulator(deps) {
     const pool = optSkillPool();
     const [ti, tk] = sim.opt.target.split(".").map(Number);
     const problem = (s) => (sim.teams.A.members[ti]?.hero ? skillProblem(sim.teams.A, ti, tk, label(s)) : "");
-    const checked = new Set(sim.opt.skills);
+    const checked = new Set(optChecked());
     const count = pool.filter((s) => checked.has(label(s))).length;
     const targets = optTargets();
+    const hero = optHero();
     const groups = new Map();
     for (const s of pool) {
       const k = kindLabel(s) || "その他";
@@ -1947,13 +1975,14 @@ export function createSimulator(deps) {
       .map((s) => `<label class="sim-check"><input type="checkbox" data-sim-opt-skill="${escapeAttr(label(s))}" ${checked.has(label(s)) ? "checked" : ""} /> <span>${escapeHtml(label(s))}${problem(s) ? ` <small class="muted">（効きません）</small>` : ""}</span></label>`)
       .join("")}</div></div>`).join("");
     const running = sim.busy && sim.progress.startsWith("最適化");
-    return `<div class="card sim-opt">
-      <div class="card-header"><div><h2>戦法の最適化</h2><small>チェックしたS戦法を1つずつ入れて、この守備軍と戦わせます。ほかの武将・戦法は今のままです。</small></div></div>
+    return `<details class="card sim-opt" data-sim-opt-card ${sim.opt.open || running ? "open" : ""}>
+      <summary><strong>戦法の最適化</strong>${running ? `<small class="muted" data-sim-opt-progress>${escapeHtml(sim.progress)}</small>` : `<small class="muted">自軍の戦法を1つ選び、この守備軍に強い戦法を探します</small>`}</summary>
+      <p class="muted sim-troop-note">チェックしたS戦法を1つずつ入れて、この守備軍と戦わせます。ほかの武将・戦法は今のままです。</p>
       ${targets.length
         ? `<label class="field"><span class="field-label">入れ替える戦法</span><select data-sim-opt="target">${targets.map((t) => `<option value="${escapeAttr(t.value)}" ${t.value === sim.opt.target ? "selected" : ""}>${escapeHtml(t.text)}</option>`).join("")}</select></label>`
         : `<p class="muted">自軍の武将を選ぶと使えます。</p>`}
       <details class="sim-opt-pick" data-sim-opt-list ${sim.opt.listOpen ? "open" : ""}>
-        <summary>候補のS戦法（<span data-sim-opt-count>${count}</span>個を選択中）</summary>
+        <summary>${hero ? `${escapeHtml(hero)}の` : ""}候補のS戦法（<span data-sim-opt-count>${count}</span>個を選択中）</summary>
         <div class="button-row sim-opt-bulk"><button type="button" class="secondary-button" data-action="sim-opt-all">すべて選ぶ</button><button type="button" class="secondary-button" data-action="sim-opt-none">すべて外す</button></div>
         ${list}
       </details>
@@ -1963,7 +1992,7 @@ export function createSimulator(deps) {
           ? `<button type="button" class="secondary-button" data-action="sim-opt-stop">止める</button><span class="muted" data-sim-opt-progress>${escapeHtml(sim.progress)}</span>`
           : `<button type="button" class="primary-button" data-action="sim-opt-run" ${land && targets.length && count && !sim.busy ? "" : "disabled"}>最適化する</button>`}
       </div>
-    </div>`;
+    </details>`;
   }
 
   function optResultHtml() {
@@ -1990,7 +2019,7 @@ export function createSimulator(deps) {
     if (!m?.hero) throw new Error("入れ替える戦法の武将を選んでください。");
     landBattle(base, land);
     const used = optUsedSkills(base, i, k);
-    const checked = new Set(sim.opt.skills);
+    const checked = new Set(optChecked());
     const pool = optSkillPool().map(label).filter((n) => checked.has(n));
     const skipped = pool.filter((n) => used.has(n));
     const inactive = pool.filter((n) => !used.has(n)).map((n) => ({ name: n, why: skillProblem(base, i, k, n) })).filter((x) => x.why);
@@ -2006,8 +2035,7 @@ export function createSimulator(deps) {
     };
     const show = (text) => {
       sim.progress = `最適化 ${text}`;
-      const el = document.querySelector("[data-sim-opt-progress]");
-      if (el) el.textContent = sim.progress;
+      document.querySelectorAll("[data-sim-opt-progress]").forEach((el) => { el.textContent = sim.progress; });
     };
     const runRound = async (name, round) => {
       const { a, b, options } = name === null ? landBattle(base, land) : setup(name);
@@ -2138,9 +2166,8 @@ export function createSimulator(deps) {
         renderBody();
         revealResult();
       } else if (action === "sim-opt-all" || action === "sim-opt-none") {
-        sim.opt.skills = action === "sim-opt-all" ? optSkillPool().map(label) : [];
+        setOptChecked(action === "sim-opt-all" ? optSkillPool().map(label) : []);
         sim.opt.listOpen = true;
-        persistOpt();
         renderBody();
       } else if (action === "sim-opt-run") {
         if (sim.busy) return true;
