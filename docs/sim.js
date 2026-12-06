@@ -7,7 +7,7 @@
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
-//              守備軍の与えるダメージは×0.72（LAND_DEFENDER_DAMAGE。ゲームの実測に合わせた補正）
+//              守備軍の与えるダメージは土地Lvごとの倍率（LAND_DEFENDER_DAMAGE。Lv4は×0.72、Lv5は×0.9。ゲームの実測に合わせた補正。表にない土地Lvは補正なし）
 //              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
 //              マイ編成に兵種Lvがなければ、兵種Lvは「なし」（模擬対戦ではLv10）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
@@ -21,8 +21,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.9";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.9";
+import * as RI from "./ri/ri-core.js?v=2.10.10";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.10";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -60,9 +60,12 @@ const speedText = (v) => String(Math.round(Number(v) * 10) / 10);
 
 // 土地模擬の自軍の初期値（土地Lvごとの武将Lv・兵力）。守備軍を選んだとき・マイ編成を読み込んだときに入れる（あとから変えられる）
 const LAND_ALLY_DEFAULTS = { 4: { level: 8, troops: 800 }, 5: { level: 16, troops: 1600 } };
-// 土地模擬の守備軍の与ダメージ倍率。ゲームの実測（土地Lv4の安藤守就軍・脇坂安治軍の通常攻撃・戦法9件）では、
-// 守備軍の与えるダメージは、兵種相性・被ダメージ低下を入れた式の約0.72倍だった（こちらの与えるダメージは式どおり）
-const LAND_DEFENDER_DAMAGE = 0.72;
+// 土地模擬の守備軍の与ダメージ倍率（土地Lvごと）。ゲームの実測で、守備軍の与えるダメージは、兵種相性・被ダメージ低下を入れた式の
+//   土地Lv4（Lv15の守備軍。安藤守就軍・脇坂安治軍の通常攻撃・戦法11件）：約0.72倍
+//   土地Lv5（Lv27の守備軍。仙石権兵衛軍の通常攻撃2件）：約0.9倍
+// だった（こちらの与えるダメージは式どおり）。表にない土地Lvは補正なし（1倍）
+const LAND_DEFENDER_DAMAGE = { 4: 0.72, 5: 0.9 };
+const landDefenderDamage = (land) => LAND_DEFENDER_DAMAGE[Number(land?.land_level)] ?? 1;
 
 function blankMember() {
   // statsLv：stats（読み込んだ能力値）が何Lvの値か
@@ -257,7 +260,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.9`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.10`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1473,7 +1476,7 @@ export function createSimulator(deps) {
     }
     return workspaceHtml(`
       <div class="card">
-        <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）で計算します。守備軍の与えるダメージは×${LAND_DEFENDER_DAMAGE}です（ゲームの実測に合わせた補正）</small></div></div>
+        <div class="card-header"><div><h2>土地守備軍</h2><small>守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）で計算します。守備軍の与えるダメージは${Object.entries(LAND_DEFENDER_DAMAGE).map(([lv, m]) => `土地Lv${lv}で×${m}`).join("、")}です（ゲームの実測に合わせた補正）</small></div></div>
         ${sorted.length
           ? `<label class="field"><span class="field-label">守備軍</span><select data-action-change="sim-land-select"><option value="">選んでください</option>${sorted
               .map((l) => {
@@ -1808,7 +1811,7 @@ export function createSimulator(deps) {
         checkTeam(sim.teams.A, "自軍");
         const a = toLineup(sim.teams.A, teamStats(sim.teams.A, "land"));
         const { lineup: b, settings } = landOpponent(land);
-        for (const role of ROLES) settings.roles[role].damageDealtMultiplier = LAND_DEFENDER_DAMAGE;
+        for (const role of ROLES) settings.roles[role].damageDealtMultiplier = landDefenderDamage(land);
         if (!b.troopType) throw new Error("この土地守備軍は兵種が未設定です。");
         const options = { ...RI.Gy(a.troopType, b.troopType), disableBreakthroughBattleBonuses: true, applyEquipmentBonuses: true, allySettings: toSettings(sim.teams.A, { mode: "land" }), enemySettings: settings };
         if (action === "sim-land-one") sim.landResult = RI.qS(a, b, { ...options, seed: seed("land"), collectLogs: true });
