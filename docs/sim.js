@@ -16,8 +16,8 @@
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
 //              戦法の最適化：自軍の1人の第1・第2戦法の1つを、チェックしたS戦法に1つずつ入れ替えて守備軍と戦わせる。
 //              ほかの武将・戦法は今のまま。まず全候補を500戦ずつ（ふるい分け）、得点の高い10個は500戦×5回の平均点で比べ、上位3つを出す。
-//              回ごとの乱数の種（seed）を全候補で同じにして渡しているが、計算部分の eC は呼ぶたびに自分で種を決める（seed を使わない）ので、
-//              今は効いていない（1塊ごとに別の乱数になる）
+//              回ごとの乱数の種（seed）は全候補で同じにして、候補どうしを同じ乱数で比べる（運の差が点の差に混ざりにくい）。
+//              計算部分の eC が seed を使うのは 2.10.15 から（それまでは呼ぶたびに種を決めていた。tools/ri-restore の SEED_PATCHES）
 //              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
 //   兵種Lv    … 入力は部隊の兵種Lv（なし、Lv1〜10。兵種大将の特性がある武将がいれば11）。計算部分へは「兵種Lv−特性」を兵舎Lvとして渡す
 //   能力値    … 武将のLvの能力値（Lv1の値＋成長値×(Lv−1)）＋振れるポイント（Lv10ごとに10＋凸数×10。Lv9までは凸数×10だけ）。
@@ -26,8 +26,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.14";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.14";
+import * as RI from "./ri/ri-core.js?v=2.10.15";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.15";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -83,11 +83,11 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // ------------------------------------------------------------ 計算係（Web Worker）
 // 500戦・戦法の最適化・Tier測定は、100戦ずつの塊にして計算係（sim-worker.js）へ配る。
 // 計算係は端末のCPUの数に合わせて複数動かし、塊を同時に計算する（画面の処理とは別なので、計算中も画面が固まらない。
-// 見えていないタブでも遅くなりにくい）。計算係も画面側と同じ計算部分を使う。eC は呼ぶたびに乱数の種を自分で決めるので、
-// 結果は今までどおり毎回少しずつ違うが、ばらつきの幅は画面側で計算したときと同じ（2000戦ずつ比べて確認）。
+// 見えていないタブでも遅くなりにくい）。計算係も画面側と同じ計算部分を使い、同じ seed なら同じ結果になる。
+// 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.14", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.15", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -487,7 +487,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.14`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.15`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1178,7 +1178,7 @@ export function createSimulator(deps) {
     };
   }
 
-  // total 戦を100戦ずつの塊にして計算係へ配り、終わったらまとめる（options.seed は「種-何戦目から」にして渡す。eC は使わない）。
+  // total 戦を100戦ずつの塊にして計算係へ配り、終わったらまとめる。塊ごとの乱数の種は「種-何戦目から」。
   // onProgress(終わった戦闘数, total) は塊が1つ終わるたびに呼ぶ（塊は同時に進むので、終わる順は決まっていない）
   async function runMany(lineupA, lineupB, options, total, onProgress) {
     const a = playable(lineupA);
