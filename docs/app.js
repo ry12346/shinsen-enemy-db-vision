@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.15";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.15";
+import { createSimulator } from "./sim.js?v=2.10.16";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.16";
 
-const APP_VERSION = "2.10.15";
+const APP_VERSION = "2.10.16";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -3600,6 +3600,19 @@ async function loadMyFormationData({ force = false } = {}) {
   state.formationDraftRemote = draftResponse.draft ?? null;
 }
 
+// Qookka共有URLの入力。ゲームの共有で付く「私の所持武将を共有します。」などの文ごと貼り付けても、
+// snapshot_id の付いたURLだけを取り出す（URLがなく snapshot_id だけなら、その24桁）。見つからなければ null。
+// 入力欄は1行なので、貼り付けた改行は消えて文とURLがつながる（例：「…共有します。https://…」）。
+function qookkaShareInput(value) {
+  const text = String(value ?? "");
+  const url = text.match(/https?:\/\/[^\s"'<>]*?snapshot_id=[0-9a-f]{24}(?![0-9a-f])/i);
+  if (url) return url[0];
+  const id = text.match(/snapshot_id=([0-9a-f]{24})(?![0-9a-f])/i) ?? text.trim().match(/^([0-9a-f]{24})$/i);
+  return id ? id[1].toLowerCase() : null;
+}
+
+const QOOKKA_SHARE_MISSING = "Qookkaの共有URLが見つかりません。ゲームの共有で発行したURL（snapshot_id=… が入ったもの）を貼り付けてください。";
+
 function qookkaSyncCard() {
   const last = state.myInventory?.lastImport;
   return `
@@ -3613,12 +3626,12 @@ function qookkaSyncCard() {
       <form class="form-stack" data-form="qookka-sync">
         <label class="field">
           <span>Qookka共有URL</span>
-          <input name="url" type="url" inputmode="url" autocomplete="off" required
+          <input name="url" type="text" inputmode="url" autocomplete="off" required
             placeholder="https://general.qookkagames.com/...snapshot_id=..." />
         </label>
         <button type="submit" class="primary-button">所持情報を更新</button>
       </form>
-      <p class="muted compact-note">共有URLは同期のためだけに使います。期限切れ後も取得済みの所持情報は残ります。凸は再同期しても上書きしません。</p>
+      <p class="muted compact-note">ゲームの共有で付くメッセージ（「私の所持武将を共有します。」など）ごと貼り付けても読み込めます。共有URLは同期のためだけに使います。期限切れ後も取得済みの所持情報は残ります。凸は再同期しても上書きしません。</p>
       ${last ? `<div class="sync-meta">最終同期 ${escapeHtml(formatDateTime(last.importedAt))} ・ 武将${Number(last.generalCount || 0)} ・ 戦法${Number(last.tacticCount || 0)}</div>` : ""}
     </div>`;
 }
@@ -4856,10 +4869,10 @@ async function renderFormationSupportStart() {
           </form>
         </section>
         <section class="card form-stack formation-support-route-card">
-          <div><strong>Qookka URLから直接組む</strong><p class="muted">相手の所持情報を一時的に読み込みます。あなた自身の所持武将・戦法には反映しません。</p></div>
+          <div><strong>Qookka URLから直接組む</strong><p class="muted">相手の所持情報を一時的に読み込みます。あなた自身の所持武将・戦法には反映しません。共有URLはメッセージごと貼り付けても読み込めます。</p></div>
           <form class="form-stack" data-form="open-qookka-formation-support">
             <label class="field"><span>相手の名前（任意）</span><input name="name" maxlength="40" placeholder="ゲーム内名など" /></label>
-            <label class="field"><span>Qookka共有URL</span><input name="url" type="url" inputmode="url" required placeholder="https://general.qookkagames.com/...snapshot_id=..." /></label>
+            <label class="field"><span>Qookka共有URL</span><input name="url" type="text" inputmode="url" autocomplete="off" required placeholder="https://general.qookkagames.com/...snapshot_id=..." /></label>
             <button type="submit" class="primary-button">手持ちを読み込んで編成する</button>
           </form>
         </section>
@@ -7477,9 +7490,14 @@ document.addEventListener("submit", async (event) => {
   }
 
   if (form.dataset.form === "open-qookka-formation-support") {
+    const shareUrl = qookkaShareInput(formData.get("url"));
+    if (!shareUrl) {
+      showToast(QOOKKA_SHARE_MISSING, "error");
+      return;
+    }
     showLoading("Qookkaから手持ちを読み込み中...");
     try {
-      const response = await apiRequest("qookka_inventory_preview", { url: formData.get("url") });
+      const response = await apiRequest("qookka_inventory_preview", { url: shareUrl });
       const name = String(formData.get("name") ?? "").trim();
       state.formationSupportMode = true;
       state.formationSupportName = name;
@@ -7540,9 +7558,14 @@ document.addEventListener("submit", async (event) => {
   }
 
   if (form.dataset.form === "qookka-sync") {
+    const shareUrl = qookkaShareInput(formData.get("url"));
+    if (!shareUrl) {
+      showToast(QOOKKA_SHARE_MISSING, "error");
+      return;
+    }
     showLoading("Qookkaから所持情報を取得中...");
     try {
-      const response = await apiRequest("my_inventory_sync", { url: formData.get("url") });
+      const response = await apiRequest("my_inventory_sync", { url: shareUrl });
       state.myInventory = response.inventory;
       const result = response.result ?? {};
       const changes = [
