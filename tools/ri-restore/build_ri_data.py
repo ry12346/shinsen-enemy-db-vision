@@ -384,6 +384,15 @@ TROOP_DAMAGE_MULTIPLIER_PATCHES = [
 ]
 CORE_PATCHES += TROOP_DAMAGE_MULTIPLIER_PATCHES
 
+# 乱数の種：まとめて戦わせる eC は、渡された seed を使わず、呼ぶたびに Date.now() と Math.random() で種を決めていた。
+# 1戦ずつの qS は seed（と両軍の名前）から乱数を作るので、eC でも seed があればそれを使う（なければ今までどおり）。
+# 作戦室の戦法の最適化は、回ごとに全候補で同じ種を渡して、候補どうしを同じ乱数で比べる（運の差を小さくする）。
+SEED_PATCHES = [
+    ("S=`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;for(let C=0;C<r;C+=1)",
+     "S=n.seed!=null&&n.seed!==``?String(n.seed):`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;for(let C=0;C<r;C+=1)"),
+]
+CORE_PATCHES += SEED_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
