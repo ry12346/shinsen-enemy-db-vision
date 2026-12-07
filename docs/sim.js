@@ -16,7 +16,8 @@
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
 //              戦法の最適化：自軍の1人の第1・第2戦法の1つを、チェックしたS戦法に1つずつ入れ替えて守備軍と戦わせる。
 //              ほかの武将・戦法は今のまま。まず全候補を500戦ずつ（ふるい分け）、得点の高い10個は500戦×5回の平均点で比べ、上位3つを出す。
-//              回ごとの乱数の種は全候補で同じにして、候補どうしの差が乱数で動きにくいようにする
+//              回ごとの乱数の種（seed）を全候補で同じにして渡しているが、計算部分の eC は呼ぶたびに自分で種を決める（seed を使わない）ので、
+//              今は効いていない（1塊ごとに別の乱数になる）
 //              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
 //   兵種Lv    … 入力は部隊の兵種Lv（なし、Lv1〜10。兵種大将の特性がある武将がいれば11）。計算部分へは「兵種Lv−特性」を兵舎Lvとして渡す
 //   能力値    … 武将のLvの能力値（Lv1の値＋成長値×(Lv−1)）＋振れるポイント（Lv10ごとに10＋凸数×10。Lv9までは凸数×10だけ）。
@@ -25,8 +26,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.13";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.13";
+import * as RI from "./ri/ri-core.js?v=2.10.14";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.14";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -78,6 +79,174 @@ const LAND_ALLY_DEFAULTS = { 4: { level: 8, troops: 800 }, 5: { level: 16, troop
 //   5〜6高い：約0.75（土地Lv4、0.66〜0.82）／7高い：約0.73（0.72〜0.92）／15高い：約0.64（0.56〜0.57）
 // ダメージの最低値（兵力×0.0185＋0.25 に兵種相性を掛けた値）には掛けない（Lv50の自軍と武田義信軍の実測で、最低値どおりだった）。
 const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
+
+// ------------------------------------------------------------ 計算係（Web Worker）
+// 500戦・戦法の最適化・Tier測定は、100戦ずつの塊にして計算係（sim-worker.js）へ配る。
+// 計算係は端末のCPUの数に合わせて複数動かし、塊を同時に計算する（画面の処理とは別なので、計算中も画面が固まらない。
+// 見えていないタブでも遅くなりにくい）。計算係も画面側と同じ計算部分を使う。eC は呼ぶたびに乱数の種を自分で決めるので、
+// 結果は今までどおり毎回少しずつ違うが、ばらつきの幅は画面側で計算したときと同じ（2000戦ずつ比べて確認）。
+// 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
+// 1戦（戦闘の記録を出す）は短いので、画面側のまま。
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.14", import.meta.url);
+const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
+const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
+const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
+
+class BattlesCancelled extends Error {
+  constructor() {
+    super("止めました");
+  }
+}
+
+const pool = { workers: [], queue: [], nextId: 1, everReady: false, unavailable: typeof Worker === "undefined", crashes: 0, idleTimer: 0, readyTimer: 0, local: false };
+
+// 計算係の数：CPUの数−1（画面の分を残す）。スマホは熱で遅くなりやすくメモリも少ないので3つまで、メモリ2GB以下は2つまで
+function poolSize() {
+  const cores = Number(navigator.hardwareConcurrency) || 2;
+  const touch = Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+  const memory = Number(navigator.deviceMemory) || 0;
+  const cap = memory > 0 && memory <= 2 ? 2 : touch ? 3 : 6;
+  return Math.max(1, Math.min(cores - 1, cap));
+}
+
+function spawnWorker() {
+  let worker;
+  try {
+    worker = new Worker(WORKER_URL, { type: "module" });
+  } catch {
+    return null;
+  }
+  const slot = { worker, ready: false, job: null };
+  worker.onmessage = (event) => {
+    const data = event.data ?? {};
+    if (data.ready) {
+      slot.ready = true;
+      pool.everReady = true;
+      window.clearTimeout(pool.readyTimer);
+      pumpBattles();
+      return;
+    }
+    const job = slot.job;
+    if (!job || job.id !== data.id) return;
+    slot.job = null;
+    if (data.error) job.reject(new Error(data.error));
+    else job.resolve(data.result);
+    pumpBattles();
+  };
+  worker.onerror = (event) => {
+    event.preventDefault?.();
+    workerFailed(slot);
+  };
+  worker.onmessageerror = () => workerFailed(slot);
+  return slot;
+}
+
+// 計算係が読み込めない・落ちた：計算中だった塊は配り直す。読み込めないときや何度も落ちるときは画面側の計算に切り替える
+function workerFailed(slot) {
+  slot.worker.terminate();
+  pool.workers = pool.workers.filter((s) => s !== slot);
+  if (slot.job) pool.queue.unshift(slot.job);
+  slot.job = null;
+  if (slot.ready) pool.crashes += 1;
+  if ((!slot.ready && !pool.everReady) || pool.crashes > WORKER_MAX_CRASHES) switchToLocal();
+  pumpBattles();
+}
+
+function switchToLocal() {
+  pool.unavailable = true;
+  window.clearTimeout(pool.readyTimer);
+  for (const s of pool.workers) {
+    s.worker.terminate();
+    if (s.job) pool.queue.unshift(s.job);
+  }
+  pool.workers = [];
+}
+
+function stopWorkers() {
+  window.clearTimeout(pool.idleTimer);
+  window.clearTimeout(pool.readyTimer);
+  for (const s of pool.workers) s.worker.terminate();
+  pool.workers = [];
+}
+
+function runJobHere(job) {
+  try {
+    job.resolve(RI.eC(job.task.a, job.task.b, job.task.options));
+  } catch (error) {
+    job.reject(error);
+  }
+}
+
+// 画面側で1塊ずつ計算する（塊の合間に画面を動かす）
+async function drainHere() {
+  if (pool.local) return;
+  pool.local = true;
+  try {
+    while (pool.queue.length) {
+      runJobHere(pool.queue.shift());
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    }
+  } finally {
+    pool.local = false;
+  }
+}
+
+function pumpBattles() {
+  if (pool.unavailable) {
+    drainHere();
+    return;
+  }
+  window.clearTimeout(pool.idleTimer);
+  const busy = pool.workers.filter((s) => s.job).length;
+  const want = Math.min(poolSize(), busy + pool.queue.length);
+  while (pool.workers.length < want) {
+    const slot = spawnWorker();
+    if (!slot) {
+      switchToLocal();
+      drainHere();
+      return;
+    }
+    pool.workers.push(slot);
+    if (!pool.everReady && pool.workers.length === 1) {
+      window.clearTimeout(pool.readyTimer);
+      pool.readyTimer = window.setTimeout(() => {
+        if (pool.everReady) return;
+        switchToLocal();
+        drainHere();
+      }, WORKER_READY_MS);
+    }
+  }
+  for (const s of pool.workers) {
+    if (!pool.queue.length) break;
+    if (!s.ready || s.job) continue;
+    const job = pool.queue.shift();
+    s.job = job;
+    try {
+      s.worker.postMessage({ id: job.id, ...job.task });
+    } catch {
+      // 計算係へ渡せない形のデータ（ふつうは起きない）は、画面側で計算する
+      s.job = null;
+      runJobHere(job);
+    }
+  }
+  if (!pool.queue.length && pool.workers.every((s) => !s.job)) pool.idleTimer = window.setTimeout(stopWorkers, WORKER_IDLE_MS);
+}
+
+// 1塊（a 対 b を options.runs 戦）を計算係に頼む。結果は計算部分の eC と同じ
+function runBattles(task) {
+  return new Promise((resolve, reject) => {
+    pool.queue.push({ id: pool.nextId++, task, resolve, reject });
+    pumpBattles();
+  });
+}
+
+// 頼んである塊をすべて取り消す（計算中の計算係は止めて、次に頼んだときに作り直す）
+function cancelBattles() {
+  const jobs = [...pool.queue, ...pool.workers.map((s) => s.job).filter(Boolean)];
+  pool.queue = [];
+  if (!pool.unavailable) stopWorkers();
+  for (const job of jobs) job.reject(new BattlesCancelled());
+}
 
 function blankMember() {
   // statsLv：stats（読み込んだ能力値）が何Lvの値か
@@ -318,7 +487,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.13`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.14`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1009,19 +1178,35 @@ export function createSimulator(deps) {
     };
   }
 
-  const tick = () => new Promise((resolve) => window.setTimeout(resolve, 0));
-
+  // total 戦を100戦ずつの塊にして計算係へ配り、終わったらまとめる（options.seed は「種-何戦目から」にして渡す。eC は使わない）。
+  // onProgress(終わった戦闘数, total) は塊が1つ終わるたびに呼ぶ（塊は同時に進むので、終わる順は決まっていない）
   async function runMany(lineupA, lineupB, options, total, onProgress) {
-    const parts = [];
     const a = playable(lineupA);
     const b = playable(lineupB);
+    let finished = 0;
+    const jobs = [];
     for (let done = 0; done < total; done += TIER_CHUNK) {
       const runs = Math.min(TIER_CHUNK, total - done);
-      parts.push(RI.eC(a, b, { ...options, runs, seed: `${options.seed}-${done}` }));
-      onProgress?.(done + runs, total);
-      await tick();
+      jobs.push(runBattles({ a, b, options: { ...options, runs, seed: `${options.seed}-${done}` } }).then((result) => {
+        finished += runs;
+        onProgress?.(finished, total);
+        return result;
+      }));
     }
-    return mergeResults(parts);
+    return mergeResults(await Promise.all(jobs));
+  }
+
+  // 何組かの runMany をまとめて進めるときの進み具合（全体で何戦終わったか）
+  function progressCounter(total, onChange) {
+    let finished = 0;
+    return () => {
+      let last = 0;
+      return (done) => {
+        finished += done - last;
+        last = done;
+        onChange(finished, total);
+      };
+    };
   }
 
   // ------------------------------------------------------------ 画面
@@ -1748,18 +1933,23 @@ export function createSimulator(deps) {
     const parts = [];
     const rows = [];
     const base = seed("tier");
-    for (const [index, t] of templates.entries()) {
+    // 全テンプレの塊をまとめて計算係へ配る（まとめる順はテンプレの順のまま）
+    const counter = progressCounter(templates.length * TIER_RUNS, (done, total) => {
+      sim.progress = `測定中 ${done}/${total}戦`;
+      const button = document.querySelector('[data-action="sim-tier-run"]');
+      if (button) button.textContent = sim.progress;
+    });
+    const merged = await Promise.all(templates.map((t) => {
       const enemy = t.lineup();
       const affinity = RI.Gy(lineup.troopType, enemy.troopType);
-      const merged = await runMany(lineup, enemy, { seed: `${base}-${t.id}`, ...affinity }, TIER_RUNS, (done) => {
-        sim.progress = `測定中 ${index + 1}/${templates.length}（${done}/${TIER_RUNS}戦）`;
-        const button = document.querySelector('[data-action="sim-tier-run"]');
-        if (button) button.textContent = sim.progress;
-      });
-      if (!merged) continue;
-      parts.push(merged);
-      rows.push({ name: t.name, source: t.source, winRate: merged.allyWinRate, exchange: merged.exchangeRatio });
-    }
+      return runMany(lineup, enemy, { seed: `${base}-${t.id}`, ...affinity }, TIER_RUNS, counter());
+    }));
+    templates.forEach((t, index) => {
+      const m = merged[index];
+      if (!m) return;
+      parts.push(m);
+      rows.push({ name: t.name, source: t.source, winRate: m.allyWinRate, exchange: m.exchangeRatio });
+    });
     const total = mergeResults(parts);
     if (!total) throw new Error("測定できるテンプレがありません。");
     sim.tier = { ...total, label: team.members.map((m) => m.hero).join("・"), rows: rows.sort((a, b) => a.winRate - b.winRate || a.exchange - b.exchange), submitted: "" };
@@ -2043,47 +2233,50 @@ export function createSimulator(deps) {
       sim.progress = `最適化 ${text}`;
       document.querySelectorAll("[data-sim-opt-progress]").forEach((el) => { el.textContent = sim.progress; });
     };
-    const runRound = async (name, round) => {
-      const { a, b, options } = name === null ? landBattle(base, land) : setup(name);
-      return runMany(a, b, { ...options, seed: `${seedBase}-${round}` }, OPT_RUNS);
-    };
+    // 候補 name（null は今の戦法のまま）の round 回目。結果は results（今の戦法は currentList）に入れる
     const results = new Map();
+    const currentList = [];
+    const now = m.skills[k] ? label(skillOf(m.skills[k])) || m.skills[k] : "";
     let cancelled = false;
+    // jobs（{ name, round }）を全部まとめて計算係へ配る。止めたときは、それまでに終わった回の結果だけが残る
+    const runPhase = async (text, jobs) => {
+      if (sim.optCancel) cancelled = true;
+      if (!jobs.length || cancelled) return;
+      const counter = progressCounter(jobs.length * OPT_RUNS, (done, total) => show(`${text} ${done}/${total}戦`));
+      show(`${text} 0/${jobs.length * OPT_RUNS}戦`);
+      try {
+        await Promise.all(jobs.map(async ({ name, round }) => {
+          const { a, b, options } = name === null ? landBattle(base, land) : setup(name);
+          const result = await runMany(a, b, { ...options, seed: `${seedBase}-${round}` }, OPT_RUNS, counter());
+          if (name === null) currentList.push(result);
+          else {
+            if (!results.has(name)) results.set(name, []);
+            results.get(name).push(result);
+          }
+        }));
+      } catch (error) {
+        if (!(error instanceof BattlesCancelled)) throw error;
+      }
+      if (sim.optCancel) cancelled = true;
+    };
+    const rounds = (list, from) => list.flatMap((name) => Array.from({ length: OPT_ROUNDS - from }, (_, r) => ({ name, round: from + r })));
+    // 今の戦法が上位に残っていなければ、今の戦法のままでも同じ回数だけ戦わせる
+    const currentJobs = (finalists) => (now && !finalists.includes(now) ? rounds([null], 0) : []);
     sim.optCancel = false;
     sim.optResult = null;
     renderBody();
-    // 候補が OPT_FINALISTS 個以下なら全部が残るので、ふるい分けをせず1つずつ OPT_ROUNDS 回戦わせる
+    // 候補が OPT_FINALISTS 個以下なら全部が残るので、ふるい分けをせず全部を OPT_ROUNDS 回戦わせる
     const screened = names.length > OPT_FINALISTS;
     let finalists;
     if (!screened) {
-      for (let n = 0; n < names.length && !cancelled; n += 1) {
-        results.set(names[n], []);
-        for (let round = 0; round < OPT_ROUNDS; round += 1) {
-          show(`${n + 1}/${names.length}（${round + 1}/${OPT_ROUNDS}回目）`);
-          results.get(names[n]).push(await runRound(names[n], round));
-          if (sim.optCancel) { cancelled = true; break; }
-        }
-      }
-      finalists = [...results.keys()];
+      await runPhase(`${names.length}個を${OPT_ROUNDS}回ずつ`, [...rounds(names, 0), ...currentJobs(names)]);
+      finalists = names.filter((name) => results.has(name));
     } else {
-      // ふるい分け：全候補を1回ずつ
-      for (let n = 0; n < names.length; n += 1) {
-        show(`ふるい分け ${n + 1}/${names.length}`);
-        results.set(names[n], [await runRound(names[n], 0)]);
-        if (sim.optCancel) { cancelled = true; break; }
-      }
+      // ふるい分け：全候補を1回ずつ。得点の高い OPT_FINALISTS 個に、残りの回もくり返す
+      await runPhase("ふるい分け", names.map((name) => ({ name, round: 0 })));
       const first = (name) => results.get(name)?.[0]?.scoreValue ?? -Infinity;
-      finalists = [...results.keys()].sort((x, y) => first(y) - first(x)).slice(0, OPT_FINALISTS);
-    }
-    // 上位の候補を、残りの回もくり返す
-    if (screened && !cancelled) {
-      for (let n = 0; n < finalists.length && !cancelled; n += 1) {
-        for (let round = 1; round < OPT_ROUNDS; round += 1) {
-          show(`上位${finalists.length}個を${OPT_ROUNDS}回ずつ ${n + 1}/${finalists.length}`);
-          results.get(finalists[n]).push(await runRound(finalists[n], round));
-          if (sim.optCancel) { cancelled = true; break; }
-        }
-      }
+      finalists = names.filter((name) => results.has(name)).sort((x, y) => first(y) - first(x)).slice(0, OPT_FINALISTS);
+      if (!cancelled) await runPhase(`上位${finalists.length}個を${OPT_ROUNDS}回ずつ`, [...rounds(finalists, 1), ...currentJobs(finalists)]);
     }
     const summary = (name, list) => {
       const scores = list.map((r) => r.scoreValue);
@@ -2097,19 +2290,11 @@ export function createSimulator(deps) {
       };
     };
     const rows = finalists.map((name) => summary(name, results.get(name))).sort((x, y) => y.avg - x.avg).slice(0, OPT_SHOW);
-    // 今の戦法も同じ条件で（候補に入っていて上位に残っていれば、その値を使う）
+    // 今の戦法も同じ条件で（候補に入っていて上位に残っていれば、その値を使う。残っていなければ最後の段階で一緒に計算済み）
     let current = null;
-    const now = m.skills[k] ? label(skillOf(m.skills[k])) || m.skills[k] : "";
     if (now && !cancelled) {
       if (finalists.includes(now)) current = summary(now, results.get(now));
-      else {
-        const list = [];
-        for (let round = 0; round < OPT_ROUNDS && !sim.optCancel; round += 1) {
-          show(`今の戦法 ${round + 1}/${OPT_ROUNDS}`);
-          list.push(await runRound(null, round));
-        }
-        if (list.length) current = summary(now, list);
-      }
+      else if (currentList.length) current = summary(now, currentList);
       if (current) current.why = skillProblem(base, i, k, now);
     }
     sim.optResult = {
@@ -2192,6 +2377,7 @@ export function createSimulator(deps) {
         revealResult(".sim-opt-result");
       } else if (action === "sim-opt-stop") {
         sim.optCancel = true;
+        cancelBattles();
         button.disabled = true;
         button.textContent = "止めています...";
       } else if (action === "sim-opt-apply") {
