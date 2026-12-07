@@ -25,8 +25,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.12";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.12";
+import * as RI from "./ri/ri-core.js?v=2.10.13";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.13";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -318,7 +318,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.12`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.13`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1060,6 +1060,8 @@ export function createSimulator(deps) {
   }
 
   function renderBody() {
+    // ほかのページへ移ったあと（戻るボタンなど）に計算が終わっても、そのページを書き換えない
+    if (state.view !== "sim") return;
     const content = document.querySelector(".page-content");
     if (!content) return;
     if (!sim.ready) {
@@ -1534,11 +1536,15 @@ export function createSimulator(deps) {
   }
 
   // 結果を見えるところへ動かす。PCの2列表示では右の欄にすでに見えているので、ページは動かさない
-  function revealResult() {
-    const result = document.querySelector(".sim-result");
+  function revealResult(selector = ".sim-result") {
+    const result = document.querySelector(selector);
     if (!result) return;
     const side = result.closest(".sim-side");
-    if (side && getComputedStyle(side).position === "sticky") return;
+    if (side && getComputedStyle(side).position === "sticky") {
+      // PCの右の欄：最適化の結果は欄の下のほうに出るので、欄の中だけ動かす
+      if (selector !== ".sim-result") side.scrollTo({ top: result.offsetTop - side.offsetTop, behavior: "smooth" });
+      return;
+    }
     result.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -1622,10 +1628,10 @@ export function createSimulator(deps) {
         <button type="button" class="secondary-button" data-action="sim-land-many" ${land && !sim.busy ? "" : "disabled"}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
         <button type="button" class="primary-button" data-action="sim-land-one" ${land ? "" : "disabled"}>1戦する</button>
       </div>
-      ${optHtml(land)}
-      ${optResultHtml()}
       ${sim.landMany ? manyHtml(sim.landMany, ["自軍", "守備軍"]) : ""}
-      ${battleHtml(sim.landResult, ["自軍", "守備軍"])}`,
+      ${battleHtml(sim.landResult, ["自軍", "守備軍"])}
+      ${optHtml(land)}
+      ${optResultHtml()}`,
       Boolean(sim.optResult || sim.landMany || sim.landResult),
     );
   }
@@ -1999,7 +2005,7 @@ export function createSimulator(deps) {
     const r = sim.optResult;
     if (!r) return "";
     const row = (x, rank) => `<tr><td>${rank}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.avg.toFixed(1)}点<small>${x.min === x.max ? `${x.min}点` : `${x.min}〜${x.max}点`}${x.rounds < r.rounds ? `（${x.rounds}回）` : ""}</small></td><td>${pct(x.win)}</td><td>${rank ? `<button type="button" class="secondary-button" data-action="sim-opt-apply" data-skill="${escapeAttr(x.name)}">この戦法にする</button>` : ""}</td></tr>`;
-    return `<div class="card sim-result">
+    return `<div class="card sim-result sim-opt-result">
       <div class="card-header"><div><h2>戦法の最適化の結果</h2><small>${escapeHtml(r.title)}</small></div></div>
       ${r.cancelled ? `<div class="notice warning">途中で止めました。止めるまでに比べた分の結果です。</div>` : ""}
       ${r.rows.length
@@ -2136,9 +2142,11 @@ export function createSimulator(deps) {
   async function handleAction(action, button) {
     try {
       if (action === "sim-tab") {
+        deps.beforePageChange?.();
         sim.tab = button.dataset.tab;
         if (sim.tab === "admin") await loadServer({ force: true });
         renderBody();
+        deps.onPageChange?.();
       } else if (action === "sim-retry") {
         await render();
       } else if (action === "sim-swap") {
@@ -2181,7 +2189,7 @@ export function createSimulator(deps) {
           sim.optCancel = false;
         }
         renderBody();
-        revealResult();
+        revealResult(".sim-opt-result");
       } else if (action === "sim-opt-stop") {
         sim.optCancel = true;
         button.disabled = true;
@@ -2356,5 +2364,10 @@ export function createSimulator(deps) {
     persist();
   }
 
-  return { render, renderBody, handleAction, handleChange, handleField, loadObservation };
+  // 戻るボタン用：今のタブ（模擬対戦・土地模擬・Tier測定）
+  const getTab = () => sim.tab;
+  const setTab = (tab) => {
+    if (["mock", "land", "tier", "admin"].includes(tab)) sim.tab = tab;
+  };
+  return { render, renderBody, handleAction, handleChange, handleField, loadObservation, getTab, setTab };
 }

@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.12";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.12";
+import { createSimulator } from "./sim.js?v=2.10.13";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.13";
 
-const APP_VERSION = "2.10.12";
+const APP_VERSION = "2.10.13";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -1582,8 +1582,82 @@ async function initialize() {
   }
 }
 
+// ------------------------------------------------------------ 戻るボタン
+// ブラウザ・スマホの「戻る」で、ページ内の移動（下のメニュー・敵の詳細・観測記録の編集・模擬戦のタブ）を戻る。
+// URLは変えず、history.state に { page: { view, enemyId?, editObs?, simTab? }, scrollY } を持たせる
+let restoringPage = false;
+let firstPageRecorded = false;
+const pageUrl = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+function currentPage() {
+  const page = { view: state.view };
+  if (state.view === "enemies" && state.enemyDetailId) page.enemyId = state.enemyDetailId;
+  if (page.enemyId && state.editingObservationId) page.editObs = state.editingObservationId;
+  if (state.view === "sim") page.simTab = simulator.getTab();
+  return page;
+}
+
+const samePage = (a, b) => Boolean(a && b) && a.view === b.view && (a.enemyId ?? "") === (b.enemyId ?? "") && (a.editObs ?? "") === (b.editObs ?? "") && (a.simTab ?? "") === (b.simTab ?? "");
+
+// 移る前に、今のページのスクロール位置を覚える（戻ったときにそこへ戻す）
+function rememberPageScroll() {
+  if (restoringPage || !window.history.state?.page) return;
+  window.history.replaceState({ ...window.history.state, scrollY: window.scrollY }, "", pageUrl());
+}
+
+// 移ったあとに、新しいページを履歴に足す（同じページなら足さない。最初のページは置き換える）
+function recordPage() {
+  if (restoringPage) return;
+  const page = currentPage();
+  const now = window.history.state?.page;
+  if (!firstPageRecorded || !now) {
+    firstPageRecorded = true;
+    window.history.replaceState({ ...(window.history.state ?? {}), page, scrollY: 0 }, "", pageUrl());
+    return;
+  }
+  if (samePage(now, page)) return;
+  window.history.pushState({ page, scrollY: 0 }, "", pageUrl());
+}
+
+window.addEventListener("popstate", async (event) => {
+  const page = event.state?.page;
+  if (!page) return;
+  if (imageDialog.open) imageDialog.close();
+  restoringPage = true;
+  try {
+    let view = page.view;
+    // 編成の編集は、編集中の編成がなくなっていればマイ編成へ
+    if (view === "formation-edit" && !state.formationDraft) view = "formations";
+    // 編成の編集からマイ編成へ戻るときは、「戻る」ボタンと同じように片付ける
+    if (view === "formations" && state.view === "formation-edit") {
+      state.formationDraft = null;
+      state.formationPicker = null;
+      state.formationExpandedTacticSlots = [];
+      state.activeConsultation = null;
+      state.activeConsultationId = "";
+    }
+    if (page.simTab) simulator.setTab(page.simTab);
+    // 観測記録の編集は、戻ったら終わりにする（進むで戻ってきたときは、もう一度編集を始める）
+    state.editingObservationId = null;
+    state.editDraft = null;
+    if (page.enemyId) {
+      if (state.view !== "enemies") await navigate("enemies");
+      await openEnemy(page.enemyId);
+      if (page.editObs) await startEditObservation(page.editObs);
+    } else {
+      await navigate(view);
+    }
+    if (view !== page.view) window.history.replaceState({ ...event.state, page: currentPage(), scrollY: 0 }, "", pageUrl());
+    window.scrollTo({ top: Number(event.state.scrollY) || 0, behavior: "auto" });
+  } finally {
+    restoringPage = false;
+  }
+});
+
 async function navigate(view) {
+  rememberPageScroll();
   state.view = view;
+  state.enemyDetailId = null;
   window.scrollTo({ top: 0, behavior: "auto" });
   if (view === "enemies") await renderEnemies();
   else if (view === "upload") renderUpload();
@@ -1605,6 +1679,7 @@ async function navigate(view) {
   else if (view === "usage") await renderUsage();
   else if (view === "settings") await renderSettings();
   else if (view === "masters") await renderMasters();
+  recordPage();
 }
 
 function latestGenerals(latest) {
@@ -1812,9 +1887,16 @@ async function openEnemy(enemyId) {
   showLoading("敵データを読み込み中...");
   try {
     const response = await apiRequest("get_enemy", { enemyId });
+    // 敵の詳細は「敵一覧」の中のページとして履歴に足す（戦報登録のあとに開いたときも）
+    const fresh = state.view !== "enemies" || state.enemyDetailId !== enemyId;
+    if (fresh) rememberPageScroll();
+    state.view = "enemies";
     state.currentEnemy = response.enemy;
     state.currentSeason = response.currentSeason ?? state.currentSeason;
     renderEnemyDetail();
+    state.enemyDetailId = enemyId;
+    recordPage();
+    if (fresh && !restoringPage) window.scrollTo({ top: 0, behavior: "auto" });
   } catch (error) {
     showToast(error.message, "error");
   } finally {
@@ -1872,10 +1954,24 @@ async function startEditObservation(observationId) {
     showToast("この記録を編集する権限がありません。", "error");
     return;
   }
+  rememberPageScroll();
   state.editingObservationId = observation.id;
   state.editDraft = draftFromObservation(observation, state.currentEnemy);
   await loadSuggestions();
   renderObservationEdit();
+  recordPage();
+}
+
+// 観測記録の編集を終える。履歴の今のページが編集なら、1つ戻って敵の詳細を出し直す（読み込み直しも兼ねる）
+async function leaveObservationEdit(enemyId) {
+  state.editingObservationId = null;
+  state.editDraft = null;
+  if (window.history.state?.page?.editObs) {
+    window.history.back();
+    return;
+  }
+  if (enemyId) await openEnemy(enemyId);
+  else if (state.currentEnemy) renderEnemyDetail();
 }
 
 function renderObservationEdit() {
@@ -1999,11 +2095,13 @@ async function saveEditedObservation() {
   try {
     const response = await apiRequest("update_observation", { observationId, payload });
     const enemyId = response.result?.enemyId ?? state.currentEnemy?.id;
-    state.editingObservationId = null;
-    state.editDraft = null;
     showToast("観測記録を更新しました。", "success");
-    if (enemyId) await openEnemy(enemyId);
-    else await navigate("enemies");
+    if (enemyId) await leaveObservationEdit(enemyId);
+    else {
+      state.editingObservationId = null;
+      state.editDraft = null;
+      await navigate("enemies");
+    }
   } catch (error) {
     showToast(error.message, "error");
   } finally {
@@ -8730,11 +8828,7 @@ document.addEventListener("click", async (event) => {
   if (action === "back-to-enemies") await navigate("enemies");
   if (action === "back-to-upload") renderUpload();
   if (action === "edit-observation") await startEditObservation(button.dataset.observationId);
-  if (action === "cancel-edit-observation") {
-    state.editingObservationId = null;
-    state.editDraft = null;
-    renderEnemyDetail();
-  }
+  if (action === "cancel-edit-observation") await leaveObservationEdit(null);
   if (action === "save-edited-observation") await saveEditedObservation();
 
   if (action === "select-upload") {
@@ -8834,7 +8928,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   });
 }
 
-const simulator = createSimulator({ app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast, showLoading, hideLoading, loadMyFormationData });
+const simulator = createSimulator({ app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast, showLoading, hideLoading, loadMyFormationData, beforePageChange: rememberPageScroll, onPageChange: recordPage });
 
 // 手元のテスト用（localhost のときだけ）：OCR用シートの切り出しを確認する
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
