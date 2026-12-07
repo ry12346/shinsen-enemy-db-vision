@@ -1,14 +1,15 @@
-const CACHE_NAME = "shinsen-enemy-db-v68-frontend-v21013";
+const CACHE_NAME = "shinsen-enemy-db-v68-frontend-v21014";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=2.10.13",
-  "./app.js?v=2.10.13",
-  "./sim.js?v=2.10.13",
-  "./bingxue.js?v=2.10.13",
-  "./ri/ri-core.js?v=2.10.13",
-  "./ri/ri-heroes.json?v=2.10.13",
-  "./ri/ri-templates.json?v=2.10.13",
+  "./styles.css?v=2.10.14",
+  "./app.js?v=2.10.14",
+  "./sim.js?v=2.10.14",
+  "./bingxue.js?v=2.10.14",
+  "./sim-worker.js?v=2.10.14",
+  "./ri/ri-core.js?v=2.10.14",
+  "./ri/ri-heroes.json?v=2.10.14",
+  "./ri/ri-templates.json?v=2.10.14",
   "./config.js",
   "./manifest.webmanifest",
   "./robots.txt",
@@ -41,7 +42,7 @@ self.addEventListener("fetch", (event) => {
     url.pathname.endsWith(name),
   );
   const isNavigation = event.request.mode === "navigate";
-  const isVersionedCore = url.searchParams.has("v") && ["app.js", "styles.css", "sim.js", "ri-core.js", "ri-heroes.json", "ri-templates.json"].some((name) => url.pathname.endsWith(name));
+  const isVersionedCore = url.searchParams.has("v") && ["app.js", "styles.css", "sim.js", "sim-worker.js", "ri-core.js", "ri-heroes.json", "ri-templates.json"].some((name) => url.pathname.endsWith(name));
   const isShellAsset = APP_SHELL.some((path) => path !== "./" && new URL(path, self.registration.scope).href === url.href)
     && !isCoreFile;
   const isPinnedModule = url.hostname === "cdn.jsdelivr.net" && /\/npm\/.*@\d+\.\d+\.\d+[^/]*\//.test(url.pathname);
