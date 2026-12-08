@@ -2,7 +2,7 @@
 // 画面とは別の処理で、計算部分 ri/ri-core.js の eC（まとめて戦わせる）だけを行う。
 // sim.js から { id, a, b, options } を受け取り、{ id, result } か { id, error } を返す。
 // 画面側と同じ計算部分を使うので、同じ options.seed なら画面側で計算したときと同じ結果になる。
-import * as RI from "./ri/ri-core.js?v=2.10.21";
+import * as RI from "./ri/ri-core.js?v=2.10.25";
 
 self.onmessage = (event) => {
   const { id, a, b, options } = event.data ?? {};

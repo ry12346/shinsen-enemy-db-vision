@@ -43,8 +43,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.21";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.21";
+import * as RI from "./ri/ri-core.js?v=2.10.25";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.25";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -107,7 +107,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.21", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.25", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -511,7 +511,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.21`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.25`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1160,7 +1160,15 @@ export function createSimulator(deps) {
     if (!list.length) return null;
     const runs = list.reduce((s, r) => s + r.runs, 0);
     const avg = (f) => list.reduce((s, r) => s + f(r) * r.runs, 0) / Math.max(1, runs);
-    const exchange = avg((r) => r.exchangeRatio);
+    // 損害比は、減った兵力の合計どうしの比（計算部分の eC と同じ。2.10.23 から。それまでは1戦ごとの比の平均）。
+    // Tier測定ではテンプレごとに最大兵力が違うので、塊ごとに減った兵力を出してから平均する。
+    // XS は「最大 − 残り」どうしの比なので、減った兵力を最大・残りを0として渡す（上限10、どちらも減らなければ1）
+    const exchange = RI.XS({
+      allyMaxHp: avg((r) => r.allyMaxHp - r.averageAllyHp),
+      allyHp: 0,
+      enemyMaxHp: avg((r) => r.enemyMaxHp - r.averageEnemyHp),
+      enemyHp: 0,
+    });
     const metrics = {
       victory: Math.round(avg((r) => r.metrics.victory)),
       output: Math.round(avg((r) => r.metrics.output)),
@@ -1170,21 +1178,22 @@ export function createSimulator(deps) {
       control: Math.round(avg((r) => r.metrics.control)),
       destruction: Math.round(avg((r) => r.metrics.destruction)),
       stability: Math.round(avg((r) => r.metrics.stability)),
-      exchange: Math.min(100, Math.max(0, Math.round((exchange / 2.4) * 100))),
+      // 損害比の項目は 1.5 で満点（計算部分の eC と同じ。2.10.25 から。それまでは 2.4）
+      exchange: Math.min(100, Math.max(0, Math.round((exchange / 1.5) * 100))),
     };
     const scoreValue = RI.QS(metrics);
     const skillMap = new Map();
     for (const r of list) {
       for (const s of r.skillStats ?? []) {
-        const e = skillMap.get(s.key) ?? { ...s, damage: 0, healing: 0, activations: 0, _runs: 0 };
+        const e = skillMap.get(s.key) ?? { ...s, damage: 0, healing: 0, activations: 0 };
         e.damage += s.avgDamage * r.runs;
         e.healing += s.avgHealing * r.runs;
         e.activations += s.avgActivations * r.runs;
-        e._runs += r.runs;
         skillMap.set(s.key, e);
       }
     }
-    const skillStats = [...skillMap.values()].map((e) => ({ ...e, avgDamage: e.damage / e._runs, avgHealing: e.healing / e._runs, avgActivations: e.activations / e._runs }));
+    // 1戦あたりは全部の戦闘数で割る（塊の中で一度も発動しなかった戦法は、その塊の結果に入っていないため。2.10.22 までは入っていた塊の戦闘数で割っていた）
+    const skillStats = [...skillMap.values()].map((e) => ({ ...e, avgDamage: e.damage / runs, avgHealing: e.healing / runs, avgActivations: e.activations / runs }));
     return {
       runs,
       allyWinRate: avg((r) => r.allyWinRate),
@@ -1267,6 +1276,29 @@ export function createSimulator(deps) {
       .map(([id, text]) => `<button type="button" role="tab" aria-selected="${sim.tab === id}" class="${sim.tab === id ? "active" : ""}" data-action="sim-tab" data-tab="${id}">${text}</button>`)
       .join("")}</div>`;
   }
+
+  // PCで入力欄に打ち込んだあと、そのままボタンを押すと、マウスを押した時点で入力欄の change が来る（入力欄から離れたとき）。
+  // そこで画面を描き直すと押したボタンが入れ替わり、マウスを離しても click が起きない（1回目の押下が効かない）。
+  // 値はすぐ反映し、マウスを押している間の描き直しだけを、離して click が済んでから行う。
+  // 選択欄（select）・チェックは選んだ時点で change が来るので、今までどおりすぐ描き直す。
+  // 選択欄の一覧などでマウスを離したことが届かなかったときは、ボタンを押していないマウスの動きで戻す。
+  let mouseHeld = false;
+  let heldRender = null;
+  const releaseMouse = () => {
+    mouseHeld = false;
+    if (!heldRender) return;
+    const run = heldRender;
+    heldRender = null;
+    setTimeout(run, 0);
+  };
+  document.addEventListener("mousedown", () => { mouseHeld = true; }, true);
+  document.addEventListener("mouseup", releaseMouse, true);
+  document.addEventListener("mousemove", (event) => { if (mouseHeld && !event.buttons) releaseMouse(); }, { capture: true, passive: true });
+  window.addEventListener("blur", releaseMouse);
+  const renderWhenReleased = (target, run) => {
+    if (mouseHeld && target.matches('input:not([type="checkbox"]):not([type="radio"]), textarea')) heldRender = run;
+    else run();
+  };
 
   function renderBody() {
     // ほかのページへ移ったあと（戻るボタンなど）に計算が終わっても、そのページを書き換えない
@@ -1489,7 +1521,7 @@ export function createSimulator(deps) {
       .sort((a, b) => b.avgDamage + b.avgHealing - (a.avgDamage + a.avgHealing))
       .slice(0, 12);
     return `<div class="card sim-result">
-      <div class="card-header"><div><h2>${many.runs}戦の結果 <span class="badge info">${escapeHtml(many.scoreTier)}</span> ${many.scoreValue}点</h2><small>勝利・火力・回復・制御・損害比などの9項目で採点</small></div></div>
+      <div class="card-header"><div><h2>${many.runs}戦の結果 <span class="badge info">${escapeHtml(many.scoreTier)}</span> ${many.scoreValue}点</h2><small>勝利・火力・回復・制御・損害比などの8項目で採点</small></div></div>
       <div class="sim-stats">
         <div><strong>${pct(many.allyWinRate)}</strong><span>勝利</span></div>
         <div><strong>${pct(many.drawRate)}</strong><span>引き分け</span></div>
@@ -2129,7 +2161,7 @@ export function createSimulator(deps) {
       }
       persistLand();
       // 武将・戦法を変えたら固有戦法・戦法Lv・警告を、数値は範囲内に直した値を、兵種・凸を変えたら兵種Lvの欄を出し直す
-      if (/\.(hero|skill0|skill1|level|troops|bt)$/.test(key) || key === "troopType" || key === "troopLv") rerenderLandEditor();
+      if (/\.(hero|skill0|skill1|level|troops|bt)$/.test(key) || key === "troopType" || key === "troopLv") renderWhenReleased(target, rerenderLandEditor);
       return true;
     }
     if (target.dataset.simBingxue) {
@@ -2147,9 +2179,11 @@ export function createSimulator(deps) {
     if (target.dataset.simField) {
       handleField(target);
       if (/\.(hero|skill0|skill1|level|bt|focus|speedOrder|troopType|troopLv|factionLv|clan)$/.test(target.dataset.simField)) {
-        const y = window.scrollY;
-        renderBody();
-        window.scrollTo({ top: y });
+        renderWhenReleased(target, () => {
+          const y = window.scrollY;
+          renderBody();
+          window.scrollTo({ top: y });
+        });
       }
       return true;
     }
