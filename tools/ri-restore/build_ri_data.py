@@ -430,6 +430,35 @@ FIRST_STRIKE_LOG_PATCHES = [
 ]
 CORE_PATCHES += FIRST_STRIKE_LOG_PATCHES
 
+
+# 速さ（計算の結果は変えない）。1戦の多くの時間が、毎回同じ答えになる計算のくり返しだった。
+# - ig（武将が特性を持っているか）・rg（特性の名前）：呼ぶたびに名前を normalize("NFKC") していた（1戦の時間の3割ほど）。
+#   名前ごとに、正規化した名前を覚えておく
+# - ab・yv（戦法の名前・種類・説明をつないだ文字列）・Cv（準備ターン数）・ib（発動率）・fb（発動するきっかけ）・
+#   A_（戦法の種類）：戦法のデータだけから決まる値を、行動のたびに文字列の検索で求め直していた。
+#   戦法のオブジェクトごとに、前の答えを覚えておく（WeakMap。オブジェクトでなければ今までどおり計算）
+# 同じ seed なら、500戦の結果・1戦の記録とも、変える前と同じになる（手元で確認）。PCでは1戦が1.6〜1.7倍速くなる。
+def memo_patch(name, head):
+    old = f"var {name}={head}"
+    new = (f"var {name}=e=>{{if(e===null||typeof e!=`object`)return {name}$R(e);let c={name}$C.get(e);"
+           f"return c===void 0&&!{name}$C.has(e)&&(c={name}$R(e),{name}$C.set(e,c)),c}},{name}$C=new WeakMap,{name}$R={head}")
+    return (old, new)
+
+
+SPEED_PATCHES = [
+    ("var rg=e=>(e.name_jp||e.name).normalize(`NFKC`).trim();",
+     "var rgCache=new Map,rg=e=>{let t=e.name_jp||e.name,n=rgCache.get(t);return n===void 0&&(n=t.normalize(`NFKC`).trim(),rgCache.set(t,n)),n};"),
+    ("var ig=(e,t)=>e.traits.some(e=>rg(e)===t.normalize(`NFKC`));",
+     "var igCache=new Map,ig=(e,t)=>{let n=igCache.get(t);return n===void 0&&(n=t.normalize(`NFKC`),igCache.set(t,n)),e.traits.some(e=>rg(e)===n)};"),
+    memo_patch("ab", "e=>[e.name,e.name_jp,e.type,e.category,e.category_jp,e.description_jp,e.description,e.target_jp"),
+    memo_patch("yv", "e=>[e.name,e.name_jp,e.type,e.category,e.category_jp,e.description_jp,e.description,e.target_jp"),
+    memo_patch("Cv", "e=>{if(typeof e.battle?.prepTurns==`number`)"),
+    memo_patch("ib", "e=>{if(typeof e.probability==`number`)"),
+    memo_patch("fb", "e=>{let t=S_[e.name_jp||e.name]??[]"),
+    memo_patch("A_", "e=>b_(C_(e)?.type)??b_(e.battle?.type)"),
+]
+CORE_PATCHES += SPEED_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
