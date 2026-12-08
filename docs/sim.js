@@ -45,6 +45,8 @@
 //              その間は同じ状態を付け直せない（ゲームと同じ。2.10.18 から。tools/ri-restore の CONTROL_EXPIRY_PATCHES）。
 //              1戦の結果には「○○の「威圧」効果が消失」「すでに威圧状態のため付与されない」と出る。持続ダメージ（火傷・一揆など）は今までどおり
 //              残っている状態は「〇〇状態の場合」などの戦法の条件でも、その状態と数える（2.10.35 から。STATE_CONDITION_PATCHES）
+//   引き分け  … 500戦・Tier測定の結果は、引き分けを優勢と劣勢に分けて出す（2.10.37 から）。計算部分の outcomeCounts
+//              （両軍の残った兵力の割合を比べる。tools/ri-restore の SCORE_PATCHES）を足し合わせる。割合が同じ（互角）が1%以上のときだけ、下に別に出す
 //   500戦     … 結果に Tier は出さない（相手が1編成だけなので、どの相手かで Tier の意味が変わるため。2.10.33 から）。Tier は Tier測定だけ
 //   調査用    … 管理者が500戦・1戦を動かしたときだけ、計算部分に記録を頼む（2.10.33 から。tools/ri-restore の DEBUG_PATCHES）。
 //              500戦（options.debugStats）：戦法・特性ごとの発動判定と不発・状態異常を付けた回数と防がれた理由・相手が動けなかった回数・
@@ -60,8 +62,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.36";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.36";
+import * as RI from "./ri/ri-core.js?v=2.10.37";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.37";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -125,7 +127,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.36", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.37", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -531,7 +533,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.36`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.37`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1225,6 +1227,9 @@ export function createSimulator(deps) {
       allyWinRate: avg((r) => r.allyWinRate),
       enemyWinRate: avg((r) => r.enemyWinRate),
       drawRate: avg((r) => r.drawRate),
+      outcomeCounts: list.every((r) => r.outcomeCounts)
+        ? Object.fromEntries(["win", "advantage", "draw", "disadvantage", "loss"].map((k) => [k, list.reduce((x, r) => x + (r.outcomeCounts[k] ?? 0), 0)]))
+        : null,
       averageAllyHp: avg((r) => r.averageAllyHp),
       averageEnemyHp: avg((r) => r.averageEnemyHp),
       allyMaxHp: list[0].allyMaxHp,
@@ -1581,6 +1586,29 @@ export function createSimulator(deps) {
 
   const pct = (v) => `${Math.round((v ?? 0) * 100)}%`;
 
+  // 勝敗の欄。引き分けは優勢・劣勢に分ける（outcomeCounts がない古い結果は、引き分けをまとめて出す）
+  function outcomeStatsHtml(r) {
+    const c = r.outcomeCounts;
+    const total = c ? c.win + c.advantage + c.draw + c.disadvantage + c.loss : 0;
+    const exchange = `<div><strong>${Number(r.exchangeRatio ?? 0).toFixed(2)}</strong><span>損害比</span></div>`;
+    if (!total) {
+      return `<div class="sim-stats">
+        <div><strong>${pct(r.allyWinRate)}</strong><span>勝利</span></div>
+        <div><strong>${pct(r.drawRate)}</strong><span>引き分け</span></div>
+        <div><strong>${pct(r.enemyWinRate)}</strong><span>敗北</span></div>
+        ${exchange}
+      </div>`;
+    }
+    const share = (n) => pct(n / total);
+    return `<div class="sim-stats sim-stats5">
+        <div><strong>${share(c.win)}</strong><span>勝利</span></div>
+        <div><strong>${share(c.advantage)}</strong><span>優勢引き分け</span></div>
+        <div><strong>${share(c.disadvantage)}</strong><span>劣勢引き分け</span></div>
+        <div><strong>${share(c.loss)}</strong><span>敗北</span></div>
+        ${exchange}
+      </div>${share(c.draw) !== "0%" ? `<p class="muted" style="margin:0 0 8px">互角の引き分け ${share(c.draw)}</p>` : ""}`;
+  }
+
   function manyHtml(many, labels) {
     if (!many) return "";
     const top = [...(many.skillStats ?? [])]
@@ -1588,12 +1616,7 @@ export function createSimulator(deps) {
       .slice(0, 12);
     return `<div class="card sim-result">
       <div class="card-header"><div><h2>${many.runs}戦の結果 ${many.scoreValue}点</h2><small>勝敗・戦功（撃破した兵力）・連戦（残った兵力）で採点</small></div></div>
-      <div class="sim-stats">
-        <div><strong>${pct(many.allyWinRate)}</strong><span>勝利</span></div>
-        <div><strong>${pct(many.drawRate)}</strong><span>引き分け</span></div>
-        <div><strong>${pct(many.enemyWinRate)}</strong><span>敗北</span></div>
-        <div><strong>${Number(many.exchangeRatio ?? 0).toFixed(2)}</strong><span>損害比</span></div>
-      </div>
+      ${outcomeStatsHtml(many)}
       <p class="muted" style="margin:0 0 8px">平均残兵：${labels[0]} ${Math.round(many.averageAllyHp).toLocaleString()} / ${Number(many.allyMaxHp).toLocaleString()} ・ ${labels[1]} ${Math.round(many.averageEnemyHp).toLocaleString()} / ${Number(many.enemyMaxHp).toLocaleString()}</p>
       ${top.length ? `<details><summary>戦法ごとの平均（1戦あたり）</summary><div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>戦法</th><th>発動</th><th>ダメージ</th><th>回復</th></tr></thead><tbody>${top
         .map((s) => `<tr class="${s.side === "ally" ? "sim-a" : "sim-b"}"><td>${s.side === "ally" ? labels[0] : labels[1]}</td><td>${escapeHtml(sim.rename(s.actorName))}</td><td>${escapeHtml(sim.rename(s.skillName))}</td><td>${s.avgActivations.toFixed(1)}</td><td>${Math.round(s.avgDamage).toLocaleString()}</td><td>${Math.round(s.avgHealing).toLocaleString()}</td></tr>`)
@@ -2083,12 +2106,7 @@ export function createSimulator(deps) {
       ${tier ? `<div class="card sim-result">
         <div class="card-header"><div><h2>結果 <span class="badge ${["T0", "T0.5"].includes(tier.scoreTier) ? "success" : tier.scoreTier === "T1" ? "info" : "warning"}">${escapeHtml(tier.scoreTier)}</span> ${tier.scoreValue}点</h2><small>${escapeHtml(tier.label)}・${tier.runs.toLocaleString()}戦</small></div></div>
         ${tier.submitted ? `<div class="notice success">${escapeHtml(tier.submitted)}</div>` : ""}
-        <div class="sim-stats">
-          <div><strong>${pct(tier.allyWinRate)}</strong><span>勝利</span></div>
-          <div><strong>${pct(tier.drawRate)}</strong><span>引き分け</span></div>
-          <div><strong>${pct(tier.enemyWinRate)}</strong><span>敗北</span></div>
-          <div><strong>${Number(tier.exchangeRatio).toFixed(2)}</strong><span>損害比</span></div>
-        </div>
+        ${outcomeStatsHtml(tier)}
         ${tier.skipped?.length ? `<p class="muted" style="margin:0 0 8px">同じ武将・戦法のテンプレ（${escapeHtml(tier.skipped.join("、"))}）とは戦わせていません。</p>` : ""}
         ${counterHtml(tier.rows)}
         <div class="table-scroll"><table class="sim-table"><thead><tr><th>相手</th><th>勝利</th><th>敗北</th><th>損害比</th></tr></thead><tbody>${tier.rows
