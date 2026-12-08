@@ -43,8 +43,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.20";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.20";
+import * as RI from "./ri/ri-core.js?v=2.10.21";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.21";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -107,7 +107,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.20", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.21", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -511,7 +511,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.20`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.21`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -2283,14 +2283,14 @@ export function createSimulator(deps) {
   function optResultHtml(kind) {
     const r = sim.optResults[kind];
     if (!r) return "";
-    const row = (x, rank) => `<tr><td>${rank}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.avg.toFixed(1)}点<small>${x.min === x.max ? `${x.min}点` : `${x.min}〜${x.max}点`}${x.battles < OPT_RUNS * r.rounds ? `（${x.battles.toLocaleString()}戦）` : ""}</small></td><td>${pct(x.win)}</td><td>${rank ? `<button type="button" class="secondary-button" data-action="sim-opt-apply" data-kind="${kind}" data-skill="${escapeAttr(x.name)}">この戦法にする</button>` : ""}</td></tr>`;
+    const row = (x, rank) => `<tr><td>${rank}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.avg.toFixed(1)}点<small>${x.min === x.max ? `${x.min}点` : `${x.min}〜${x.max}点`}${x.battles < OPT_RUNS * r.rounds ? `（${x.battles.toLocaleString()}戦）` : ""}</small></td><td>${pct(x.win)}</td><td>${pct(x.draw)}</td><td>${pct(x.lose)}</td><td>${rank ? `<button type="button" class="secondary-button" data-action="sim-opt-apply" data-kind="${kind}" data-skill="${escapeAttr(x.name)}">この戦法にする</button>` : ""}</td></tr>`;
     return `<div class="card sim-result sim-opt-result">
       <div class="card-header"><div><h2>戦法の最適化の結果</h2><small>${escapeHtml(r.title)}</small></div></div>
       ${r.cancelled ? `<div class="notice warning">途中で止めました。止めるまでに比べた分の結果です。</div>` : ""}
       ${r.rows.length
-        ? `<div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>戦法</th><th>平均点</th><th>勝率</th><th></th></tr></thead><tbody>${r.rows.map((x, n) => row(x, n + 1)).join("")}</tbody></table></div>`
+        ? `<div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>戦法</th><th>平均点</th><th>勝利</th><th>引分</th><th>敗北</th><th></th></tr></thead><tbody>${r.rows.map((x, n) => row(x, n + 1)).join("")}</tbody></table></div>`
         : `<p class="muted">比べられた戦法がありません。</p>`}
-      ${r.current ? `<p class="muted" style="margin:8px 0 0">今の戦法（${escapeHtml(r.current.name)}${r.current.why ? "・この編成では効きません" : ""}）：${r.current.avg.toFixed(1)}点（${r.current.min === r.current.max ? `${r.current.min}点` : `${r.current.min}〜${r.current.max}点`}）・勝率${pct(r.current.win)}</p>` : ""}
+      ${r.current ? `<p class="muted" style="margin:8px 0 0">今の戦法（${escapeHtml(r.current.name)}${r.current.why ? "・この編成では効きません" : ""}）：${r.current.avg.toFixed(1)}点（${r.current.min === r.current.max ? `${r.current.min}点` : `${r.current.min}〜${r.current.max}点`}）・勝利${pct(r.current.win)}・引き分け${pct(r.current.draw)}・敗北${pct(r.current.lose)}</p>` : ""}
       <p class="muted" style="margin:8px 0 0">${r.cancelled ? `${r.compared}個を比べたところで止めました。` : optStepsText(r)}${r.skipped.length ? `自軍のほかの戦法と同じため外した戦法：${escapeHtml(r.skipped.join("・"))}。` : ""}${r.inactive?.length ? `この編成では効かないため外した戦法：${escapeHtml(r.inactive.map((x) => `${x.name}（${x.why}）`).join("・"))}。` : ""}</p>
     </div>`;
   }
@@ -2440,6 +2440,8 @@ export function createSimulator(deps) {
         min: Math.min(...scores),
         max: Math.max(...scores),
         win: list.reduce((x, r) => x + r.allyWinRate, 0) / list.length,
+        draw: list.reduce((x, r) => x + r.drawRate, 0) / list.length,
+        lose: list.reduce((x, r) => x + r.enemyWinRate, 0) / list.length,
         rounds: list.length,
         battles: list.reduce((x, r) => x + r.runs, 0),
       };
