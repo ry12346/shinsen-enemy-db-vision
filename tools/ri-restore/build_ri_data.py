@@ -6,7 +6,8 @@ source_dir（研究所のビルド済みファイルから取り出したもの�
   ri-core.base.js   計算部分（extract.html で生成）
   ri-heroes.json    研究所の武将データ
   ri-growth.json    研究所の Lv1・成長値の表
-  ri-templates.json 研究所の組み込みテンプレ
+  ri-templates.json 標準テンプレ（テンプレ編成の記事から convert_article_templates.py で作る。いまは2026年11月のS5の記事）
+  ri-league.json    標準テンプレのリーグ戦の結果（league/league.html で作る。なければ標準テンプレをすべて出す）
 databook_data_dir  真戦データ帳の data/（heroes.json, skills.json）
 out_dir            作戦室の docs/ri/
 
@@ -17,7 +18,9 @@ out_dir            作戦室の docs/ri/
 - 研究所にない武将・戦法（PK3 など）は、データ帳の値から研究所の形式で作る。戦法は研究所の汎用処理
   （ダメージ率・回復率・持続ダメージ・制御などの項目）で動く。
 """
+import hashlib
 import json
+import math
 import re
 import sys
 import unicodedata
@@ -132,6 +135,20 @@ for d in db_heroes:
     ri_heroes.append(hero)
     added_h.append(d["name"])
 
+# 武将の兵学の候補（主兵法）を直す。元のデータ（source/ri-heroes.json）が古いもの。
+# 候補は画面の兵学の選び方だけに使い、戦闘の計算は編成に入れた兵学で行う（候補にない兵学でも効く）。
+BINGXUE_POOL_FIXES = {
+    # 元のデータは「生々流転・気勢崩し・陽動の策」。ゲーム内の表示で確かめた値（2026年12月）。
+    # S5 のテンプレ記事でも山県昌景の6編成が陣立「返り討ちの計」を使っている。
+    "山県昌景": {"陣立": ["生々流転", "勇猛果敢", "返り討ちの計"]},
+}
+for name, fix in BINGXUE_POOL_FIXES.items():
+    h = ri_hero_by.get(norm(name))
+    assert h and h.get("bingxue"), f"兵学の候補を直す武将が見つからない: {name}"
+    for direction, majors in fix.items():
+        assert direction in h["bingxue"], f"兵学の系統がない: {name} {direction}"
+        h["bingxue"][direction]["major"] = list(majors)
+
 # ------------------------------------------------------------------ 戦法
 ri_skill_by = {}
 for s in ri_skills:
@@ -226,6 +243,65 @@ for d in db_skills:
         continue
     ri_skills.append(generic_skill(d))
     added_s.append(d["name"])
+
+# 調整で変わった戦法の説明（計算部分の説明は古いまま）。戦法Lvの幅（skLvArrows）にも使う。
+# - 深慮遠謀：2026年11月の調整で 14%→28% から 15%→30%（データ帳は「30%低下（知略依存）」）
+# - 破陣乱舞：2026年10月の調整でダメージ率 254%（公式ニュース。計算部分は 251% だった）
+# - 越後二天：回復率 78%、追加のダメージ率 108%（データ帳・攻略サイトの値。公式の説明文でも追加のダメージ率は
+#   1回目と同じ値。計算部分は勇猛無比の調整前の値 116%・98% になっていた）
+# - 帰蝶の舞：偶数ターンの混乱の確率も 40%（公式の説明文で奇数ターンと同じ値。計算部分は 38% だった）
+# - 直諫敢行：被ダメージ低下 12%→24%（ゲームの事件の画面とデータ帳の値。計算部分は 13%→26% だった）
+SKILL_DESC_FIXES = [
+    ("直諫敢行", "13%→26%", "12%→24%"),
+    ("深慮遠謀", "14%→28%", "15%→30%"),
+    ("破陣乱舞", "125.5%→251%", "127%→254%"),
+    ("越後二天", "回復率58%→116%", "回復率39%→78%"),
+    ("越後二天", "ダメージ率49%→98%", "ダメージ率54%→108%"),
+    ("帰蝶の舞", "偶数ターンに19%→38%", "偶数ターンに20%→40%"),
+]
+for sname, old, new in SKILL_DESC_FIXES:
+    s = ri_skill_by.get(norm(sname))
+    assert s, f"desc fix target missing: {sname}"
+    hit = 0
+    for k in ("description", "description_jp", "brief_description_jp"):
+        if isinstance(s.get(k), str) and old in s[k]:
+            s[k] = s[k].replace(old, new)
+            hit += 1
+    assert hit, f"desc fix text not found: {sname} {old}"
+
+# 2026年11月の調整（公式ニュース「2026年11月 武将戦法のバランス調整一覧」、11月11日から）で効果そのものが
+# 変わった戦法は、説明を調整後の文に入れ替える。Lv1 の値は、調整前の説明と同じく Lv10 の半分にする。
+SKILL_DESC_REPLACE = {
+    "新生": ("戦闘中、友軍複数（2名）の与ダメージが7%→14%（統率依存）上昇\n"
+             "ターン終了時、敵軍部隊の総兵力が初めて70%を下回った場合、自身は以降、毎ターン行動時に兵力を回復（回復率35%→70%、知略依存）\n"
+             "大将技：自身の兵力回復が条件なしで発動するようになる。また、自身の兵力が敵味方を通じて最多でない場合、その回復率は統率依存に変更"),
+    "天下御免": ("通常攻撃後、対象に追加で1回の兵刃ダメージ（ダメージ率208%）を与える。命中した対象が敵軍副将の場合、"
+                 "2ターンの間相手の統率を30吸収（武勇依存）、2回重ねがけ可能。\n"
+                 "命中した対象が敵軍大将の場合、2ターン持続する混乱（攻撃と戦法の発動対象をランダムに選択）を付与、"
+                 "敵軍大将がすでに混乱状態の場合、戦闘終了までそのメイン属性を30（武勇依存、重ねがけ可能）吸収\n"
+                 "大将技：兵刃ダメージ率が248%に上昇"),
+    "武田之赤備": ("戦闘中、10%→20%の会心を獲得。毎ターン行動後、15%→30%の確率（武勇依存。このターンで会心ダメージを与えた場合、"
+                   "追加で12.5%→25%増加）で赤備え突撃を発動：敵軍単体に兵刃ダメージ（ダメージ率76%→152%）を与え、"
+                   "次のターンの通常攻撃後に対象の統率が2ターンの間、7.5%→15%低下（武勇依存）\n"
+                   "大将技：赤備え突撃の発動確率が追加で12%増加"),
+    "鬼若子": ("4ターン目まで、自軍全体は20%→40%の連撃を獲得し、統率が9→18（統率依存）増加\n"
+               "大将技：連撃の確率は戦法装備者の統率に依存するようになる"),
+    "知者楽水": ("3ターン目終了まで、自軍複数（2名）の兵刃・計略被ダメージが11%→22%低下（統率依存。さらに自軍において、"
+                 "知略が武勇を上回る武将数が、武勇が知略を上回る武将数より多い場合、兵刃被ダメージ低下効果が13%→26%に増加。"
+                 "それ以外の場合、計略被ダメージ低下効果が13%→26%に増加）、与ダメージが5%低下\n"
+                 "大将技：自軍全体が初めのターンに受けるダメージの15%→30%を分担"),
+}
+SKILL_TARGET_REPLACE = {"鬼若子": "自軍全体（3名）"}
+for sname, text in SKILL_DESC_REPLACE.items():
+    s = ri_skill_by.get(norm(sname))
+    assert s, f"desc replace target missing: {sname}"
+    for k in ("description", "description_jp", "brief_description_jp"):
+        s[k] = text
+for sname, text in SKILL_TARGET_REPLACE.items():
+    s = ri_skill_by.get(norm(sname))
+    assert s, f"target replace target missing: {sname}"
+    for k in ("target", "target_jp"):
+        s[k] = text
 
 # ------------------------------------------------------------------ 書き出し
 def as_template_literal(obj):
@@ -527,16 +603,16 @@ ARTICLE_PATCHES = [
 ]
 CORE_PATCHES += ARTICLE_PATCHES
 
-# 得点（eC の metrics・QS）と Tier の境目（ZS）：標準テンプレ105編成の総当たり（各編成 × Tier測定の相手21編成 × 80戦）で、
-# 得点と標準テンプレの Tier（Tier0〜Tier2）の順位相関が高くなるように直す（ARTICLE_PATCHES の計算で測った値）。
-# - 勝利：引き分けを一律 0.5 勝ではなく、残った兵力の割合で分ける（自軍の残り割合 ÷ (自軍 ＋ 敵の残り割合)）。
-#   8ターン引き分けが多く（全戦闘の3割あまり）、押していた引き分けと押されていた引き分けを区別するため。
-# - 瞬発（1ターンの最大与ダメージ）：重み 0.09 → 0。単独での相関が 0.08 とほぼなく、その分を安定（残兵）に移す（0.09 → 0.18）。
-# - 損害比：満点を 2.4 → 1.5 にする（2.4 に届く編成がほとんどなく、点の差がつきにくかった）。
-# - 順位相関：元の配分 0.509 → この配分 0.538（編成を復元抽出した1,000回のうち 99.7% で上がった。差の90%区間 +0.012〜+0.054）。
-# - Tier の境目：元は 86/72/58/44/30。標準テンプレの Tier と一致する数・ずれの合計が最もよい範囲
-#   （T0.5 68〜70・T1 54〜55・T1.5 39・T2 23）から、T0.5 69・T1 55・T1.5 39・T2 23 にする（一致 49/105、1段以内 96/105）。
-#   T0 は標準テンプレの最高点（78）より上の 80 にする（標準テンプレの Tier0 は3編成しかなく、点で区別できなかった）。
+# 得点（eC の metrics・QS）：戦闘の結果だけで採点する（2.10.32 から）。
+# - 勝敗 40%：勝ち1・負け0。引き分けは残った兵力の割合で分ける（自軍の残り割合 ÷ (自軍 ＋ 敵の残り割合)）。
+# - 戦功 30%：撃破した敵の兵力 ÷ 敵の最大兵力（destruction。元は敵の最大兵力の9割で満点）。
+# - 連戦 30%：自軍の残った兵力 ÷ 自軍の最大兵力（stability。元は自軍の最大兵力の8.5割で満点）。
+# 火力・瞬発・多様・回復・制御・損害比は metrics に残すが、得点には入れない
+# （2.10.31 までは勝利 0.25・火力 0.12・多様 0.07・回復 0.09・制御 0.1・撃破 0.09・安定 0.18・損害比 0.1）。
+# 損害比は戦功と連戦の両方に表れるので別に入れない。過程の項目（火力・回復・制御など）は、結果に効いた分が勝敗・戦功・連戦に出る。
+# - 引き分けの優勢・劣勢（outcomeCounts）は、両軍の残り兵力の割合の差だけで決める（元は差が5ポイント未満を「互角」にしていた）。
+# - eC は引き分けの取り分の合計（drawShare）も返す（リーグ戦で、勝敗を丸めずに足し合わせるため）。
+# Tier の境目（ZS）は、標準テンプレのリーグ戦（source/ri-league.json）から決める（下の LEAGUE）。
 SCORE_PATCHES = [
     ("var JS=(e,t)=>",
      "var riDrawShare=e=>{let t=e.allyMaxHp>0?e.allyHp/e.allyMaxHp:0,n=e.enemyMaxHp>0?e.enemyHp/e.enemyMaxHp:0;return t+n>0?t/(t+n):.5};\n"
@@ -546,12 +622,212 @@ SCORE_PATCHES = [
      "r.summary.outcome===`ally`?l+=1:r.summary.outcome===`enemy`?u+=1:(d+=1,riDS+=riDrawShare(r.summary)),Hy(c,r.summary)"),
     ("victory:JS((l+d*.5)/r,1)", "victory:JS((l+riDS)/r,1)"),
     ("exchange:JS(O,2.4)", "exchange:JS(O,1.5)"),
+    ("destruction:JS(D,x*.9),stability:JS(p/r,b*.85)", "destruction:JS(D,x),stability:JS(p/r,b)"),
+    ("return{runs:r,maxTurns:8,allyWins:l,", "return{runs:r,maxTurns:8,allyWins:l,drawShare:riDS,"),
     ("var QS=e=>Math.round(e.victory*.25+e.output*.12+e.burst*.09+e.multi*.07+e.recovery*.09+e.control*.1+e.destruction*.09+e.stability*.09+e.exchange*.1);",
-     "var QS=e=>Math.round(e.victory*.25+e.output*.12+e.multi*.07+e.recovery*.09+e.control*.1+e.destruction*.09+e.stability*.18+e.exchange*.1);"),
-    ("var ZS=e=>e>=86?`T0`:e>=72?`T0.5`:e>=58?`T1`:e>=44?`T1.5`:e>=30?`T2`:`T3`;",
-     "var ZS=e=>e>=80?`T0`:e>=69?`T0.5`:e>=55?`T1`:e>=39?`T1.5`:e>=23?`T2`:`T3`;"),
+     "var QS=e=>Math.round(e.victory*.4+e.destruction*.3+e.stability*.3);"),
+    ("return t>.05?`advantage`:t<-.05?`disadvantage`:`draw`}", "return t>0?`advantage`:t<0?`disadvantage`:`draw`}"),
 ]
 CORE_PATCHES += SCORE_PATCHES
+
+# 通常攻撃と「敵軍単体」の戦法の対象（nx）。
+# 元の計算は、狙われる側に剛猛・忍耐・威迫・先陣誘導・陽動の策がいなければ「兵力の割合が低い2人からランダム」で、
+# その時点で兵力の割合が一番高い武将は、通常攻撃も単体戦法も受けなかった（1ターン目で誰も減っていなければ、副将2は狙われない）。
+# ゲームの説明は「通常攻撃の対象に選ばれる確率が上昇する」（剛猛）などの確率の書き方で、兵力で決まるという説明はない。
+# 戦報でも、1ターン目に固有戦法で大将と副将1が減り、兵力の割合が一番高い副将2に通常攻撃が当たっていた。
+# そこで、いつも生きている全員から、剛猛などの重み（ex。なければ1）で選ぶ（重みのあるときの元の選び方と同じ）。
+TARGET_PATCHES = [
+    ("if(a.some(e=>Math.abs(e.weight-1)>1e-4)){let e=a.reduce((e,t)=>e+t.weight,0),n=t()*e;for(let e of a)if(n-=e.weight,n<=0)return e.fighter;return a[a.length-1]?.fighter??r[0]}let o=[...r].sort((e,t)=>e.hp/e.maxHp-t.hp/t.maxHp);return o[Math.floor(t()*Math.min(2,o.length))]??o[0]};",
+     "let o=a.reduce((e,t)=>e+t.weight,0),s=t()*o;for(let e of a)if(s-=e.weight,s<=0)return e.fighter;return a[a.length-1]?.fighter??r[0]};"),
+]
+CORE_PATCHES += TARGET_PATCHES
+
+# 罵詈雑言：「3ターン目まで、敵軍複数（2～3名）に挑発（毎ターン90%の確率で強制的に自身を通常攻撃の対象に固定）を付与。
+# さらに自身が受ける通常攻撃と突撃戦法のダメージが50%低下。自身が大将の場合、挑発は付与しない」。
+# 元の計算は、毎ターン「自分の行動の始め」に敵2〜3人を選び直して1ターンの挑発を付けていた。そのため
+# - 遅い武将では、1ターン目は敵が動き終わった後に付き、実際に効くのは2・4ターン目になっていた
+# - 3ターン目は2ターン目の挑発が残っていて付け直せなかった（CONTROL_EXPIRY_PATCHES）
+# - 自身が混乱していると味方に挑発を付けていた
+# - 「大将の場合」を Tv（大将、または玄謀などで大将技が有効）で判定していて、玄謀で大将技が有効になると挑発を付けなかった
+# 直し方：
+# - 準備ターンに、敵2〜3人に3ターンの挑発を付ける（大将＝role main のときだけ付けない）。
+#   付けるときの耐性・洞察の判定は1ターン目の値で行い、記録は準備ターン（turn 0）に出す。
+# - 「毎ターン90%」は、付けた時点で1〜3ターン目の当たり外れを決めておき（verbalAbuseTauntMiss）、
+#   外れたターンは rx（挑発・牽制で対象を固定）で固定しない（ふつうに対象を選ぶ）。
+# - 被ダメージ50%低下は今までどおり（1〜3ターン目）。
+VERBAL_ABUSE_PATCHES = [
+    ("case`罵詈雑言`:return e.trigger===`preparationTurn`?(e.caster.specialState.verbalAbuseReductionUntil=3,e.caster.specialState.verbalAbuseReductionPercent=50,!0):(Tv(e.caster)||e.turn<1||e.turn>3||Nv(e,t,2+Math.floor(e.rng()*2)).forEach(n=>{t.roll(e.rng,.9)&&t.addControl(e,n,`挑発`,1)}),!0);",
+     "case`罵詈雑言`:{if(e.trigger!==`preparationTurn`)return!0;if(e.caster.specialState.verbalAbuseReductionUntil=3,e.caster.specialState.verbalAbuseReductionPercent=50,e.caster.role===`main`)return!0;"
+     "let n=.9*skLvFactor(e.skill,.9,!1),r=e.logs!==$?e.logs.length:0,i={...e,turn:1};"
+     "return Nv(e,t,2+Math.floor(e.rng()*2)).forEach(a=>{t.addControl(i,a,`挑発`,3),a.controlSources.挑発?.actorId===e.caster.id&&(a.specialState.verbalAbuseTauntMiss=[!1,e.rng()>=n,e.rng()>=n,e.rng()>=n])}),"
+     "e.logs!==$&&e.logs.slice(r).forEach(a=>{a.turn=0}),!0}"),
+    ("var rx=(e,t,n)=>{let r=zb(e,n===`normal`?`挑発`:`牽制`);if(!r)return null;let i=e.controlSources[r];return i?",
+     "var rx=(e,t,n)=>{let r=zb(e,n===`normal`?`挑発`:`牽制`);if(!r)return null;let i=e.controlSources[r];"
+     "if(i?.sourceSkill===`罵詈雑言`&&e.specialState.verbalAbuseTauntMiss?.[e.specialState.bingxueCurrentTurn??0])return null;return i?"),
+]
+CORE_PATCHES += VERBAL_ABUSE_PATCHES
+
+# 相模の獅子：「2ターンの間、自軍複数（2～3名）に42.5%→85%の鉄壁（ダメージを無効化）を2回分付与。
+# 対象が鉄壁状態中の場合、代わりに敵軍単体に計略ダメージ（178%）。大将技：鉄壁の発動に失敗時、兵力を回復（回復率40%、智略依存）」。
+# 元の計算は、付けるときに1回分ずつ85%で当たり外れを決め（0〜2回分）、付いた鉄壁は必ず無効化していた。
+# 大将技の回復も、付けるときに外れた回数だけ行っていた（満タンの味方に付けると回復が無駄になる）。
+# そのため
+# - 1回目の被ダメージが無効になる確率が 1−0.15² ≒ 97.75%（ゲームは85%）
+# - 1回分・0回分しか付かないと鉄壁が早く切れ、「鉄壁状態中なら代わりに敵へ計略ダメージ」が出にくい
+# 直し方：
+# - 鉄壁はいつも2回分付ける。85%（戦法Lvで42.5%〜85%）は、ダメージを受けるたびに判定する（Dx）。
+#   外れても1回分は使い、ダメージはふつうに受ける。
+# - 大将技（付けた時点で大将技が有効か）なら、外れたダメージを受けた後に回復40%（氏康の智略）。
+# - 当たり外れと残りの回数を記録に出す（ダメージの記録の後。dx：分担の記録を出す処理の後ろに足す）。
+# 付けたときの戦法の情報（ctx）は WeakMap に置く（specialState は数値の出どころを記録する仕組みなので使わない）。
+SAGAMI_PATCHES = [
+    ("let r=0;for(let i=0;i<2;i+=1)t.roll(e.rng,.85)?r+=1:Tv(e.caster)&&t.healBySkill(e,n,40,`strategy`);r<=0||(n.specialState.ironWallCharges=(n.specialState.ironWallCharges??0)+r,n.specialState.sagamiIronWallCharges=(n.specialState.sagamiIronWallCharges??0)+r,n.specialState.sagamiIronWallUntil=e.turn+1,Q(e.logs,e,`相模の獅子: ${n.name}に鉄壁${r}回分を付与(2T)`,n))",
+     "n.specialState.ironWallCharges=(n.specialState.ironWallCharges??0)+2,n.specialState.sagamiIronWallCharges=(n.specialState.sagamiIronWallCharges??0)+2,n.specialState.sagamiIronWallUntil=e.turn+1,"
+     "riSagamiMap.set(n,{ctx:{...e},chance:.85*skLvFactor(e.skill,.85,!1),heal:Tv(e.caster),hit:0}),Q(e.logs,e,`相模の獅子: ${n.name}に鉄壁2回分を付与(2T)`,n)"),
+    ("if((t.specialState[n]??0)>0){Em(t,n,()=>{--t.specialState.ironWallCharges,--t.specialState[n]}),e=!0;break}return e||--t.specialState.ironWallCharges,{amount:0,critical:!1}}",
+     "if((t.specialState[n]??0)>0){Em(t,n,()=>{--t.specialState.ironWallCharges,--t.specialState[n]}),e=n===`sagamiIronWallCharges`?riSagamiRoll(t,r):!0;break}if(e!==2)return e||--t.specialState.ironWallCharges,{amount:0,critical:!1}}"),
+    ("var ux=(e,t,n,r,i,a)=>{",
+     "var riSagamiMap=new WeakMap;\n"
+     "var riSagamiRoll=(e,t)=>{let n=riSagamiMap.get(e),r=t()<(n?.chance??.85);return n&&(n.hit=r?1:2),r?!0:2};\n"
+     "var riSagamiAfterHit=(e,t)=>{let n=e.target,r=riSagamiMap.get(n);if(!r)return;let i={...r.ctx,turn:t,turnStat:e.turnStat??r.ctx.turnStat};"
+     "i.logs!==$&&Q(i.logs,i,`相模の獅子: ${n.name}の鉄壁で${e.hit===1?`ダメージを無効化`:`ダメージを無効化できず`}(残り${n.specialState.sagamiIronWallCharges??0}回)`,n),"
+     "e.hit===2&&r.heal&&Ab(n)&&mS(i,n,40,`strategy`)};\n"
+     "var ux=(e,t,n,r,i,a)=>{let o=riUxBase(e,t,n,r,i,a),s=riSagamiMap.get(e);return s?.hit&&(o.riSagami={target:e,hit:s.hit,turnStat:a?.turnStat},s.hit=0),o};\n"
+     "var riUxBase=(e,t,n,r,i,a)=>{"),
+    ("var dx=(e,t,n,r,i)=>{r!==$&&i.shares.forEach(",
+     "var dx=(e,t,n,r,i)=>{riDxBase(e,t,n,r,i),i.riSagami&&riSagamiAfterHit(i.riSagami,n)};\n"
+     "var riDxBase=(e,t,n,r,i)=>{r!==$&&i.shares.forEach("),
+]
+CORE_PATCHES += SAGAMI_PATCHES
+
+# 能力値で変わる効果（「〜依存」）の式。
+# 戦報の実測（2026-12）：
+# - 深慮遠謀（2026年11月の調整で基準値 28% → 30%）：知略369で 51.52%、知略303で 46.32% 低下 ≒ 30 ×（1＋（知略−100）÷375）
+# - 威風凜々（基準値 42%）：武勇362（表示。小数点以下は切り捨て）で 71.45% 低下 ＝ 42 ×（1＋262.9÷375）
+# - 気勢衝天（基準値 30%）：武勇403で 53.03% 低下 ＝ 30 ＋ 0.076 ×（403−100）
+# - 御旗楯無の被ダメージ低下（基準値 40%）：知略174で 47.30% ＝ 40 ＋ 0.0986 ×（174−100）
+# - 一領具足（基準値 12%）：武勇171で 14.01% ＝ 元の計算の 12 ＋ 0.0282 ×（武勇−100）のとおり（直さない）
+# 能力1あたりの伸び（基準値に対する割合）は戦法ごとに違う（深慮遠謀・威風凜々は 1÷375、気勢衝天は 1÷395、
+# 御旗楯無は 1÷406、一領具足は 1÷426）。元の計算の当てはめた式は、どれも実測と 0.25 ポイント以内だった。
+# 直すもの：
+# - 深慮遠謀（nh）：28＋0.0745×(知略−100) → 30 ×（1＋(知略−100)÷375）
+# - 威風凛凛（dh）：42＋0.113×(武勇−100) → 42 ×（1＋(武勇−100)÷375）（差は 0.1〜0.4 ポイント）
+# - 如水の奇策の確率（yh）：0.48 ＋（比翼連理の式 0.04×(知略−100)＋27.87）÷100 になっていて、知略100でも 76%。
+#   比翼連理の式を足しているのは誤りとみて、48% ×（1＋(知略−100)÷375）にする（知略391で 87.5% → 85.2%、知略300で 83.9% → 73.6%）。
+#   伸び（1÷375）は戦報で測れていない（確率は戦報に出ない）。深慮遠謀・威風凜々と同じとみなしている。
+# - 気勢衝天（oh）：30＋0.0768×(武勇−100) → 30＋0.076×(武勇−100)（武勇403で 53.27% → 53.03%）
+# - 御旗楯無の被ダメージ低下：40%＋0.1×(知略−100) → 40%＋0.0986×(知略−100)（知略174で 47.40% → 47.30%）
+# - 如水の「初めて戦法回復を受けた時」：元の計算は毎ターン最初の回復で判定していた（1ターンに2回まで奇策が増える）。
+#   説明どおり、戦闘で初めて回復を受けた1回だけ判定する（外れても次の回復では判定しない）。
+STAT_SCALING_PATCHES = [
+    ("var nh=e=>28+.0745*(e-100);", "var nh=e=>30*(1+(e-100)/375);"),
+    ("var yh=e=>Math.max(0,Math.min(1,.48+(.04*(e-100)+27.87)/100));", "var yh=e=>Math.max(0,Math.min(1,.48*(1+(e-100)/375)));"),
+    ("var dh=e=>42+.113*(e-100);", "var dh=e=>42*(1+(e-100)/375);"),
+    ("e.trigger===`onHealed`&&e.caster.specialState.josuiHealTurn!==e.turn&&(e.caster.specialState.josuiHealTurn=e.turn,n(`このターン初めて戦法回復を受けた時`))",
+     "e.trigger===`onHealed`&&!e.caster.specialState.josuiHealed&&(e.caster.specialState.josuiHealed=1,n(`初めての戦法回復`))"),
+    ("var oh=e=>30+.0768*(e-100);", "var oh=e=>30+.076*(e-100);"),
+    ("let e=Math.min(.8,.4+Math.max(0,Yb(t,`int`)-100)*.001);", "let e=Math.min(.8,.4+Math.max(0,Yb(t,`int`)-100)*986e-6);"),
+]
+CORE_PATCHES += STAT_SCALING_PATCHES
+
+# 会心・奇策のダメージの上乗せ。
+# 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
+# 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
+# 破竹の勢いなどの会心ダメージ（criticalDamageBonus）も、基本の150%に足す書き方（記録は「150＋上乗せ」%）なので、
+# ほかの上乗せがあっても足し算になるようにする（元の計算は (1.5＋上乗せ) × (1＋破竹÷150) の掛け算）。
+CRITICAL_DAMAGE_PATCHES = [
+    ("x=Ih(r===`physical`?[2.5*uy(t,`突貫`),b*100]:[2.5*uy(t,`奇謀`),y*100,b*100])/100,S=v?1.5+x:1;",
+     "x=(r===`physical`?2.5*uy(t,`突貫`)+b*100:2.5*uy(t,`奇謀`)+y*100+b*100)/100,S=v?1.5+x:1;"),
+    ("w=C.critical&&s===`physical`?1+Math.max(0,e.specialState.criticalDamageBonus??0)/150:1;",
+     "w=C.critical&&s===`physical`?1+Math.max(0,e.specialState.criticalDamageBonus??0)/100/C.criticalMultiplier:1;"),
+]
+CORE_PATCHES += CRITICAL_DAMAGE_PATCHES
+
+# 2026年10月・11月の調整（公式ニュース）。11月の分は計算部分に入っていなかった（10月の分は破陣乱舞のダメージ率のほかは入っていた）。
+# - 新生（織田信長）：兵力回復は大将技でなくても付く（敵軍の総兵力が初めて70%を下回った後、毎ターン行動時、回復率65%→70%）。
+#   大将技は回復を最初から付け、自身の兵力が敵味方で最多でなければ回復率を統率依存にする
+# - 天下御免（前田慶次）：ダメージ率 188%→208%（大将技 248%）。副将に命中すると 2ターンの間、統率を30吸収（2回まで重ねがけ）。
+#   吸収する値は「30（武勇依存）」なので、ほかの戦法と同じ Rm（能力100で0、1あたり +0.0923）を足す。大将の属性吸収も同じにする
+#   （元の計算は 30 のままで武勇に依存していなかった）。統率の伸び 1.28→1.66 はデータ帳の値で入っている
+# - 武田之赤備（山県昌景）：発動確率 25%→30%（武勇依存の伸びは元の式のまま、基準だけ +5%）、会心時の上乗せは 25% のまま、
+#   ダメージ率 138%→152%、統率低下 15% を武勇依存に（gv：ほかの戦法と同じ、能力1あたり 0.1%）、大将技 +10%→+12%
+# - 鬼若子（長宗我部元親）：自軍複数（2〜3名）の連撃 50% から、自軍全体の連撃 40% に。大将技は人数の確率アップから、
+#   連撃の確率を戦法装備者の統率に依存させる（gv）に変更
+# - 知者楽水：被ダメージ低下 18%→22%、増える方 24%→26%（元の式 lh・sh の能力による伸びの割合はそのまま）
+# - 破陣乱舞（酒井忠次、10月）：ダメージ率 251%→254%
+# データ帳の値に合わせるもの（説明の直し SKILL_DESC_FIXES を参照）
+# - 越後二天（柿崎景家）：回復率 116%→78%、追加のダメージ率 98%→108%
+# - 帰蝶の舞（帰蝶）：偶数ターンの混乱の確率 38%→40%
+# - 直諫敢行：被ダメージ低下 26%→24%（ゲームの事件の画面の説明とデータ帳で 12%→24%）。
+#   元の式 Bm（知略100で26、1あたり +0.0624）を 24/26 倍にする（知略による伸びの割合はそのまま。知者楽水と同じ）
+BALANCE_PATCHES = [
+    ("var Bm=e=>26+.0624*(e-100);", "var Bm=e=>24+.0576*(e-100);"),
+    ("if(e.trigger===`turnEnd`){if(!Tv(e.caster)||(e.caster.specialState.newLifeThresholdReached??0)>0)return!0;",
+     "if(e.trigger===`turnEnd`){if((e.caster.specialState.newLifeThresholdReached??0)>0)return!0;"),
+    ("return t/Math.max(1,n)<=.7&&(e.caster.specialState.newLifeThresholdReached=1,Q(e.logs,e,`新生: 敵軍総兵力が70%以下になり、以降の行動時回復を獲得`)),!0}"
+     "return e.trigger===`beforeAction`&&Tv(e.caster)&&(e.caster.specialState.newLifeThresholdReached??0)>0&&t.healBySkill(e,e.caster,65,`strategy`),!0;",
+     "return t/Math.max(1,n)<.7&&(e.caster.specialState.newLifeThresholdReached=1,Q(e.logs,e,`新生: 敵軍総兵力が70%を下回り、以降の行動時回復を獲得`)),!0}"
+     "return e.trigger===`beforeAction`&&(Tv(e.caster)||(e.caster.specialState.newLifeThresholdReached??0)>0)&&t.healBySkill(e,e.caster,70,"
+     "Tv(e.caster)&&[...e.allies,...e.enemies].some(t=>t.id!==e.caster.id&&t.hp>e.caster.hp)?`leadership`:`strategy`),!0;"),
+    ("case`天下御免`:if(!e.target||(t.dealSkillDamage(e,e.target,188,`physical`),e.target.role!==`main`))return!0;"
+     "if(!f_(e.target,`混乱`))t.addControl(e,e.target,`混乱`,2);else{let t=p_(e.target);Fm(e.target,t,-30),Fm(e.caster,t,30)}return!0;",
+     "case`天下御免`:{if(!e.target)return!0;t.dealSkillDamage(e,e.target,Tv(e.caster)?248:208,`physical`);let n=30+Rm([X(e.caster,`val`)]);"
+     "if(e.target.role!==`main`)return Ab(e.target)&&(t.addTimedModifier(e,e.target,`lea`,-n,2,2),t.addTimedModifier(e,e.caster,`lea`,n,2,2)),!0;"
+     "if(!f_(e.target,`混乱`))t.addControl(e,e.target,`混乱`,2);else{let t=p_(e.target);Fm(e.target,t,-n),Fm(e.caster,t,n)}return!0}"),
+    ("a=Math.min(1,r+i+(Jg(e.caster)?.1:0)),o=Zg(e,t,e.enemies);return o&&t.roll(e.rng,a)&&(t.recordActualActivation(e),t.dealSkillDamage(e,o,138,`physical`),"
+     "o.specialState.takedaRedLeadershipPenaltyTurn=e.turn+1,o.specialState.takedaRedLeadershipPenaltyPercent=15,",
+     "a=Math.min(1,r+.05+i+(Jg(e.caster)?.12:0)),o=Zg(e,t,e.enemies);return o&&t.roll(e.rng,a)&&(t.recordActualActivation(e),t.dealSkillDamage(e,o,152,`physical`),"
+     "o.specialState.takedaRedLeadershipPenaltyTurn=e.turn+1,o.specialState.takedaRedLeadershipPenaltyPercent=gv(15,[X(e.caster,`val`)]),"),
+    ("case`鬼若子`:{let n=18+Rm([X(e.caster,`lea`)]);return Qg(e,t,e.allies,t.roll(e.rng,Jg(e.caster)?.75:.5)?3:2).forEach(r=>{Tm(r,`comboChance`,50),",
+     "case`鬼若子`:{let n=18+Rm([X(e.caster,`lea`)]),i=Jg(e.caster)?gv(40,[X(e.caster,`lea`)]):40;return wv(e.allies).forEach(r=>{Tm(r,`comboChance`,i),"),
+    ("i=sh(r),a=lh(r),o=n>=2?i:a,s=n>=2?a:i;", "i=sh(r)*26/24,a=lh(r)*22/18,o=n>=2?i:a,s=n>=2?a:i;"),
+    ("t.dealSkillDamage(e,e.target,251,`physical`),Jg(e.caster)&&t.roll(e.rng,.35))){let n=Zg(e,t,e.enemies.filter(t=>t.id!==e.target?.id));"
+     "n&&t.dealSkillDamage(e,n,251,`physical`)}",
+     "t.dealSkillDamage(e,e.target,254,`physical`),Jg(e.caster)&&t.roll(e.rng,.35))){let n=Zg(e,t,e.enemies.filter(t=>t.id!==e.target?.id));"
+     "n&&t.dealSkillDamage(e,n,254,`physical`)}"),
+    ("n&&t.healBySkill(e,e.caster,116,`bravery`)", "n&&t.healBySkill(e,e.caster,78,`bravery`)"),
+    ("t.dealSkillDamage(e,n,98,`physical`)}return e.caster.specialState.echigoTwoHeavensActivations",
+     "t.dealSkillDamage(e,n,108,`physical`)}return e.caster.specialState.echigoTwoHeavensActivations"),
+    ("t.roll(e.rng,t_(.38,X(e.caster,`int`)))&&n.forEach(n=>t.addControl(e,n,`混乱`,1))",
+     "t.roll(e.rng,t_(.4,X(e.caster,`int`)))&&n.forEach(n=>t.addControl(e,n,`混乱`,1))"),
+]
+CORE_PATCHES += BALANCE_PATCHES
+
+# 標準テンプレの直し（stat_focus：ポイントの振り先）。
+# - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
+#   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
+# - s5-codomo-065・066（伊達晴宗・成田甲斐／福島正則・柴田勝家）：記事の条件は「武勇No.1は成田甲斐（福島正則）に調整」。
+#   柴田勝家が武勇振りだと武勇308で、成田甲斐（264）・福島正則（306）より高い。柴田勝家は統率と武勇に半分ずつ振る（武勇258）。
+TEMPLATE_FOCUS_FIXES = [
+    ("s5-codomo-001", "c62", "統率＋魅力", "魅力"),
+    ("s5-codomo-065", "c3", "武勇", "統率＋武"),
+    ("s5-codomo-066", "c3", "武勇", "統率＋武"),
+]
+for tid, cid, old, new in TEMPLATE_FOCUS_FIXES:
+    hits = [m for t in ri_templates if t["id"] == tid for m in t["members"] if m["commander_id"] == cid]
+    assert len(hits) == 1 and hits[0]["stat_focus"] == old, f"template fix target not found: {tid} {cid}"
+    hits[0]["stat_focus"] = new
+
+# 標準テンプレの行動順。計算部分は「行動順 A→B→C」（3人とも名前がある並び）だけを読み、前の武将の速度を
+# 次の武将より1だけ上になるように振る。記事の「〇〇最速」は読めないので、振り方のままだと最速にならない編成に並びを足す。
+# - s5-codomo-032：北条氏康最速（そのままだと北条綱成204・立花道雪170・北条氏康150）
+# - s5-codomo-058：吉岡妙林自軍最速（そのままだと伊達政宗117・吉岡妙林114。速度に4振れば最速）
+TEMPLATE_ORDER_FIXES = [
+    ("s5-codomo-032", "北条氏康最速", "行動順 北条氏康→北条綱成→立花道雪"),
+    ("s5-codomo-058", "吉岡妙林自軍最速", "行動順 吉岡妙林→伊達政宗→三好実休"),
+]
+for tid, must, order in TEMPLATE_ORDER_FIXES:
+    hits = [t for t in ri_templates if t["id"] == tid]
+    assert len(hits) == 1 and must in hits[0]["comment"] and "行動順" not in hits[0]["comment"], f"template order fix target not found: {tid}"
+    hits[0]["comment"] = f"{hits[0]['comment']} {order}"
+
+# 標準テンプレの兵種の名前。記事（S4・S5 とも）は騎兵を「騎馬」と書くが、計算部分の兵種（za）は「騎兵」しか読めず、
+# 騎兵の編成は兵種なし（兵種相性・兵種Lv・騎兵の兵種戦法なし）で戦っていた（2.10.31 まで。S5 では134編成のうち43編成）。
+TEMPLATE_TROOP_NAMES = {"騎馬": "騎兵"}
+for t in ri_templates:
+    t["troop_types"] = [TEMPLATE_TROOP_NAMES.get(x, x) for x in t.get("troop_types") or []]
+    unknown = [x for x in t["troop_types"] if x not in ("足軽", "弓兵", "騎兵", "鉄砲", "器械")]
+    assert not unknown, f"標準テンプレの兵種が読めない: {t['id']} {unknown}"
 
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
@@ -654,10 +930,147 @@ core = core[:fa.start()] + "var Fa=JSON.parse(`" + as_template_literal(growth) +
 header = ("// 模擬戦の計算部分（ビルド済みファイルから復元）。tools/ri-restore/build_ri_data.py で生成。\n"
           "// 能力値は真戦データ帳を正とし、計算部分のデータにない武将・戦法はデータ帳から同じ形式で追加している。\n")
 core += "export { ja as RI_SKILLS };\n"
-(out / "ri-core.js").write_text(header + core.split("\n", 1)[1], encoding="utf-8")
-(out / "ri-heroes.json").write_text(json.dumps(ri_heroes, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+core_text = header + core.split("\n", 1)[1]
+heroes_text = json.dumps(ri_heroes, ensure_ascii=False, separators=(",", ":"))
+
+# ------------------------------------------------------------ リーグ戦（標準テンプレの総当たり）で Tier を決める
+# league/league.html が、標準テンプレ（上の直しを入れたもの。league/ri-templates-all.json）の全組み合わせを
+# 1組200戦（両方の陣営で100戦ずつ）戦わせ、結果を source/ri-league.json に保存する。ここでは、その結果から
+# 1. 各編成の、相手1編成ごとの点（勝敗40%・戦功30%・連戦30%。サイトの得点 QS と同じ式。200戦をまとめて計算）を出す。
+# 2. まず全編成との平均点で順位を付け、上位 LEAGUE_TOP（Tier0・Tier0.5 の割合）の編成との平均点で付け直す。
+#    上位の顔ぶれが変わらなくなるまで繰り返す（強い編成が集まる環境での強さ。流行の予想は入れない）。
+#    相性の三すくみ（鉄砲・弓・足軽など）で、境目の数編成が入れ替わりをくり返して止まらないことがある
+#    （S5 の134編成では、上位27編成のうち8〜9編成が4回ごとに同じ顔ぶれに戻った）。そのときは、くり返しの間の上位に
+#    入った割合を相手の重みにした平均点にする（例：4回のうち2回上位に入った相手は重み0.5）。止まったときは重み1か0。
+# 3. 順位の割合で Tier を決める（上位5%まで Tier0・20%まで Tier0.5・55%まで Tier1・85%まで Tier1.5・残り Tier2）。
+# 4. Tier の境目（ZS）：サイトの Tier測定は、標準テンプレ（Tier0・Tier0.5）と同じ重みで戦わせる（自分と同じ編成は除く）。
+#    リーグ戦の点（相手の重みが上の2.のもの）とは少しずれるので、各編成をサイトの Tier測定と同じ相手で測った点
+#    （リーグ戦の結果から計算）で、リーグ戦の Tier と同じになる編成が最も多くなる境目にする（同じ数なら、その範囲の真ん中）。
+#    最下位の編成のその点より低い点は Tier3。
+# 5. サイトの標準テンプレは Tier0・Tier0.5 の編成だけにする（Tier測定の相手もこれ）。名前の頭の Tier はリーグの Tier にし、
+#    記事の Tier は article_tier に残す。league には順位と苦手（上位の編成のうち、5割以上負ける相手）を入れる。
+# リーグ戦の結果は、計算部分・武将データ・標準テンプレが同じときのもの（key）。違えば知らせる（作り直すまで前の結果を使う）。
+LEAGUE_TIERS = [("tier0", 0.05), ("tier05", 0.20), ("tier1", 0.55), ("tier15", 0.85), ("tier2", 1.0)]
+LEAGUE_TOP = 0.20
+LEAGUE_COUNTER_LOSS = 0.5
+TIER_TEXT = {"tier0": "Tier0", "tier05": "Tier0.5", "tier1": "Tier1", "tier15": "Tier1.5", "tier2": "Tier2"}
+ZS_TEXT = {"tier0": "T0", "tier05": "T0.5", "tier1": "T1", "tier15": "T1.5", "tier2": "T2"}
+
+# リーグ戦の key は、Tier の境目（ZS）を除いた計算部分・武将データ・標準テンプレから作る（境目はリーグ戦の結果で決まるため）。
+# 武将データの兵学の候補（bingxue）も除く。候補は画面で兵学を選ぶときだけ使い、戦闘はテンプレに入れた兵学で計算するため。
+templates_all_text = json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":"))
+heroes_key_text = json.dumps([{k: v for k, v in h.items() if k != "bingxue"} for h in ri_heroes], ensure_ascii=False, separators=(",", ":"))
+league_key = hashlib.sha256("\n".join([re.sub(r"^var ZS=.*$", "var ZS;", core_text, flags=re.M), heroes_key_text, templates_all_text]).encode("utf-8")).hexdigest()[:16]
+league_dir = Path(__file__).resolve().parent / "league"
+(league_dir / "ri-templates-all.json").write_text(json.dumps({"key": league_key, "templates": ri_templates}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+league_path = src / "ri-league.json"
+league_report = None
+if not league_path.exists():
+    print("リーグ戦の結果（source/ri-league.json）がないので、標準テンプレをすべて出し、Tier の境目は元のままにします。")
+else:
+    league = json.loads(league_path.read_text(encoding="utf-8"))
+    if league["key"] != league_key:
+        print(f"（注意）リーグ戦の結果は、いまと違う計算部分・武将データ・標準テンプレのものです（結果 {league['key']}・いま {league_key}）。"
+              "league/league.html で作り直してください。今回は前の結果で Tier を決めます。")
+    by_id = {t["id"]: t for t in ri_templates}
+    ids = [i for i in league["templates"] if i in by_id]
+    missing = [t["id"] for t in ri_templates if t["id"] not in league["templates"]]
+    assert not missing, f"リーグ戦の結果にない標準テンプレ: {missing}"
+    n = len(ids)
+    # pairs: [i, j, 陣営1, 陣営2]（i, j は templates の番号）。陣営1は i が自軍、陣営2は j が自軍。各陣営は
+    # [戦闘数, 自軍の勝ち, 敵軍の勝ち, 引き分けの自軍の取り分の合計, 戦功（撃破した敵の兵力の割合の平均）, 連戦（自軍の残り兵力の割合の平均）]
+    res = {}
+    for i, j, a, b in league["pairs"]:
+        ti, tj = league["templates"][i], league["templates"][j]
+        if ti not in by_id or tj not in by_id:
+            continue
+        runs = a[0] + b[0]
+        # i から見た値（b は j から見た値なので、勝ち負け・戦功と連戦を入れ替える。引き分けの取り分は両軍で1）
+        win = (a[1] + b[2]) / runs
+        loss = (a[2] + b[1]) / runs
+        draws_b = b[0] - b[1] - b[2]
+        victory = (a[1] + a[3] + b[2] + (draws_b - b[3])) / runs
+        merit = (a[4] * a[0] + (1 - b[5]) * b[0]) / runs
+        endure = (a[5] * a[0] + (1 - b[4]) * b[0]) / runs
+        res[(ti, tj)] = {"win": win, "loss": loss, "score": 100 * (0.4 * victory + 0.3 * merit + 0.3 * endure)}
+        res[(tj, ti)] = {"win": loss, "loss": win, "score": 100 * (0.4 * (1 - victory) + 0.3 * (1 - endure) + 0.3 * (1 - merit))}
+    assert len(res) == n * (n - 1), f"リーグ戦の組み合わせが足りない: {len(res)} / {n * (n - 1)}"
+
+    def scores(weight):
+        # 相手の重み付きの平均点（自分自身とは戦わない）
+        out = {}
+        for i in ids:
+            total = sum(weight[j] for j in ids if j != i)
+            out[i] = sum(res[(i, j)]["score"] * weight[j] for j in ids if j != i) / total
+        return out
+
+    k = round(n * LEAGUE_TOP)
+    history = [frozenset(ids)]
+    while True:
+        sc = scores({j: 1.0 if j in history[-1] else 0.0 for j in ids})
+        new_top = frozenset(sorted(ids, key=lambda i: -sc[i])[:k])
+        if new_top in history:
+            cycle = history[history.index(new_top):]
+            break
+        history.append(new_top)
+    rounds = len(history)
+    weight = {j: sum(1 for s in cycle if j in s) / len(cycle) for j in ids}
+    sc = scores(weight)
+    ranked = sorted(ids, key=lambda i: -sc[i])
+    cuts = [(tier, round(n * share)) for tier, share in LEAGUE_TIERS]
+    tier_of = {}
+    for rank, i in enumerate(ranked):
+        tier_of[i] = next(tier for tier, c in cuts if rank < c)
+    site_ids = [i for i in ranked if tier_of[i] in ("tier0", "tier05")]
+    measured = scores({j: 1.0 if j in site_ids else 0.0 for j in ids})
+    level = {tier: n_ for n_, (tier, _) in enumerate(LEAGUE_TIERS)}
+    thresholds = []
+    for b, (tier, _) in enumerate(LEAGUE_TIERS[:-1]):
+        # 境目 b：Tier が b 以上（上）の編成は t 点以上、b より下の編成は t 点未満になってほしい
+        top_v = math.ceil(max(measured.values()))
+        errors = {t: sum(1 for i in ids if (level[tier_of[i]] <= b) != (round(measured[i]) >= t)) for t in range(0, top_v + 2)}
+        best = min(errors.values())
+        ts = [t for t, e in errors.items() if e == best]
+        if thresholds:
+            ts = [t for t in ts if t < thresholds[-1][1]] or [thresholds[-1][1] - 1]
+        thresholds.append((ZS_TEXT[tier], ts[len(ts) // 2]))
+    thresholds.append(("T2", min(math.floor(min(measured.values())), thresholds[-1][1] - 1)))
+    zs_of = lambda v: next((name for name, t in thresholds if v >= t), "T3")
+    agree = sum(1 for i in ids if zs_of(round(measured[i])) == ZS_TEXT[tier_of[i]])
+    zs = "var ZS=e=>" + "".join(f"e>={v}?`{name}`:" for name, v in thresholds) + "`T3`;"
+    assert len(re.findall(r"^var ZS=.*$", core_text, flags=re.M)) == 1
+    core_text = re.sub(r"^var ZS=.*$", zs, core_text, flags=re.M)
+
+    site = []
+    for rank, i in enumerate(ranked):
+        if tier_of[i] not in ("tier0", "tier05"):
+            continue
+        t = dict(by_id[i])
+        t["article_tier"] = t["tier"]
+        t["tier"] = tier_of[i]
+        t["name"] = re.sub(r"^Tier[0-9.]+ ", TIER_TEXT[tier_of[i]] + " ", t["name"])
+        counters = sorted((j for j in ranked if tier_of[j] in ("tier0", "tier05") and j != i and res[(i, j)]["loss"] >= LEAGUE_COUNTER_LOSS),
+                          key=lambda j: -res[(i, j)]["loss"])
+        t["league"] = {"rank": rank + 1, "of": n, "counters": counters}
+        site.append(t)
+    ri_templates = site
+    league_report = {
+        "templates": n, "top": k, "rounds": rounds, "cycle": len(cycle),
+        "partial": {j: weight[j] for j in ranked if 0 < weight[j] < 1},
+        "thresholds": dict(thresholds), "measuredSameTier": agree,
+        "tiers": {TIER_TEXT[tier]: sum(1 for i in ids if tier_of[i] == tier) for tier, _ in LEAGUE_TIERS},
+    }
+    print(json.dumps({"league": league_report}, ensure_ascii=False))
+    for rank, i in enumerate(ranked):
+        t = by_id[i]
+        print(f"{rank + 1:3d} {TIER_TEXT[tier_of[i]]:7s} {sc[i]:5.1f} 測定{measured[i]:5.1f} {zs_of(round(measured[i])):4s} 記事{TIER_TEXT.get(t['tier'], t['tier']):7s} {i} {re.sub(r'^Tier[0-9.]+ ', '', t['name'])}")
+
+(out / "ri-core.js").write_text(core_text, encoding="utf-8")
+(out / "ri-heroes.json").write_text(heroes_text, encoding="utf-8")
 (out / "ri-templates.json").write_text(json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 report = {
+    "league": league_report,
     "heroes": {"ri": len(ri_heroes) - len(added_h), "matched": matched_h, "added": added_h},
     "skills": {"ri": len(ri_skills) - len(added_s), "matched": matched_s, "added": added_s},
     "databookHeroesWithoutStats": [d["name"] for d in db_heroes if not d.get("stats") and not ri_hero_by.get(norm(d["name"]))],

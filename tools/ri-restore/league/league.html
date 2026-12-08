@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<title>標準テンプレのリーグ戦</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; max-width: 760px; line-height: 1.6; }
+  button { font-size: 16px; padding: 6px 20px; }
+</style>
+</head>
+<body>
+<h1>標準テンプレのリーグ戦</h1>
+<p>標準テンプレのすべての組み合わせを、1組200戦（両方の陣営で100戦ずつ）戦わせます。使い方は tools/ri-restore/README.md の「リーグ戦で Tier を決める」にあります。</p>
+<p id="info">読み込み中...</p>
+<p><button id="start" type="button" disabled>始める</button></p>
+<p id="status"></p>
+<p id="save"></p>
+<script type="module" src="./league.js"></script>
+</body>
+</html>
