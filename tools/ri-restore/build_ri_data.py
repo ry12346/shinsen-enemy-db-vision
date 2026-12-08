@@ -135,6 +135,20 @@ for d in db_heroes:
     ri_heroes.append(hero)
     added_h.append(d["name"])
 
+# 武将の兵学の候補（主兵法）を直す。元のデータ（source/ri-heroes.json）が古いもの。
+# 候補は画面の兵学の選び方だけに使い、戦闘の計算は編成に入れた兵学で行う（候補にない兵学でも効く）。
+BINGXUE_POOL_FIXES = {
+    # 元のデータは「生々流転・気勢崩し・陽動の策」。ゲーム内の表示で確かめた値（2026年12月）。
+    # S5 のテンプレ記事でも山県昌景の6編成が陣立「返り討ちの計」を使っている。
+    "山県昌景": {"陣立": ["生々流転", "勇猛果敢", "返り討ちの計"]},
+}
+for name, fix in BINGXUE_POOL_FIXES.items():
+    h = ri_hero_by.get(norm(name))
+    assert h and h.get("bingxue"), f"兵学の候補を直す武将が見つからない: {name}"
+    for direction, majors in fix.items():
+        assert direction in h["bingxue"], f"兵学の系統がない: {name} {direction}"
+        h["bingxue"][direction]["major"] = list(majors)
+
 # ------------------------------------------------------------------ 戦法
 ri_skill_by = {}
 for s in ri_skills:
@@ -942,9 +956,11 @@ LEAGUE_COUNTER_LOSS = 0.5
 TIER_TEXT = {"tier0": "Tier0", "tier05": "Tier0.5", "tier1": "Tier1", "tier15": "Tier1.5", "tier2": "Tier2"}
 ZS_TEXT = {"tier0": "T0", "tier05": "T0.5", "tier1": "T1", "tier15": "T1.5", "tier2": "T2"}
 
-# リーグ戦の key は、Tier の境目（ZS）を除いた計算部分・武将データ・標準テンプレから作る（境目はリーグ戦の結果で決まるため）
+# リーグ戦の key は、Tier の境目（ZS）を除いた計算部分・武将データ・標準テンプレから作る（境目はリーグ戦の結果で決まるため）。
+# 武将データの兵学の候補（bingxue）も除く。候補は画面で兵学を選ぶときだけ使い、戦闘はテンプレに入れた兵学で計算するため。
 templates_all_text = json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":"))
-league_key = hashlib.sha256("\n".join([re.sub(r"^var ZS=.*$", "var ZS;", core_text, flags=re.M), heroes_text, templates_all_text]).encode("utf-8")).hexdigest()[:16]
+heroes_key_text = json.dumps([{k: v for k, v in h.items() if k != "bingxue"} for h in ri_heroes], ensure_ascii=False, separators=(",", ":"))
+league_key = hashlib.sha256("\n".join([re.sub(r"^var ZS=.*$", "var ZS;", core_text, flags=re.M), heroes_key_text, templates_all_text]).encode("utf-8")).hexdigest()[:16]
 league_dir = Path(__file__).resolve().parent / "league"
 (league_dir / "ri-templates-all.json").write_text(json.dumps({"key": league_key, "templates": ri_templates}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
