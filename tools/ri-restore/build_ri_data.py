@@ -988,23 +988,24 @@ DENKOU_PATCHES = [
 ]
 
 # 疾風迅雷（2.10.35）
-# - 発動の数（戦法ごとの平均・1戦の表の「発動」）：元の計算は、行動のたびに「発動」と数えていた（指揮・発動率100%）。
-#   実際は中で武勇で決まる確率（xh。武勇406で84%）を判定していて、外れても数えていた。大将技の追加発動は数えていなかった。
-#   ゲームは、当たった発動と大将技の追加発動を1回ずつ数える（ゲームでは誾千代が大将で8ターン中7〜9回）。
-#   自分で数える戦法（E_）に入れ、当たったとき・追加発動のときに数える。
-# - 大将技の追加発動の確率：元の計算は 16% ＋（武勇 − 100）× 0.1%（hv。武勇406で47%）。上の条件の直しの後だと
-#   8ターンで約9.8回になり、ゲームの7〜9回より多い。深慮遠謀などで戦報から確かめた伸び方（基準値 ×（1 ＋（武勇 − 100）÷ 375）。
-#   STAT_SCALING_PATCHES）にする（武勇406で29%）。
+# - 発動の数（戦法ごとの平均・1戦の表の「発動」）：ゲームの戦報では、誾千代の行動の始め（準備期間）に「疾風迅雷-予備」が
+#   確率（武勇で決まる。元の計算の xh。武勇406で84%）を判定し、当たれば「効果を発動」、外れれば「確率により不発」と出る。
+#   ゲームの発動の数は、この判定の回数（発動＋不発）で、大将技の追加発動は数えない
+#   （6ターンで決着した戦闘：1・3〜6ターン目に発動、2ターン目に不発、追加発動3回 → ゲームの表示は6回）。
+#   元の計算と同じ数え方（行動のたびに1回。指揮・発動率100%）なので、数え方は変えない（2.10.35 で変えたのを戻した）。
+#   外れたときは、ログに「疾風迅雷: 不発（確率）」を出す（能動戦法の不発と同じ形）。
+#   ※ゲームでは、行動したのに「疾風迅雷-予備」の判定が出ないターンもある（8ターンの戦闘で6回など）。理由がわからないので、まだ入れていない。
+# - 大将技の追加発動の確率：元の計算は 16% ＋（武勇 − 100）× 0.1%（hv。武勇406で47%）。深慮遠謀などで戦報から確かめた伸び方
+#   （基準値 ×（1 ＋（武勇 − 100）÷ 375）。STAT_SCALING_PATCHES）にする（武勇406で29%）。この戦法の伸び方は戦報で確かめていない。
 # - 大将技の追加発動の回数（2.10.36）：説明は「対象がすでに麻痺状態の場合、16%の確率で、追加で敵軍単体にこの戦法を1回発動（重複発動不可）」。
 #   元の計算は、1回の発動で追加は1回まで（2人のどちらかで当たれば終わり）で、2人を攻撃し終わってから追加していた。
 #   ゲームの戦報では、対象ごとに判定して、当たればその場で追加が出る（1ターンに 徳川家康 → 追加で徳川家康 → 本多正信 → 追加で本多忠勝 の4回）。
 #   対象ごとに判定し、その対象のすぐあとに追加する。追加の攻撃からは、さらに追加しない（重複発動不可）。
 SHIPPU_PATCHES = [
-    ("var E_=new Set([`梅雪縦横`,", "var E_=new Set([`疾風迅雷`,`梅雪縦横`,"),
     ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;let r=n=>{",
-     "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;t.recordActualActivation(e);let r=n=>{"),
+     "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return Q(e.logs,e,`疾風迅雷: 不発（${TS(n)}）`),!0;let r=n=>{"),
     ("return r},i=!1;if(t.aliveRandom(e.enemies,e.rng,e).slice(0,Math.round(t.varNumber(e.skill,`target_count`,2))).forEach(n=>{let a=r(n);Tv(e.caster)&&a&&!i&&t.roll(e.rng,hv(t.varNumber(e.skill,`extra_trigger_chance`,.16),[t.statOf(e.caster,`val`)]))&&(i=!0)}),i){let n=t.aliveRandom(e.enemies,e.rng,e)[0];n&&(Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))}return!0}case`表裏比興`:",
-     "return r};t.aliveRandom(e.enemies,e.rng,e).slice(0,Math.round(t.varNumber(e.skill,`target_count`,2))).forEach(n=>{if(n.hp<=0)return;let a=r(n);if(Tv(e.caster)&&a&&t.roll(e.rng,Math.min(1,t.varNumber(e.skill,`extra_trigger_chance`,.16)*(1+Math.max(0,t.statOf(e.caster,`val`)-100)/375)))){let n=t.aliveRandom(e.enemies,e.rng,e)[0];n&&(t.recordActualActivation(e),Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))}});return!0}case`表裏比興`:"),
+     "return r};t.aliveRandom(e.enemies,e.rng,e).slice(0,Math.round(t.varNumber(e.skill,`target_count`,2))).forEach(n=>{if(n.hp<=0)return;let a=r(n);if(Tv(e.caster)&&a&&t.roll(e.rng,Math.min(1,t.varNumber(e.skill,`extra_trigger_chance`,.16)*(1+Math.max(0,t.statOf(e.caster,`val`)-100)/375)))){let n=t.aliveRandom(e.enemies,e.rng,e)[0];n&&(Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))}});return!0}case`表裏比興`:"),
 ]
 for old, new in STATE_CONDITION_PATCHES + DENKOU_PATCHES + SHIPPU_PATCHES:
     assert core.count(old) == 1, f"patch target not found: {old}"
@@ -1079,8 +1080,8 @@ DEBUG_PATCHES = [
     ("if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),",
      "if(riInState(n,`麻痺`)){riDbgStatus(e.caster,Fx(e.skill),`麻痺`,`すでに`),Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),"),
     # 疾風迅雷は、外の判定（発動率100%）のあとに中で武勇の確率を判定する。発動率の列は中の判定の値にする
-    ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;",
-     "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=n-1);if(!t.roll(e.rng,n))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),!0;"),
+    ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return Q(",
+     "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=n-1);if(!t.roll(e.rng,n))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),Q("),
     ("var qS=(e,t,n)=>{let r=Qy(", DEBUG_HELPERS + "var qS=(e,t,n)=>{riDbgDetail=n.debugDetail&&n.collectLogs!==!1?[]:null;let r=Qy("),
     ("u=n.collectLogs!==!1,d=u?[]:$,", "u=n.collectLogs!==!1,d=u?riDbgLogs():$,"),
     ("var eC=(e,t,n)=>{let r=Math.max(1,", "var eC=(e,t,n)=>{riDbg=n.debugStats?{rows:{},heroes:{}}:null;let r=Math.max(1,"),
