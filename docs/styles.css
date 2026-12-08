@@ -5320,6 +5320,7 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-opt > * + * { margin-top: 10px; }
 .sim-opt-pick summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 .sim-opt-bulk { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
+.sim-opt-unowned { margin: 4px 0 0; }
 .sim-opt-group { margin-top: 8px; }
 .sim-opt-group > strong { display: block; font-size: .85rem; margin-bottom: 4px; }
 .sim-opt-list { display: grid; gap: 4px 12px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
