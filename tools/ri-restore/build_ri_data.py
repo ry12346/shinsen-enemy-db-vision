@@ -995,8 +995,9 @@ DENKOU_PATCHES = [
 #   元の計算と同じ数え方（行動のたびに1回。指揮・発動率100%）なので、数え方は変えない（2.10.35 で変えたのを戻した）。
 #   外れたときは、ログに「疾風迅雷: 不発（確率）」を出す（能動戦法の不発と同じ形）。
 #   ※ゲームでは、行動したのに「疾風迅雷-予備」の判定が出ないターンもある（8ターンの戦闘で6回など）。理由がわからないので、まだ入れていない。
-# - 大将技の追加発動の確率：元の計算は 16% ＋（武勇 − 100）× 0.1%（hv。武勇406で47%）。深慮遠謀などで戦報から確かめた伸び方
-#   （基準値 ×（1 ＋（武勇 − 100）÷ 375）。STAT_SCALING_PATCHES）にする（武勇406で29%）。この戦法の伸び方は戦報で確かめていない。
+# - 大将技の追加発動の確率：元の計算のまま 16% ＋（武勇 − 100）× 0.1%（hv。武勇406で47%）。
+#   2.10.35 で「8ターンで7〜9回」に合わせて 16% ×（1 ＋（武勇 − 100）÷ 375）（武勇406で29%）にしたが、
+#   その回数はゲームの数え方を取り違えていた（上）ので、2.10.36 で元に戻した。
 # - 大将技の追加発動の回数（2.10.36）：説明は「対象がすでに麻痺状態の場合、16%の確率で、追加で敵軍単体にこの戦法を1回発動（重複発動不可）」。
 #   元の計算は、1回の発動で追加は1回まで（2人のどちらかで当たれば終わり）で、2人を攻撃し終わってから追加していた。
 #   ゲームの戦報では、対象ごとに判定して、当たればその場で追加が出る（1ターンに 徳川家康 → 追加で徳川家康 → 本多正信 → 追加で本多忠勝 の4回）。
@@ -1005,7 +1006,7 @@ SHIPPU_PATCHES = [
     ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;let r=n=>{",
      "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return Q(e.logs,e,`疾風迅雷: 不発（${TS(n)}）`),!0;let r=n=>{"),
     ("return r},i=!1;if(t.aliveRandom(e.enemies,e.rng,e).slice(0,Math.round(t.varNumber(e.skill,`target_count`,2))).forEach(n=>{let a=r(n);Tv(e.caster)&&a&&!i&&t.roll(e.rng,hv(t.varNumber(e.skill,`extra_trigger_chance`,.16),[t.statOf(e.caster,`val`)]))&&(i=!0)}),i){let n=t.aliveRandom(e.enemies,e.rng,e)[0];n&&(Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))}return!0}case`表裏比興`:",
-     "return r};t.aliveRandom(e.enemies,e.rng,e).slice(0,Math.round(t.varNumber(e.skill,`target_count`,2))).forEach(n=>{if(n.hp<=0)return;let a=r(n);if(Tv(e.caster)&&a&&t.roll(e.rng,Math.min(1,t.varNumber(e.skill,`extra_trigger_chance`,.16)*(1+Math.max(0,t.statOf(e.caster,`val`)-100)/375)))){let n=t.aliveRandom(e.enemies,e.rng,e)[0];n&&(Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))}});return!0}case`表裏比興`:"),
+     "return r};t.aliveRandom(e.enemies,e.rng,e).slice(0,Math.round(t.varNumber(e.skill,`target_count`,2))).forEach(n=>{if(n.hp<=0)return;let a=r(n);if(Tv(e.caster)&&a&&t.roll(e.rng,hv(t.varNumber(e.skill,`extra_trigger_chance`,.16),[t.statOf(e.caster,`val`)]))){let n=t.aliveRandom(e.enemies,e.rng,e)[0];n&&(Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))}});return!0}case`表裏比興`:"),
 ]
 for old, new in STATE_CONDITION_PATCHES + DENKOU_PATCHES + SHIPPU_PATCHES:
     assert core.count(old) == 1, f"patch target not found: {old}"
