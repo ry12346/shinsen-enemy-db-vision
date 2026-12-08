@@ -472,6 +472,61 @@ EXCHANGE_PATCHES = [
 ]
 CORE_PATCHES += EXCHANGE_PATCHES
 
+# ダメージ・兵損・回復：sanguo-zhi.com の検証記事（ダメージ計算・兵損の2本）に合わせる。
+# - ダメージの乱数：元の計算は ±10%（0.9〜1.1）だった。記事の実測は ±4%（0.96〜1.04）。
+# - 即死（ダメージのうち、すぐ戦死になる割合）：元の計算は 10%（不死身・無傷の誇りは 8%）。記事の実測は 10.4%。
+#   不死身・無傷の誇りは「兵力損害が低下する」とだけあり値が分からないので、元の計算と同じ 2割減（8.32%）にする。
+# - 負傷兵の戦死：元の計算は、毎ターン開始時に負傷兵の 10% が戦死だった。
+#   記事では、負傷してから最初のターン開始時が約 10.4%、それより前の負傷兵は約 15% ずつ戦死する
+#   （8ターン引き分け・回復なしで、1ターン目の負傷兵が約 1/3 残る・全体の戦死が約 2/3）。
+#   そこで負傷兵を「このターンに負傷した分」（specialState.freshWounded）と「それより前の分」に分け、
+#   ターン開始時に前者は 10.4%、後者は 14.7% を戦死にする（0.896×0.853^6＝0.345、0.896×0.853^3＝0.556 で記事の値に合う）。
+#   回復・復活で負傷兵が減るときは、両方を同じ割合で減らす（記事に書かれていないので、ここは仮の決め方）。
+#   戦闘終了時の負傷兵の戦死（負け約29%・引き分け約42%）は、戦死の数だけに効き、残兵・勝敗には効かないので入れない。
+# - 回復量：元の計算は「能力 × 2.64 × 回復率 × 乱数(0.92〜1.08)」（最低20）だった。
+#   記事では乱数がなく、「回復率 × (1.02 × 能力 ＋ H(回復する側の兵力))」。H(n) は兵力 1,900 以下で 0.1n、
+#   それより上で 144.4×ln(n) − 899（5,000 より上は記事でも未確認）。
+#   検証点（非常の器 66%・知略229・兵力 261/1,000/2,000/3,500/5,000 → 173/222/289/342/376）に対し、171/220/285/339/373 になる。
+#   説明に「〜依存」がない回復（休養・按甲休兵・魚目混珠）は能力の項を入れない（回復率 × H だけ）。
+#   凸（fx）・仁愛／恩顧（wy）・被回復効果の増減は、今までどおり掛ける。
+# - 休養の回復（非常の器・懐柔・休養・按甲休兵・鉄砲僧兵・一心一徳の休養）：記事では、付与した時点の能力・兵力で
+#   回復量が決まる。準備ターンの後に、各武将の能力・兵力を覚えておき（specialState.restSnap）、これらの戦法の回復に使う。
+#   一心一徳の休養は、付与したときの能力・兵力を覚えておく（restHealSnap）。
+# - 能力差のダメージの係数がLvで変わる点（記事：Lv20 で約0.9、Lv50 で約1.44）は、式が出ていないので変えない。
+ARTICLE_PATCHES = [
+    ("v=.9+r()*.2,y=[]", "v=.96+r()*.08,y=[]"),
+    ("var cg=e=>ig(e,`不死身`)||ig(e,`無傷の誇り`)?.08:.1;",
+     "var cg=e=>ig(e,`不死身`)||ig(e,`無傷の誇り`)?.0832:.104;"),
+    ("var mx=new WeakMap;",
+     "var riTroopTerm=e=>e<=1900?Math.max(0,e)*.1:144.4*Math.log(e)-899;\n"
+     "var riRestFixed=new Set([`非常の器`,`懐柔`,`休養`,`按甲休兵`,`鉄砲僧兵`]);\n"
+     "var riStatFree=new Set([`休養`,`按甲休兵`,`魚目混珠`]);\n"
+     "var riCutWounded=(e,t)=>{let n=e.wounded,r=Math.max(0,n-t);e.specialState.freshWounded=n>0?Math.round((e.specialState.freshWounded??0)*r/n):0,e.wounded=r};\n"
+     "var mx=new WeakMap;"),
+    ("var Ox=(e,t,n)=>{let r=Sx(t),i=t.battle_type===`leadership`?Yb(e,`lea`):t.battle_type===`bravery`?Yb(e,`val`):Yb(e,`int`),a=.92+n()*.16;return Math.max(20,i*2.64*(r/100)*a)};",
+     "var Ox=(e,t,n)=>{let r=Sx(t),i=t.id===`unique-rest-heal`,a=i?``:Fx(t),o=i?t.restSnap:riRestFixed.has(a)?e.specialState.restSnap:null,"
+     "s=t.battle_type===`leadership`?`lea`:t.battle_type===`bravery`?`val`:`int`,c=riStatFree.has(a)?0:1.02*(o?o[s]:Yb(e,s));"
+     "return Math.max(0,(c+riTroopTerm(o?o.hp:e.hp))*(r/100))};"),
+    ("if(e.wounded+=c,e.dead+=s,",
+     "if(e.wounded+=c,e.specialState.freshWounded=(e.specialState.freshWounded??0)+c,e.dead+=s,"),
+    ("if(e.hp=Math.min(e.maxHp,r),e.wounded=Math.max(0,e.wounded-r),e.hp>0){",
+     "if(e.hp=Math.min(e.maxHp,r),riCutWounded(e,r),e.hp>0){"),
+    ("return t.hp+=i,t.wounded=Math.max(0,t.wounded-i),i>0&&mx.get(t)?.(i),i};",
+     "return t.hp+=i,riCutWounded(t,i),i>0&&mx.get(t)?.(i),i};"),
+    ("let r=Math.min(e.wounded,Math.floor(e.wounded*.1));if(r<=0)return;",
+     "let f=Math.min(e.wounded,e.specialState.freshWounded??0),r=Math.min(e.wounded,Math.floor(f*.104+(e.wounded-f)*.147));"
+     "if(e.specialState.freshWounded=0,r<=0)return;"),
+    ("r.specialState.restHealSourceRole=Yg(e.caster)",
+     "r.specialState.restHealSourceRole=Yg(e.caster),"
+     "r.specialState.restHealSnap={int:t.statOf(e.caster,`int`),lea:t.statOf(e.caster,`lea`),val:t.statOf(e.caster,`val`),hp:e.caster.hp}"),
+    ("battle_type:`strategy`},l=n.hp,u=n.wounded,p=hx(a,n,kx(a,n,o,r))",
+     "battle_type:`strategy`,restSnap:n.specialState.restHealSnap},l=n.hp,u=n.wounded,p=hx(a,n,kx(a,n,o,r))"),
+    ("[...a,...o].forEach(e=>{Xx(e.side===`ally`?a:o)&&(e.specialState.dragonCavalryPreparationValor=",
+     "[...a,...o].forEach(e=>{e.specialState.restSnap={int:Yb(e,`int`),lea:Yb(e,`lea`),val:Yb(e,`val`),hp:e.hp},"
+     "Xx(e.side===`ally`?a:o)&&(e.specialState.dragonCavalryPreparationValor="),
+]
+CORE_PATCHES += ARTICLE_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
