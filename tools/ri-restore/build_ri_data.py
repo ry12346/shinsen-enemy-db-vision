@@ -459,6 +459,19 @@ SPEED_PATCHES = [
 ]
 CORE_PATCHES += SPEED_PATCHES
 
+# 損害比（eC の exchangeRatio）：元の計算は、1戦ごとの「敵の減った兵力 ÷ 自軍の減った兵力」（XS。上限10）の平均だった。
+# 比の平均は、損害で勝った戦闘（1〜10）が負けた戦闘（0〜1）より大きく効くので、平均残兵で自軍のほうが多く減っていても
+# 1を超えることがあった（例：平均残兵 自軍 17,688・敵 21,202／各30,000 で 1.08。減った兵力の合計どうしなら 0.71）。
+# 一般的な損害比（交換比・キルレシオ）と同じく、減った兵力の合計どうしの比にする（平均残兵と同じ向きになる）。
+# 最大兵力は戦闘ごとに同じなので、平均残兵から XS で求める（どちらも減らなければ1、自軍だけ減らなければ10）。
+# 得点の損害比の項目（JS(O,2.4)）もこの値で計算する。作戦室で戦闘をまとめ直すとき（sim.js の mergeResults）にも使うので、XS も出す。
+EXCHANGE_PATCHES = [
+    ("m+=r.summary.enemyHp,y+=XS(r.summary),b=r.summary.allyMaxHp", "m+=r.summary.enemyHp,b=r.summary.allyMaxHp"),
+    ("D=Math.max(0,x-m/r),O=y/r,k=", "D=Math.max(0,x-m/r),O=XS({allyMaxHp:b,allyHp:p/r,enemyMaxHp:x,enemyHp:m/r}),k="),
+    ("export { qS, eC, ", "export { qS, eC, XS, "),
+]
+CORE_PATCHES += EXCHANGE_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
