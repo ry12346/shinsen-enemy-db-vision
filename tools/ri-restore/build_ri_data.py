@@ -553,6 +553,54 @@ SCORE_PATCHES = [
 ]
 CORE_PATCHES += SCORE_PATCHES
 
+# 通常攻撃と「敵軍単体」の戦法の対象（nx）。
+# 元の計算は、狙われる側に剛猛・忍耐・威迫・先陣誘導・陽動の策がいなければ「兵力の割合が低い2人からランダム」で、
+# その時点で兵力の割合が一番高い武将は、通常攻撃も単体戦法も受けなかった（1ターン目で誰も減っていなければ、副将2は狙われない）。
+# ゲームの説明は「通常攻撃の対象に選ばれる確率が上昇する」（剛猛）などの確率の書き方で、兵力で決まるという説明はない。
+# 戦報でも、1ターン目に固有戦法で大将と副将1が減り、兵力の割合が一番高い副将2に通常攻撃が当たっていた。
+# そこで、いつも生きている全員から、剛猛などの重み（ex。なければ1）で選ぶ（重みのあるときの元の選び方と同じ）。
+TARGET_PATCHES = [
+    ("if(a.some(e=>Math.abs(e.weight-1)>1e-4)){let e=a.reduce((e,t)=>e+t.weight,0),n=t()*e;for(let e of a)if(n-=e.weight,n<=0)return e.fighter;return a[a.length-1]?.fighter??r[0]}let o=[...r].sort((e,t)=>e.hp/e.maxHp-t.hp/t.maxHp);return o[Math.floor(t()*Math.min(2,o.length))]??o[0]};",
+     "let o=a.reduce((e,t)=>e+t.weight,0),s=t()*o;for(let e of a)if(s-=e.weight,s<=0)return e.fighter;return a[a.length-1]?.fighter??r[0]};"),
+]
+CORE_PATCHES += TARGET_PATCHES
+
+# 罵詈雑言：「3ターン目まで、敵軍複数（2～3名）に挑発（毎ターン90%の確率で強制的に自身を通常攻撃の対象に固定）を付与。
+# さらに自身が受ける通常攻撃と突撃戦法のダメージが50%低下。自身が大将の場合、挑発は付与しない」。
+# 元の計算は、毎ターン「自分の行動の始め」に敵2〜3人を選び直して1ターンの挑発を付けていた。そのため
+# - 遅い武将では、1ターン目は敵が動き終わった後に付き、実際に効くのは2・4ターン目になっていた
+# - 3ターン目は2ターン目の挑発が残っていて付け直せなかった（CONTROL_EXPIRY_PATCHES）
+# - 自身が混乱していると味方に挑発を付けていた
+# - 「大将の場合」を Tv（大将、または玄謀などで大将技が有効）で判定していて、玄謀で大将技が有効になると挑発を付けなかった
+# 直し方：
+# - 準備ターンに、敵2〜3人に3ターンの挑発を付ける（大将＝role main のときだけ付けない）。
+#   付けるときの耐性・洞察の判定は1ターン目の値で行い、記録は準備ターン（turn 0）に出す。
+# - 「毎ターン90%」は、付けた時点で1〜3ターン目の当たり外れを決めておき（verbalAbuseTauntMiss）、
+#   外れたターンは rx（挑発・牽制で対象を固定）で固定しない（ふつうに対象を選ぶ）。
+# - 被ダメージ50%低下は今までどおり（1〜3ターン目）。
+VERBAL_ABUSE_PATCHES = [
+    ("case`罵詈雑言`:return e.trigger===`preparationTurn`?(e.caster.specialState.verbalAbuseReductionUntil=3,e.caster.specialState.verbalAbuseReductionPercent=50,!0):(Tv(e.caster)||e.turn<1||e.turn>3||Nv(e,t,2+Math.floor(e.rng()*2)).forEach(n=>{t.roll(e.rng,.9)&&t.addControl(e,n,`挑発`,1)}),!0);",
+     "case`罵詈雑言`:{if(e.trigger!==`preparationTurn`)return!0;if(e.caster.specialState.verbalAbuseReductionUntil=3,e.caster.specialState.verbalAbuseReductionPercent=50,e.caster.role===`main`)return!0;"
+     "let n=.9*skLvFactor(e.skill,.9,!1),r=e.logs!==$?e.logs.length:0,i={...e,turn:1};"
+     "return Nv(e,t,2+Math.floor(e.rng()*2)).forEach(a=>{t.addControl(i,a,`挑発`,3),a.controlSources.挑発?.actorId===e.caster.id&&(a.specialState.verbalAbuseTauntMiss=[!1,e.rng()>=n,e.rng()>=n,e.rng()>=n])}),"
+     "e.logs!==$&&e.logs.slice(r).forEach(a=>{a.turn=0}),!0}"),
+    ("var rx=(e,t,n)=>{let r=zb(e,n===`normal`?`挑発`:`牽制`);if(!r)return null;let i=e.controlSources[r];return i?",
+     "var rx=(e,t,n)=>{let r=zb(e,n===`normal`?`挑発`:`牽制`);if(!r)return null;let i=e.controlSources[r];"
+     "if(i?.sourceSkill===`罵詈雑言`&&e.specialState.verbalAbuseTauntMiss?.[e.specialState.bingxueCurrentTurn??0])return null;return i?"),
+]
+CORE_PATCHES += VERBAL_ABUSE_PATCHES
+
+# 標準テンプレの直し（stat_focus：ポイントの振り先）。
+# - s4-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
+#   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
+TEMPLATE_FOCUS_FIXES = [
+    ("s4-codomo-001", "c62", "統率＋魅力", "魅力"),
+]
+for tid, cid, old, new in TEMPLATE_FOCUS_FIXES:
+    hits = [m for t in ri_templates if t["id"] == tid for m in t["members"] if m["commander_id"] == cid]
+    assert len(hits) == 1 and hits[0]["stat_focus"] == old, f"template fix target not found: {tid} {cid}"
+    hits[0]["stat_focus"] = new
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。

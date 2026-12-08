@@ -43,8 +43,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.26";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.26";
+import * as RI from "./ri/ri-core.js?v=2.10.27";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.27";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -107,7 +107,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.26", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.27", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -270,7 +270,8 @@ function cancelBattles() {
 
 function blankMember() {
   // statsLv：stats（読み込んだ能力値）が何Lvの値か
-  return { hero: "", level: 50, bt: 0, skills: ["", ""], skillLevels: [10, 10, 10], troops: 10000, focus: "auto", speedOrder: "", bingxue: null, stats: null, statsLv: null };
+  // statsFocus：読み込んだ能力値の振り方（標準テンプレのポイントの振り先。「読み込んだ値のまま」の横に出す）
+  return { hero: "", level: 50, bt: 0, skills: ["", ""], skillLevels: [10, 10, 10], troops: 10000, focus: "auto", speedOrder: "", bingxue: null, stats: null, statsLv: null, statsFocus: "" };
 }
 
 // 土地守備軍の入力（管理者）。NPCの守備軍は武将・戦法・戦法Lv（固有・第1・第2）を1人ずつ入れる
@@ -511,7 +512,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.26`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.27`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -880,6 +881,7 @@ export function createSimulator(deps) {
         bingxue: m.bingxue?.direction ? m.bingxue : null,
         stats: m.stats ? { ...m.stats } : null,
         statsLv: m.stats ? m.level ?? 50 : null,
+        statsFocus: m.stats ? m.statsFocus ?? "" : "",
         focus: m.stats ? "keep" : "auto",
         troops: extra.roles?.[role]?.troops ?? 10000,
         skillLevels: extra.roles?.[role]?.skillLevels ?? [10, 10, 10],
@@ -915,6 +917,7 @@ export function createSimulator(deps) {
             skill1: m.skill1_id ? skillOf(m.skill1_id) : null,
             skill2: m.skill2_id ? skillOf(m.skill2_id) : null,
             stats: stats[i] ?? RI.oo(heroes[i], m.stat_focus, bt(m)),
+            statsFocus: m.stat_focus ?? "",
             level: 50,
             breakthrough: bt(m),
             bingxue: m.bingxue ? JSON.parse(JSON.stringify(m.bingxue)) : emptyBingxue(),
@@ -1384,7 +1387,7 @@ export function createSimulator(deps) {
         <label class="field"><span class="field-label">第1戦法</span><input ${f("skill0")} list="sim-skill-list" value="${escapeAttr(m.skills[0])}" placeholder="戦法名" autocomplete="off" /></label>
         <label class="field"><span class="field-label">第2戦法</span><input ${f("skill1")} list="sim-skill-list" value="${escapeAttr(m.skills[1])}" placeholder="戦法名" autocomplete="off" /></label>
         ${m.skillLevels.some((n) => n < 10) ? `<small class="muted">戦法Lv：固有 ${m.skillLevels[0]}・第1 ${m.skillLevels[1]}・第2 ${m.skillLevels[2]}（土地守備軍の設定）</small>` : ""}
-        <label class="field"><span class="field-label">ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", "読み込んだ値のまま"]] : []), ...FOCUS.map((k) => [k, FOCUS_LABEL[k] ?? k])].map(([k, v]) => `<option value="${escapeAttr(k)}" ${focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
+        <label class="field"><span class="field-label">ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", m.statsFocus ? `読み込んだ値のまま（${m.statsFocus}振り）` : "読み込んだ値のまま"]] : []), ...FOCUS.map((k) => [k, FOCUS_LABEL[k] ?? k])].map(([k, v]) => `<option value="${escapeAttr(k)}" ${focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         <label class="field"><span class="field-label">速度順</span><select ${f("speedOrder")}>${Object.entries(SPEED_ORDER).map(([k, v]) => `<option value="${escapeAttr(k)}" ${(m.speedOrder || "") === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${bxSpd ? `＋兵学${bxSpd}` : ""}${rank && computed.order.length > 1 ? `（${rank}番目に行動${spdNote}）` : ""}</small>` : ""}
         ${bingxueBoxHtml(side, i)}
@@ -2067,6 +2070,7 @@ export function createSimulator(deps) {
         if (hero !== m.hero) {
           m.hero = hero;
           m.stats = null;
+          m.statsFocus = "";
           m.bingxue = null;
           m.skillLevels = [defaultSkillLv(skillOf(heroOf(hero)?.unique_skill)), 10, 10];
           if (m.focus === "keep") m.focus = "auto";
