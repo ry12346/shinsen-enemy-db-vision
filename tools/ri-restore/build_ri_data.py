@@ -590,6 +590,39 @@ VERBAL_ABUSE_PATCHES = [
 ]
 CORE_PATCHES += VERBAL_ABUSE_PATCHES
 
+# 相模の獅子：「2ターンの間、自軍複数（2～3名）に42.5%→85%の鉄壁（ダメージを無効化）を2回分付与。
+# 対象が鉄壁状態中の場合、代わりに敵軍単体に計略ダメージ（178%）。大将技：鉄壁の発動に失敗時、兵力を回復（回復率40%、智略依存）」。
+# 元の計算は、付けるときに1回分ずつ85%で当たり外れを決め（0〜2回分）、付いた鉄壁は必ず無効化していた。
+# 大将技の回復も、付けるときに外れた回数だけ行っていた（満タンの味方に付けると回復が無駄になる）。
+# そのため
+# - 1回目の被ダメージが無効になる確率が 1−0.15² ≒ 97.75%（ゲームは85%）
+# - 1回分・0回分しか付かないと鉄壁が早く切れ、「鉄壁状態中なら代わりに敵へ計略ダメージ」が出にくい
+# 直し方：
+# - 鉄壁はいつも2回分付ける。85%（戦法Lvで42.5%〜85%）は、ダメージを受けるたびに判定する（Dx）。
+#   外れても1回分は使い、ダメージはふつうに受ける。
+# - 大将技（付けた時点で大将技が有効か）なら、外れたダメージを受けた後に回復40%（氏康の智略）。
+# - 当たり外れと残りの回数を記録に出す（ダメージの記録の後。dx：分担の記録を出す処理の後ろに足す）。
+# 付けたときの戦法の情報（ctx）は WeakMap に置く（specialState は数値の出どころを記録する仕組みなので使わない）。
+SAGAMI_PATCHES = [
+    ("let r=0;for(let i=0;i<2;i+=1)t.roll(e.rng,.85)?r+=1:Tv(e.caster)&&t.healBySkill(e,n,40,`strategy`);r<=0||(n.specialState.ironWallCharges=(n.specialState.ironWallCharges??0)+r,n.specialState.sagamiIronWallCharges=(n.specialState.sagamiIronWallCharges??0)+r,n.specialState.sagamiIronWallUntil=e.turn+1,Q(e.logs,e,`相模の獅子: ${n.name}に鉄壁${r}回分を付与(2T)`,n))",
+     "n.specialState.ironWallCharges=(n.specialState.ironWallCharges??0)+2,n.specialState.sagamiIronWallCharges=(n.specialState.sagamiIronWallCharges??0)+2,n.specialState.sagamiIronWallUntil=e.turn+1,"
+     "riSagamiMap.set(n,{ctx:{...e},chance:.85*skLvFactor(e.skill,.85,!1),heal:Tv(e.caster),hit:0}),Q(e.logs,e,`相模の獅子: ${n.name}に鉄壁2回分を付与(2T)`,n)"),
+    ("if((t.specialState[n]??0)>0){Em(t,n,()=>{--t.specialState.ironWallCharges,--t.specialState[n]}),e=!0;break}return e||--t.specialState.ironWallCharges,{amount:0,critical:!1}}",
+     "if((t.specialState[n]??0)>0){Em(t,n,()=>{--t.specialState.ironWallCharges,--t.specialState[n]}),e=n===`sagamiIronWallCharges`?riSagamiRoll(t,r):!0;break}if(e!==2)return e||--t.specialState.ironWallCharges,{amount:0,critical:!1}}"),
+    ("var ux=(e,t,n,r,i,a)=>{",
+     "var riSagamiMap=new WeakMap;\n"
+     "var riSagamiRoll=(e,t)=>{let n=riSagamiMap.get(e),r=t()<(n?.chance??.85);return n&&(n.hit=r?1:2),r?!0:2};\n"
+     "var riSagamiAfterHit=(e,t)=>{let n=e.target,r=riSagamiMap.get(n);if(!r)return;let i={...r.ctx,turn:t,turnStat:e.turnStat??r.ctx.turnStat};"
+     "i.logs!==$&&Q(i.logs,i,`相模の獅子: ${n.name}の鉄壁で${e.hit===1?`ダメージを無効化`:`ダメージを無効化できず`}(残り${n.specialState.sagamiIronWallCharges??0}回)`,n),"
+     "e.hit===2&&r.heal&&Ab(n)&&mS(i,n,40,`strategy`)};\n"
+     "var ux=(e,t,n,r,i,a)=>{let o=riUxBase(e,t,n,r,i,a),s=riSagamiMap.get(e);return s?.hit&&(o.riSagami={target:e,hit:s.hit,turnStat:a?.turnStat},s.hit=0),o};\n"
+     "var riUxBase=(e,t,n,r,i,a)=>{"),
+    ("var dx=(e,t,n,r,i)=>{r!==$&&i.shares.forEach(",
+     "var dx=(e,t,n,r,i)=>{riDxBase(e,t,n,r,i),i.riSagami&&riSagamiAfterHit(i.riSagami,n)};\n"
+     "var riDxBase=(e,t,n,r,i)=>{r!==$&&i.shares.forEach("),
+]
+CORE_PATCHES += SAGAMI_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s4-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
