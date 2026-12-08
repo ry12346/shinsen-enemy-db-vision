@@ -952,13 +952,17 @@ core = skill_level_patch(core, self_names)
 # 戦法の条件では、残っている状態もその状態と数える（riInState）。行動の可否（zS）・状態の効果（回復不可・封撃など）は今までどおり。
 # - 疾風迅雷：回復と大将技（追加発動）の条件。電光雷轟：雷鳴の条件と「麻痺でない敵」の選び方。霹靂一撃：会心の条件
 # - 越後二天（無策）・表裏比興／瞬息万変（混乱）・千軍辟易（封撃・無策）・殿軍奮戦／機に乗ず（挑発・牽制）・雷神斬り（自身の威圧）
+# 電光雷轟のログ：ゲームの戦報は、まず対象に麻痺を付けようとして「[対象]すでに「麻痺」状態」と出てから、雷鳴のダメージが出る。
+# 元の計算は雷鳴のときにこの行を出さず、いきなり全体のダメージになっていたので、雷鳴の前に
+# 「電光雷轟: ○○はすでに麻痺状態のため付与されない」「電光雷轟: 雷鳴を発動」を出す（ログだけ。戦闘の結果は変わらない）。
+# このあとの「麻痺状態でない敵単体に麻痺を付与」（戦法の説明のとおり）は今までどおり。
 STATE_CONDITION_PATCHES = [
     ("var Bb=(e,t)=>zb(e,t)!==null;",
      "var riInState=(e,t)=>Rb(t).some(x=>(e.statuses[x]??0)>0||!!e.lingeringControls?.[x]);var Bb=(e,t)=>zb(e,t)!==null;"),
     ("let r=n=>{let r=(n.statuses.麻痺??0)>0;t.dealSkillDamage(e,n,76,`physical`);",
      "let r=n=>{let r=riInState(n,`麻痺`);t.dealSkillDamage(e,n,76,`physical`);"),
     ("if(!n)return!0;if((n.statuses.麻痺??0)>0){let n=Tv(e.caster)?60:52;",
-     "if(!n)return!0;if(riInState(n,`麻痺`)){let n=Tv(e.caster)?60:52;"),
+     "if(!n)return!0;if(riInState(n,`麻痺`)&&(Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),Q(e.logs,e,`電光雷轟: 雷鳴を発動`),!0)){let n=Tv(e.caster)?60:52;"),
     ("let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}",
      "let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>!riInState(e,`麻痺`));return r&&t.addControl(e,r,`麻痺`,2),!0}"),
     ("let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&(e.statuses.麻痺??0)<=0);",
@@ -1067,6 +1071,9 @@ DEBUG_HELPERS = (
     "if(!r.used&&r.a===t.actor&&r.as===t.side&&r.t===t.target){r.used=1,t.calc=r;break}}return Array.prototype.push.call(this,t)}),e};\n"
 )
 DEBUG_PATCHES = [
+    # 電光雷轟の雷鳴の前の「すでに麻痺」も、状態異常の「すでに」に数える
+    ("if(riInState(n,`麻痺`)&&(Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),",
+     "if(riInState(n,`麻痺`)&&(riDbgStatus(e.caster,Fx(e.skill),`麻痺`,`すでに`),Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),"),
     # 疾風迅雷は、外の判定（発動率100%）のあとに中で武勇の確率を判定する。発動率の列は中の判定の値にする
     ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;",
      "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=n-1);if(!t.roll(e.rng,n))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),!0;"),
