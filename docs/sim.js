@@ -23,6 +23,10 @@
 //              回ごとの乱数の種（seed）は全候補で同じにして、候補どうしを同じ乱数で比べる（運の差が点の差に混ざりにくい）。
 //              計算部分の eC が seed を使うのは 2.10.15 から（それまでは呼ぶたびに種を決めていた。tools/ri-restore の SEED_PATCHES）
 //              自軍・入れ替える戦法・候補のチェックは両方のタブで同じもの。結果はタブごとに持つ（sim.optResults.mock / land）
+//   状態異常  … 行動を妨げる状態（威圧・無策・封撃・混乱など）は、残りターンがなくなっても次の自分の行動の始めまで残り、
+//              その間は同じ状態を付け直せない（ゲームと同じ。2.10.18 から。tools/ri-restore の CONTROL_EXPIRY_PATCHES）。
+//              1戦の結果には「○○の「威圧」効果が消失」「すでに威圧状態のため付与されない」と出る。持続ダメージ（火傷・一揆など）は今までどおり
+//   1戦の結果 … 先攻で動いた武将の見出しに「先攻」、兵力が0になった行に「撤退」、勝敗は「戦闘終了」の欄（大将の撤退で終わったときは、まだ行動していない武将も）
 //   兵種Lv    … 入力は部隊の兵種Lv（なし、Lv1〜10。兵種大将の特性がある武将がいれば11）。計算部分へは「兵種Lv−特性」を兵舎Lvとして渡す
 //   能力値    … 武将のLvの能力値（Lv1の値＋成長値×(Lv−1)）＋振れるポイント（Lv10ごとに10＋凸数×10。Lv9までは凸数×10だけ）。
 //              読み込んだ能力値（「読み込んだ値のまま」）は、Lvを変えるとそのLvの値に直す（計算部分の Hs）
@@ -30,8 +34,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.17";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.17";
+import * as RI from "./ri/ri-core.js?v=2.10.18";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.18";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -91,7 +95,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.17", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.18", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -493,7 +497,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.17`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.18`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1659,30 +1663,48 @@ export function createSimulator(deps) {
     };
 
     // 1ターン目から：行動ごと（ターン開始時の効果はまとめて1つ）
+    // 先攻で速度の順より先に動いた武将は見出しに「先攻」、ダメージで兵力が0になった行には「撤退」を付ける。
+    // 撤退した武将の負傷兵もターン開始時に戦死するので、その行は「撤退済み」と出す。
+    // 戦闘の終わり（勝敗の行）は「戦闘終了」の欄にして、大将の撤退で終わったときは、そのターンにまだ行動していない武将も出す。
+    const isEndLine = (l) => l.side === "system" && /の勝利$|^引き分け$/.test(l.message ?? "");
     const actionsHtml = (lines) => {
       const blocks = [];
       for (const l of lines) {
         const isAction = Boolean(l.actionActor);
         const actor = isAction ? l.actionActor : "";
-        const side = isAction ? l.actionSide ?? l.side : "system";
+        const side = isAction ? l.actionSide ?? l.side : isEndLine(l) ? "end" : "system";
         const last = blocks[blocks.length - 1];
         if (last && last.actor === actor && last.side === side) last.entries.push(l);
-        else blocks.push({ actor, side, speed: l.actionActorSpeed, hp: l.actionActorHp, entries: [l] });
+        else blocks.push({ actor, side, speed: l.actionActorSpeed, hp: l.actionActorHp, first: Boolean(l.actionActorFirst), entries: [l] });
       }
+      const acted = new Set(blocks.filter((b) => b.actor).map((b) => `${b.side}:${b.actor}`));
+      const endHtml = (b) => {
+        const fallen = units.filter((u) => u.role === "main" && u.hp <= 0);
+        const waiting = units.filter((u) => u.hp > 0 && !acted.has(`${u.side}:${u.name}`));
+        const rows = [
+          ...b.entries.map((l) => `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(name(l.message ?? ""), l)}</span></li>`),
+          fallen.length ? `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(`大将の${fallen.map((u) => name(u.name)).join("・")}が撤退したため、戦闘が終わりました。`, {})}</span></li>` : "",
+          fallen.length && waiting.length ? `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(`このターンにまだ行動していなかった武将：${waiting.map((u) => name(u.name)).join("・")}`, {})}</span></li>` : "",
+        ];
+        return `<section class="rep-act side-system"><header><strong>戦闘終了</strong></header><ol>${rows.join("")}</ol></section>`;
+      };
       return blocks
         .map((b) => {
+          if (b.side === "end") return endHtml(b);
           const r = sums(b.entries);
           const own = r[b.side] ?? { dmg: 0, heal: 0 };
           const head = b.actor
-            ? `${tag(b.side)}<strong class="tk-${b.side}">${escapeHtml(name(b.actor))}の行動</strong><small>速度 ${Number(b.speed ?? 0).toFixed(2)}・兵力 ${intText(b.hp)}</small>${own.dmg || own.heal ? `<span class="rep-act-sum">${own.dmg ? `与ダメージ <b class="tk-dmg">${intText(own.dmg)}</b>` : ""}${own.dmg && own.heal ? "・" : ""}${own.heal ? `回復 <b class="tk-heal">${intText(own.heal)}</b>` : ""}</span>` : ""}`
+            ? `${tag(b.side)}<strong class="tk-${b.side}">${escapeHtml(name(b.actor))}の行動</strong>${b.first ? `<small class="tk-status">先攻</small>` : ""}<small>速度 ${Number(b.speed ?? 0).toFixed(2)}・兵力 ${intText(b.hp)}</small>${own.dmg || own.heal ? `<span class="rep-act-sum">${own.dmg ? `与ダメージ <b class="tk-dmg">${intText(own.dmg)}</b>` : ""}${own.dmg && own.heal ? "・" : ""}${own.heal ? `回復 <b class="tk-heal">${intText(own.heal)}</b>` : ""}</span>` : ""}`
             : `<strong>ターン開始時</strong>`;
           return `<section class="rep-act side-${b.side}"><header>${head}</header><ol>${b.entries
             .map((l) => {
               const e = splitEffect(l);
               const other = l.actor && (l.actor !== b.actor || l.side !== b.side);
-              const sub = [other ? `<span class="tk-${l.side}">${escapeHtml(e.actor)}</span>` : "", e.kind ? escapeHtml(e.kind) : ""].filter(Boolean).join("・");
+              const gone = !b.actor && l.actor && l.actorHp === 0;
+              const sub = [other ? `<span class="tk-${l.side}">${escapeHtml(e.actor)}</span>${gone ? "（撤退済み）" : ""}` : "", e.kind ? escapeHtml(e.kind) : ""].filter(Boolean).join("・");
               const cls = [l.valueType === "damage" ? "is-damage" : l.valueType === "healing" ? "is-healing" : "", other && l.side !== b.side ? `from-${l.side}` : ""].filter(Boolean).join(" ");
-              return `<li${cls ? ` class="${cls}"` : ""}><span class="rep-eff">${sub ? `<small>${sub}</small>` : ""}${escapeHtml(e.eff || "—")}</span><span class="rep-msg">${tokens(e.msg, l)}</span></li>`;
+              const retreat = l.valueType === "damage" && l.afterHp === 0 ? ` <b class="tk-dmg">撤退</b>` : "";
+              return `<li${cls ? ` class="${cls}"` : ""}><span class="rep-eff">${sub ? `<small>${sub}</small>` : ""}${escapeHtml(e.eff || "—")}</span><span class="rep-msg">${tokens(e.msg, l)}${retreat}</span></li>`;
             })
             .join("")}</ol></section>`;
         })
