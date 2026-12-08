@@ -961,6 +961,100 @@ ZS_TEXT = {"tier0": "T0", "tier05": "T0.5", "tier1": "T1", "tier15": "T1.5", "ti
 templates_all_text = json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":"))
 heroes_key_text = json.dumps([{k: v for k, v in h.items() if k != "bingxue"} for h in ri_heroes], ensure_ascii=False, separators=(",", ":"))
 league_key = hashlib.sha256("\n".join([re.sub(r"^var ZS=.*$", "var ZS;", core_text, flags=re.M), heroes_key_text, templates_all_text]).encode("utf-8")).hexdigest()[:16]
+
+# ------------------------------------------------------------ 管理者だけの調査用の記録（2.10.33）
+# 管理者が模擬戦を動かしたときだけ、次を記録する（一般の利用者の計算では何もしない）。
+# - eC（まとめて戦わせる）に options.debugStats を渡すと、戦法・特性ごとに
+#   発動判定の回数・不発の回数・判定に使った発動率の合計（PS）、状態異常を付けた回数と防がれた理由（bS・jx）、
+#   相手が麻痺・威圧で動けなかった回数（zS）、ダメージの回数・会心の回数・無効化された理由（Dx）を数え、
+#   結果の debugStats に入れる。武将ごとには、行動の回数・動けなかった回数・受けた攻撃の回数・無効化した回数。
+# - qS（1戦）に options.debugDetail を渡すと、ダメージ1回ごとの計算の内訳（ダメージ率・攻撃と防御の能力・
+#   兵力の項・乱数・増減の一覧・会心・兵種の相性・凸の差など）を、そのダメージの記録（valueType damage）の calc に付ける。
+#   内訳は Dx で作り、記録が積まれたときに、攻撃した武将・受けた武将が同じで、まだ使っていない一番新しい内訳を付ける。
+# どちらも数えて書き写すだけで、乱数を引かず、戦闘の状態も変えない（同じ種なら結果は同じ）。
+# そのため、リーグ戦の key はこの記録を入れる前の計算部分から作る（上で作った key）。
+DEBUG_HELPERS = (
+    "var riDbg=null,riDbgDetail=null;\n"
+    "var riDbgInc=(e,t,n=1)=>{e[t]=(e[t]??0)+n};\n"
+    "var riDbgRow=(e,t)=>{let n=`${e.side}|${e.name}|${t}`,r=riDbg.rows[n];return r||(r=riDbg.rows[n]={side:e.side,role:e.role??``,actor:e.name,source:t,"
+    "rolls:0,fails:0,probSum:0,hits:0,crits:0,calcDamage:0,applied:{},blocked:{},lost:{},nullified:{}}),!r.role&&e.role&&(r.role=e.role),r};\n"
+    "var riDbgHero=e=>{let t=`${e.side}|${e.name}`,n=riDbg.heroes[t];return n||(n=riDbg.heroes[t]={side:e.side,role:e.role??``,actor:e.name,"
+    "actions:0,lost:{},hitsTaken:0,nullified:{}}),n};\n"
+    "var riDbgSrc=(e,t)=>e?Fx(e):t===`normal`?`通常攻撃`:`その他`;\n"
+    "var riDbgStatus=(e,t,n,r)=>{if(!riDbg||!e)return;let i=riDbgRow(e,t);r?riDbgInc(i.blocked,`${n}:${r}`):riDbgInc(i.applied,n)};\n"
+    "var riDbgAct=(e,t)=>{if(!riDbg)return;let n=riDbgHero(e);if(n.actions+=1,!t)return;riDbgInc(n.lost,t);let r=e.controlSources?.[t];"
+    "r&&riDbgInc(riDbgRow({side:e.side===`ally`?`enemy`:`ally`,name:r.actorName},r.sourceSkill).lost,t)};\n"
+    "var riDbgNull=(e,t,n,r,i)=>{riDbg&&e&&t&&(riDbgInc(riDbgRow(e,riDbgSrc(n,r)).nullified,i),riDbgInc(riDbgHero(t).nullified,i));return{amount:0,critical:!1}};\n"
+    "var riDbgHit=(e,t,n,r,i,a)=>{if(!riDbg)return;let o=riDbgRow(e,riDbgSrc(n,r));o.hits+=1,a&&(o.crits+=1),o.calcDamage+=i,riDbgHero(t).hitsTaken+=1};\n"
+    "var riDbgLogs=()=>{let e=[];return riDbgDetail&&(e.push=function(t){if(t&&t.valueType===`damage`)for(let n=riDbgDetail.length-1;n>=0;n--){let r=riDbgDetail[n];"
+    "if(!r.used&&r.a===t.actor&&r.as===t.side&&r.t===t.target){r.used=1,t.calc=r;break}}return Array.prototype.push.call(this,t)}),e};\n"
+)
+DEBUG_PATCHES = [
+    ("var qS=(e,t,n)=>{let r=Qy(", DEBUG_HELPERS + "var qS=(e,t,n)=>{riDbgDetail=n.debugDetail&&n.collectLogs!==!1?[]:null;let r=Qy("),
+    ("u=n.collectLogs!==!1,d=u?[]:$,", "u=n.collectLogs!==!1,d=u?riDbgLogs():$,"),
+    ("var eC=(e,t,n)=>{let r=Math.max(1,", "var eC=(e,t,n)=>{riDbg=n.debugStats?{rows:{},heroes:{}}:null;let r=Math.max(1,"),
+    ("M=QS(j);return{runs:r,", "M=QS(j),riOut=riDbg;riDbg=null;return{debugStats:riOut,runs:r,"),
+    # 発動判定（PS）：m は戦法の持ち主、p は戦法名、x は発動率
+    ("if(!g&&c()>x){let e=dg(n,h,y);", "if(riDbg&&!g){let q=riDbgRow(m,p);q.rolls+=1,q.probSum+=Math.min(1,Math.max(0,x))}if(!g&&c()>x){let e=dg(n,h,y);"),
+    ("else{_y(n,h,y,b),S&&", "else{riDbg&&(riDbgRow(m,p).fails+=1),_y(n,h,y,b),S&&"),
+    # 行動の始めの麻痺・威圧の判定
+    ("let u=zS(n,r);if(u){", "let u=zS(n,r);riDbg&&riDbgAct(n,u);if(u){"),
+]
+# 同じ書き方が別の関数にもあるので、関数の中だけで置き換える
+DEBUG_FN_PATCHES = {
+    "var bS=": [
+        ("if(!o)return;if(t=o,", "if(!o)return riDbgStatus(e.caster,Fx(e.skill),n,`特性`);if(t=o,"),
+        ("message:`${t.name}は疲弊を無効化`});return}", "message:`${t.name}は疲弊を無効化`});return riDbgStatus(e.caster,Fx(e.skill),n,`無効`)}"),
+        ("message:`${t.name}は${n}耐性で${n}を無効化`});return}", "message:`${t.name}は${n}耐性で${n}を無効化`});return riDbgStatus(e.caster,Fx(e.skill),n,`耐性`)}"),
+        ("message:`${t.name}は洞察で${n}を無効化`});return}", "message:`${t.name}は洞察で${n}を無効化`});return riDbgStatus(e.caster,Fx(e.skill),n,`洞察`)}"),
+        ("message:`兵学の耐性で${n}を防いだ`});return}", "message:`兵学の耐性で${n}を防いだ`});return riDbgStatus(e.caster,Fx(e.skill),n,`兵学`)}"),
+        ("状態のため付与されない`});return}", "状態のため付与されない`});return riDbgStatus(e.caster,Fx(e.skill),n,`すでに`)}"),
+        ("let s=Wb(e.caster,t,n,r,e.skill,i);if(!s)return;Ib(e.controlStats,e.caster,t,n),",
+         "let s=Wb(e.caster,t,n,r,e.skill,i);if(!s)return riDbgStatus(e.caster,Fx(e.skill),n,`すでに`);riDbgStatus(e.caster,Fx(e.skill),n,null),Ib(e.controlStats,e.caster,t,n),"),
+    ],
+    "var jx=": [
+        ("if(!p)return;if(e===`疲弊`", "if(!p)return riDbgStatus(r,Fx(n),e,`特性`);if(e===`疲弊`"),
+        ("message:`${p.name}は疲弊を無効化`});return}", "message:`${p.name}は疲弊を無効化`});return riDbgStatus(r,Fx(n),e,`無効`)}"),
+        ("message:`${p.name}は洞察で${e}を無効化`});return}", "message:`${p.name}は洞察で${e}を無効化`});return riDbgStatus(r,Fx(n),e,`洞察`)}"),
+        ("message:`兵学の耐性で${e}を防いだ`});return}", "message:`兵学の耐性で${e}を防いだ`});return riDbgStatus(r,Fx(n),e,`兵学`)}"),
+        ("let h=Wb(r,p,e,m,n);if(!h)return;Ib(d,r,p,e),",
+         "let h=Wb(r,p,e,m,n);if(!h)return riDbgStatus(r,Fx(n),e,`すでに`);riDbgStatus(r,Fx(n),e,null),Ib(d,r,p,e),"),
+    ],
+    # ダメージ（Dx）：e 攻撃した武将、t 受けた武将、n 戦法、i 種類（normal は通常攻撃）。鉄壁の中では e が別の値になるので riA に取っておく
+    "var Dx=": [
+        ("var Dx=(e,t,n,r,i,a,o)=>{let s=", "var Dx=(e,t,n,r,i,a,o)=>{let riA=e,riAtk=0,riDef=0,s="),
+        ("if(Vb(e,r))return{amount:0,critical:!1};", "if(Vb(e,r))return riDbgNull(e,t,n,i,`疲弊`);"),
+        ("(t.specialState.normalAttackNullifyChance??0)/100)return{amount:0,critical:!1};", "(t.specialState.normalAttackNullifyChance??0)/100)return riDbgNull(e,t,n,i,`通常攻撃無効`);"),
+        ("if(e!==2)return e||--t.specialState.ironWallCharges,{amount:0,critical:!1}}", "if(e!==2)return e||--t.specialState.ironWallCharges,riDbgNull(riA,t,n,i,`鉄壁`)}"),
+        ("u>0&&r()<u/100)return{amount:0,critical:!1};", "u>0&&r()<u/100)return riDbgNull(e,t,n,i,`回避`);"),
+        ("if(C.evaded)return{amount:0,critical:!1};", "if(C.evaded)return riDbgNull(e,t,n,i,`回避`);"),
+        ("g=Ry(a?a.attackStats.reduce((t,n)=>t+Yb(e,n),0):f,a?a.defenseStats.reduce((e,n)=>e+Yb(t,n)*(n===`lea`?1-m:1),0):h,",
+         "g=Ry(riAtk=a?a.attackStats.reduce((t,n)=>t+Yb(e,n),0):f,riDef=a?a.defenseStats.reduce((e,n)=>e+Yb(t,n)*(n===`lea`?1-m:1),0):h,"),
+        ("O=Math.max(S,x)*zh(y)*E*D*C.criticalMultiplier*w*e.troopAffinityModifier*T;return",
+         "O=Math.max(S,x)*zh(y)*E*D*C.criticalMultiplier*w*e.troopAffinityModifier*T;riDbgHit(e,t,n,i,O,C.critical),"
+         "riDbgDetail&&riDbgDetail.push({a:e.name,as:e.side,t:t.name,src:riDbgSrc(n,i),kind:s,skillType:_,rate:d,atk:riAtk,def:riDef,pen:m,hp:e.hp,"
+         "base:g,rand:v,mods:[...y],modMul:zh(y),floor:S,raw:x,crit:C.criticalMultiplier,critBonus:w,affinity:e.troopAffinityModifier,bt:T,extra:E*D,amount:O});return"),
+    ],
+}
+
+
+def debug_patch(text):
+    for old, new in DEBUG_PATCHES:
+        assert text.count(old) == 1, f"debug patch target: {old}"
+        text = text.replace(old, new)
+    for head, pairs in DEBUG_FN_PATCHES.items():
+        assert text.count(head) == 1, f"debug function: {head}"
+        st = text.index(head)
+        en = text.index("\nvar ", st)
+        fn = text[st:en]
+        for old, new in pairs:
+            assert fn.count(old) == 1, f"debug patch target in {head}: {old}"
+            fn = fn.replace(old, new)
+        text = text[:st] + fn + text[en:]
+    return text
+
+
+core_text = debug_patch(core_text)
 league_dir = Path(__file__).resolve().parent / "league"
 (league_dir / "ri-templates-all.json").write_text(json.dumps({"key": league_key, "templates": ri_templates}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
