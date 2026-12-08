@@ -229,8 +229,16 @@ for d in db_skills:
 
 # 調整で変わった戦法の説明（計算部分の説明は古いまま）。戦法Lvの幅（skLvArrows）にも使う。
 # - 深慮遠謀：2026年11月の調整で 14%→28% から 15%→30%（データ帳は「30%低下（知略依存）」）
+# - 破陣乱舞：2026年10月の調整でダメージ率 254%（公式ニュース。計算部分は 251% だった）
+# - 越後二天：回復率 78%、追加のダメージ率 108%（データ帳・攻略サイトの値。公式の説明文でも追加のダメージ率は
+#   1回目と同じ値。計算部分は勇猛無比の調整前の値 116%・98% になっていた）
+# - 帰蝶の舞：偶数ターンの混乱の確率も 40%（公式の説明文で奇数ターンと同じ値。計算部分は 38% だった）
 SKILL_DESC_FIXES = [
     ("深慮遠謀", "14%→28%", "15%→30%"),
+    ("破陣乱舞", "125.5%→251%", "127%→254%"),
+    ("越後二天", "回復率58%→116%", "回復率39%→78%"),
+    ("越後二天", "ダメージ率49%→98%", "ダメージ率54%→108%"),
+    ("帰蝶の舞", "偶数ターンに19%→38%", "偶数ターンに20%→40%"),
 ]
 for sname, old, new in SKILL_DESC_FIXES:
     s = ri_skill_by.get(norm(sname))
@@ -241,6 +249,40 @@ for sname, old, new in SKILL_DESC_FIXES:
             s[k] = s[k].replace(old, new)
             hit += 1
     assert hit, f"desc fix text not found: {sname} {old}"
+
+# 2026年11月の調整（公式ニュース「2026年11月 武将戦法のバランス調整一覧」、11月11日から）で効果そのものが
+# 変わった戦法は、説明を調整後の文に入れ替える。Lv1 の値は、調整前の説明と同じく Lv10 の半分にする。
+SKILL_DESC_REPLACE = {
+    "新生": ("戦闘中、友軍複数（2名）の与ダメージが7%→14%（統率依存）上昇\n"
+             "ターン終了時、敵軍部隊の総兵力が初めて70%を下回った場合、自身は以降、毎ターン行動時に兵力を回復（回復率35%→70%、知略依存）\n"
+             "大将技：自身の兵力回復が条件なしで発動するようになる。また、自身の兵力が敵味方を通じて最多でない場合、その回復率は統率依存に変更"),
+    "天下御免": ("通常攻撃後、対象に追加で1回の兵刃ダメージ（ダメージ率208%）を与える。命中した対象が敵軍副将の場合、"
+                 "2ターンの間相手の統率を30吸収（武勇依存）、2回重ねがけ可能。\n"
+                 "命中した対象が敵軍大将の場合、2ターン持続する混乱（攻撃と戦法の発動対象をランダムに選択）を付与、"
+                 "敵軍大将がすでに混乱状態の場合、戦闘終了までそのメイン属性を30（武勇依存、重ねがけ可能）吸収\n"
+                 "大将技：兵刃ダメージ率が248%に上昇"),
+    "武田之赤備": ("戦闘中、10%→20%の会心を獲得。毎ターン行動後、15%→30%の確率（武勇依存。このターンで会心ダメージを与えた場合、"
+                   "追加で12.5%→25%増加）で赤備え突撃を発動：敵軍単体に兵刃ダメージ（ダメージ率76%→152%）を与え、"
+                   "次のターンの通常攻撃後に対象の統率が2ターンの間、7.5%→15%低下（武勇依存）\n"
+                   "大将技：赤備え突撃の発動確率が追加で12%増加"),
+    "鬼若子": ("4ターン目まで、自軍全体は20%→40%の連撃を獲得し、統率が9→18（統率依存）増加\n"
+               "大将技：連撃の確率は戦法装備者の統率に依存するようになる"),
+    "知者楽水": ("3ターン目終了まで、自軍複数（2名）の兵刃・計略被ダメージが11%→22%低下（統率依存。さらに自軍において、"
+                 "知略が武勇を上回る武将数が、武勇が知略を上回る武将数より多い場合、兵刃被ダメージ低下効果が13%→26%に増加。"
+                 "それ以外の場合、計略被ダメージ低下効果が13%→26%に増加）、与ダメージが5%低下\n"
+                 "大将技：自軍全体が初めのターンに受けるダメージの15%→30%を分担"),
+}
+SKILL_TARGET_REPLACE = {"鬼若子": "自軍全体（3名）"}
+for sname, text in SKILL_DESC_REPLACE.items():
+    s = ri_skill_by.get(norm(sname))
+    assert s, f"desc replace target missing: {sname}"
+    for k in ("description", "description_jp", "brief_description_jp"):
+        s[k] = text
+for sname, text in SKILL_TARGET_REPLACE.items():
+    s = ri_skill_by.get(norm(sname))
+    assert s, f"target replace target missing: {sname}"
+    for k in ("target", "target_jp"):
+        s[k] = text
 
 # ------------------------------------------------------------------ 書き出し
 def as_template_literal(obj):
@@ -680,6 +722,53 @@ CRITICAL_DAMAGE_PATCHES = [
      "w=C.critical&&s===`physical`?1+Math.max(0,e.specialState.criticalDamageBonus??0)/100/C.criticalMultiplier:1;"),
 ]
 CORE_PATCHES += CRITICAL_DAMAGE_PATCHES
+
+# 2026年10月・11月の調整（公式ニュース）。11月の分は計算部分に入っていなかった（10月の分は破陣乱舞のダメージ率のほかは入っていた）。
+# - 新生（織田信長）：兵力回復は大将技でなくても付く（敵軍の総兵力が初めて70%を下回った後、毎ターン行動時、回復率65%→70%）。
+#   大将技は回復を最初から付け、自身の兵力が敵味方で最多でなければ回復率を統率依存にする
+# - 天下御免（前田慶次）：ダメージ率 188%→208%（大将技 248%）。副将に命中すると 2ターンの間、統率を30吸収（2回まで重ねがけ）。
+#   吸収する値は「30（武勇依存）」なので、ほかの戦法と同じ Rm（能力100で0、1あたり +0.0923）を足す。大将の属性吸収も同じにする
+#   （元の計算は 30 のままで武勇に依存していなかった）。統率の伸び 1.28→1.66 はデータ帳の値で入っている
+# - 武田之赤備（山県昌景）：発動確率 25%→30%（武勇依存の伸びは元の式のまま、基準だけ +5%）、会心時の上乗せは 25% のまま、
+#   ダメージ率 138%→152%、統率低下 15% を武勇依存に（gv：ほかの戦法と同じ、能力1あたり 0.1%）、大将技 +10%→+12%
+# - 鬼若子（長宗我部元親）：自軍複数（2〜3名）の連撃 50% から、自軍全体の連撃 40% に。大将技は人数の確率アップから、
+#   連撃の確率を戦法装備者の統率に依存させる（gv）に変更
+# - 知者楽水：被ダメージ低下 18%→22%、増える方 24%→26%（元の式 lh・sh の能力による伸びの割合はそのまま）
+# - 破陣乱舞（酒井忠次、10月）：ダメージ率 251%→254%
+# データ帳の値に合わせるもの（説明の直し SKILL_DESC_FIXES を参照）
+# - 越後二天（柿崎景家）：回復率 116%→78%、追加のダメージ率 98%→108%
+# - 帰蝶の舞（帰蝶）：偶数ターンの混乱の確率 38%→40%
+BALANCE_PATCHES = [
+    ("if(e.trigger===`turnEnd`){if(!Tv(e.caster)||(e.caster.specialState.newLifeThresholdReached??0)>0)return!0;",
+     "if(e.trigger===`turnEnd`){if((e.caster.specialState.newLifeThresholdReached??0)>0)return!0;"),
+    ("return t/Math.max(1,n)<=.7&&(e.caster.specialState.newLifeThresholdReached=1,Q(e.logs,e,`新生: 敵軍総兵力が70%以下になり、以降の行動時回復を獲得`)),!0}"
+     "return e.trigger===`beforeAction`&&Tv(e.caster)&&(e.caster.specialState.newLifeThresholdReached??0)>0&&t.healBySkill(e,e.caster,65,`strategy`),!0;",
+     "return t/Math.max(1,n)<.7&&(e.caster.specialState.newLifeThresholdReached=1,Q(e.logs,e,`新生: 敵軍総兵力が70%を下回り、以降の行動時回復を獲得`)),!0}"
+     "return e.trigger===`beforeAction`&&(Tv(e.caster)||(e.caster.specialState.newLifeThresholdReached??0)>0)&&t.healBySkill(e,e.caster,70,"
+     "Tv(e.caster)&&[...e.allies,...e.enemies].some(t=>t.id!==e.caster.id&&t.hp>e.caster.hp)?`leadership`:`strategy`),!0;"),
+    ("case`天下御免`:if(!e.target||(t.dealSkillDamage(e,e.target,188,`physical`),e.target.role!==`main`))return!0;"
+     "if(!f_(e.target,`混乱`))t.addControl(e,e.target,`混乱`,2);else{let t=p_(e.target);Fm(e.target,t,-30),Fm(e.caster,t,30)}return!0;",
+     "case`天下御免`:{if(!e.target)return!0;t.dealSkillDamage(e,e.target,Tv(e.caster)?248:208,`physical`);let n=30+Rm([X(e.caster,`val`)]);"
+     "if(e.target.role!==`main`)return Ab(e.target)&&(t.addTimedModifier(e,e.target,`lea`,-n,2,2),t.addTimedModifier(e,e.caster,`lea`,n,2,2)),!0;"
+     "if(!f_(e.target,`混乱`))t.addControl(e,e.target,`混乱`,2);else{let t=p_(e.target);Fm(e.target,t,-n),Fm(e.caster,t,n)}return!0}"),
+    ("a=Math.min(1,r+i+(Jg(e.caster)?.1:0)),o=Zg(e,t,e.enemies);return o&&t.roll(e.rng,a)&&(t.recordActualActivation(e),t.dealSkillDamage(e,o,138,`physical`),"
+     "o.specialState.takedaRedLeadershipPenaltyTurn=e.turn+1,o.specialState.takedaRedLeadershipPenaltyPercent=15,",
+     "a=Math.min(1,r+.05+i+(Jg(e.caster)?.12:0)),o=Zg(e,t,e.enemies);return o&&t.roll(e.rng,a)&&(t.recordActualActivation(e),t.dealSkillDamage(e,o,152,`physical`),"
+     "o.specialState.takedaRedLeadershipPenaltyTurn=e.turn+1,o.specialState.takedaRedLeadershipPenaltyPercent=gv(15,[X(e.caster,`val`)]),"),
+    ("case`鬼若子`:{let n=18+Rm([X(e.caster,`lea`)]);return Qg(e,t,e.allies,t.roll(e.rng,Jg(e.caster)?.75:.5)?3:2).forEach(r=>{Tm(r,`comboChance`,50),",
+     "case`鬼若子`:{let n=18+Rm([X(e.caster,`lea`)]),i=Jg(e.caster)?gv(40,[X(e.caster,`lea`)]):40;return wv(e.allies).forEach(r=>{Tm(r,`comboChance`,i),"),
+    ("i=sh(r),a=lh(r),o=n>=2?i:a,s=n>=2?a:i;", "i=sh(r)*26/24,a=lh(r)*22/18,o=n>=2?i:a,s=n>=2?a:i;"),
+    ("t.dealSkillDamage(e,e.target,251,`physical`),Jg(e.caster)&&t.roll(e.rng,.35))){let n=Zg(e,t,e.enemies.filter(t=>t.id!==e.target?.id));"
+     "n&&t.dealSkillDamage(e,n,251,`physical`)}",
+     "t.dealSkillDamage(e,e.target,254,`physical`),Jg(e.caster)&&t.roll(e.rng,.35))){let n=Zg(e,t,e.enemies.filter(t=>t.id!==e.target?.id));"
+     "n&&t.dealSkillDamage(e,n,254,`physical`)}"),
+    ("n&&t.healBySkill(e,e.caster,116,`bravery`)", "n&&t.healBySkill(e,e.caster,78,`bravery`)"),
+    ("t.dealSkillDamage(e,n,98,`physical`)}return e.caster.specialState.echigoTwoHeavensActivations",
+     "t.dealSkillDamage(e,n,108,`physical`)}return e.caster.specialState.echigoTwoHeavensActivations"),
+    ("t.roll(e.rng,t_(.38,X(e.caster,`int`)))&&n.forEach(n=>t.addControl(e,n,`混乱`,1))",
+     "t.roll(e.rng,t_(.4,X(e.caster,`int`)))&&n.forEach(n=>t.addControl(e,n,`混乱`,1))"),
+]
+CORE_PATCHES += BALANCE_PATCHES
 
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s4-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
