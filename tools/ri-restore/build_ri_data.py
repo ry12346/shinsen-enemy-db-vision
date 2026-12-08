@@ -481,7 +481,8 @@ CORE_PATCHES += SEED_PATCHES
 # - Wb：lingeringControls に同じ状態（畏縮・萎縮は同じもの扱い）があれば付けない
 # - bS：付いている・残っている状態を付けようとしたら「すでに威圧状態のため付与されない」をログに出す（Mb の状態だけ）
 # - Ub（状態を消す）：lingeringControls からも消す
-# 残っている間の状態は、付け直せないことにだけ使う（「威圧状態の敵に」などの条件や、行動の可否には使わない）。
+# 残っている間の状態は、付け直せないことと、「〇〇状態の場合」などの戦法の条件に使う（条件は 2.10.35 から。STATE_CONDITION_PATCHES）。
+# 行動の可否（麻痺・威圧で動けない）には使わない（次の行動の始めに消えるので、その行動は止めない）。
 # 持続ダメージ（火傷・一揆など。Fv）は別の仕組みで、同じ武将の同じ戦法なら残りターンを付け直す（今までどおり）。
 CONTROL_EXPIRY_PATCHES = [
     ("var BS=(e,t)=>{t.forEach(t=>{!Mb.has(t)||(e.statuses[t]??0)<=0||(--e.statuses[t],e.statuses[t]>0||(delete e.statuses[t],delete e.controlSources[t]))})};",
@@ -941,6 +942,65 @@ self_names = self_scaled_cases(core)
 core = core[:start] + as_template_literal(ri_skills) + core[end:]
 core = patch_core(core)
 core = skill_level_patch(core, self_names)
+
+# 「〇〇状態の場合」の条件（2.10.35）。行動を妨げる状態は、残りターンがなくなっても次の自分の行動の始めまで残り、
+# その間は付け直せない（CONTROL_EXPIRY_PATCHES。ログに「すでに麻痺状態のため付与されない」）。ところが戦法の条件は
+# 残りターン（statuses）だけを見ていて、残っているだけの状態を「その状態」と数えていなかった。
+# 例：立花誾千代（速い）が前のターンに付けた疾風迅雷の麻痺（1ターン）は、次のターンの誾千代の行動では残っているだけなので、
+# 付け直せないのに回復（対象が麻痺状態の場合）も出ない。電光雷轟（対象が麻痺中の場合、雷鳴）・霹靂一撃（会心）も同じ。
+# S5 の環境テンプレ（誾千代・道雪・氏康）で、疾風迅雷が当たった相手の29%がこの「残っているだけ」だった。
+# 戦法の条件では、残っている状態もその状態と数える（riInState）。行動の可否（zS）・状態の効果（回復不可・封撃など）は今までどおり。
+# - 疾風迅雷：回復と大将技（追加発動）の条件。電光雷轟：雷鳴の条件と「麻痺でない敵」の選び方。霹靂一撃：会心の条件
+# - 越後二天（無策）・表裏比興／瞬息万変（混乱）・千軍辟易（封撃・無策）・殿軍奮戦／機に乗ず（挑発・牽制）・雷神斬り（自身の威圧）
+STATE_CONDITION_PATCHES = [
+    ("var Bb=(e,t)=>zb(e,t)!==null;",
+     "var riInState=(e,t)=>Rb(t).some(x=>(e.statuses[x]??0)>0||!!e.lingeringControls?.[x]);var Bb=(e,t)=>zb(e,t)!==null;"),
+    ("let r=n=>{let r=(n.statuses.麻痺??0)>0;t.dealSkillDamage(e,n,76,`physical`);",
+     "let r=n=>{let r=riInState(n,`麻痺`);t.dealSkillDamage(e,n,76,`physical`);"),
+    ("if(!n)return!0;if((n.statuses.麻痺??0)>0){let n=Tv(e.caster)?60:52;",
+     "if(!n)return!0;if(riInState(n,`麻痺`)){let n=Tv(e.caster)?60:52;"),
+    ("let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}",
+     "let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>!riInState(e,`麻痺`));return r&&t.addControl(e,r,`麻痺`,2),!0}"),
+    ("let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&(e.statuses.麻痺??0)<=0);",
+     "let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&!riInState(e,`麻痺`));"),
+    ("if(!n)return!0;let r=(n.statuses.麻痺??0)>0;return t.dealSkillDamage(e,n,228,`physical`)",
+     "if(!n)return!0;let r=riInState(n,`麻痺`);return t.dealSkillDamage(e,n,228,`physical`)"),
+    ("let n=(r.statuses.無策??0)>0;t.dealSkillDamage(e,r,108,`physical`);",
+     "let n=riInState(r,`無策`);t.dealSkillDamage(e,r,108,`physical`);"),
+    ("i=(r.statuses.混乱??0)>0;if(t.dealSkillDamage(e,r,Xm(n),`strategy`)",
+     "i=riInState(r,`混乱`);if(t.dealSkillDamage(e,r,Xm(n),`strategy`)"),
+    ("let n=(r.statuses.混乱??0)>0;if(t.dealSkillDamage(e,r,qm(",
+     "let n=riInState(r,`混乱`);if(t.dealSkillDamage(e,r,qm("),
+    ("let r=(n.statuses.封撃??0)>0||(n.statuses.無策??0)>0;t.dealSkillDamage(e,n,106,`physical`)",
+     "let r=riInState(n,`封撃`)||riInState(n,`無策`);t.dealSkillDamage(e,n,106,`physical`)"),
+    ("let r=(n.statuses.挑発??0)>0,i=(n.statuses.牽制??0)>0;",
+     "let r=riInState(n,`挑発`),i=riInState(n,`牽制`);"),
+    ("(n.statuses.挑発??0)>0||(n.statuses.牽制??0)>0?(e.caster.specialState.skillEvasionCh",
+     "riInState(n,`挑発`)||riInState(n,`牽制`)?(e.caster.specialState.skillEvasionCh"),
+    ("n<2||(e.caster.statuses.威圧??0)>0||(e.caster.specialState.thunderSlashCharges=0,",
+     "n<2||riInState(e.caster,`威圧`)||(e.caster.specialState.thunderSlashCharges=0,"),
+]
+
+# 疾風迅雷（2.10.35）
+# - 発動の数（戦法ごとの平均・1戦の表の「発動」）：元の計算は、行動のたびに「発動」と数えていた（指揮・発動率100%）。
+#   実際は中で武勇で決まる確率（xh。武勇406で84%）を判定していて、外れても数えていた。大将技の追加発動は数えていなかった。
+#   ゲームは、当たった発動と大将技の追加発動を1回ずつ数える（ゲームでは誾千代が大将で8ターン中7〜9回）。
+#   自分で数える戦法（E_）に入れ、当たったとき・追加発動のときに数える。
+# - 大将技の追加発動の確率：元の計算は 16% ＋（武勇 − 100）× 0.1%（hv。武勇406で47%）。上の条件の直しの後だと
+#   8ターンで約9.8回になり、ゲームの7〜9回より多い。深慮遠謀などで戦報から確かめた伸び方（基準値 ×（1 ＋（武勇 − 100）÷ 375）。
+#   STAT_SCALING_PATCHES）にする（武勇406で29%）。
+SHIPPU_PATCHES = [
+    ("var E_=new Set([`梅雪縦横`,", "var E_=new Set([`疾風迅雷`,`梅雪縦横`,"),
+    ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;let r=n=>{",
+     "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;t.recordActualActivation(e);let r=n=>{"),
+    ("t.roll(e.rng,hv(t.varNumber(e.skill,`extra_trigger_chance`,.16),[t.statOf(e.caster,`val`)]))",
+     "t.roll(e.rng,Math.min(1,t.varNumber(e.skill,`extra_trigger_chance`,.16)*(1+Math.max(0,t.statOf(e.caster,`val`)-100)/375)))"),
+    ("n&&(Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))",
+     "n&&(t.recordActualActivation(e),Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))"),
+]
+for old, new in STATE_CONDITION_PATCHES + SHIPPU_PATCHES:
+    assert core.count(old) == 1, f"patch target not found: {old}"
+    core = core.replace(old, new)
 fa = re.search(r"var Fa=\{.*?\};\n", core, re.S)
 assert fa, "Fa not found"
 core = core[:fa.start()] + "var Fa=JSON.parse(`" + as_template_literal(growth) + "`);\n" + core[fa.end():]
@@ -1007,6 +1067,9 @@ DEBUG_HELPERS = (
     "if(!r.used&&r.a===t.actor&&r.as===t.side&&r.t===t.target){r.used=1,t.calc=r;break}}return Array.prototype.push.call(this,t)}),e};\n"
 )
 DEBUG_PATCHES = [
+    # 疾風迅雷は、外の判定（発動率100%）のあとに中で武勇の確率を判定する。発動率の列は中の判定の値にする
+    ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;",
+     "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=n-1);if(!t.roll(e.rng,n))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),!0;"),
     ("var qS=(e,t,n)=>{let r=Qy(", DEBUG_HELPERS + "var qS=(e,t,n)=>{riDbgDetail=n.debugDetail&&n.collectLogs!==!1?[]:null;let r=Qy("),
     ("u=n.collectLogs!==!1,d=u?[]:$,", "u=n.collectLogs!==!1,d=u?riDbgLogs():$,"),
     ("var eC=(e,t,n)=>{let r=Math.max(1,", "var eC=(e,t,n)=>{riDbg=n.debugStats?{rows:{},heroes:{}}:null;let r=Math.max(1,"),

@@ -44,6 +44,7 @@
 //   状態異常  … 行動を妨げる状態（威圧・無策・封撃・混乱など）は、残りターンがなくなっても次の自分の行動の始めまで残り、
 //              その間は同じ状態を付け直せない（ゲームと同じ。2.10.18 から。tools/ri-restore の CONTROL_EXPIRY_PATCHES）。
 //              1戦の結果には「○○の「威圧」効果が消失」「すでに威圧状態のため付与されない」と出る。持続ダメージ（火傷・一揆など）は今までどおり
+//              残っている状態は「〇〇状態の場合」などの戦法の条件でも、その状態と数える（2.10.35 から。STATE_CONDITION_PATCHES）
 //   500戦     … 結果に Tier は出さない（相手が1編成だけなので、どの相手かで Tier の意味が変わるため。2.10.33 から）。Tier は Tier測定だけ
 //   調査用    … 管理者が500戦・1戦を動かしたときだけ、計算部分に記録を頼む（2.10.33 から。tools/ri-restore の DEBUG_PATCHES）。
 //              500戦（options.debugStats）：戦法・特性ごとの発動判定と不発・状態異常を付けた回数と防がれた理由・相手が動けなかった回数・
@@ -59,8 +60,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.34";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.34";
+import * as RI from "./ri/ri-core.js?v=2.10.35";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.35";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -124,7 +125,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.34", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.35", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -530,7 +531,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.34`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.35`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
