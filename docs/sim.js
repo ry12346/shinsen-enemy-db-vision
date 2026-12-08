@@ -23,6 +23,9 @@
 //              回ごとの乱数の種（seed）は全候補で同じにして、候補どうしを同じ乱数で比べる（運の差が点の差に混ざりにくい）。
 //              計算部分の eC が seed を使うのは 2.10.15 から（それまでは呼ぶたびに種を決めていた。tools/ri-restore の SEED_PATCHES）
 //              自軍・入れ替える戦法・候補のチェックは両方のタブで同じもの。結果はタブごとに持つ（sim.optResults.mock / land）
+//              候補の一覧は、所持戦法（同期した所持情報 state.myInventory.tactics）だけを出す。「未所持の戦法も出す」で全部（2.10.19 から）。
+//              所持情報がない（同期していない・読み込めない）ときは、チェック欄を出さずに全部を出す。
+//              隠れている戦法のチェックは残すが、数えず・比べない（「すべて選ぶ／外す」も見えている戦法だけ）
 //   状態異常  … 行動を妨げる状態（威圧・無策・封撃・混乱など）は、残りターンがなくなっても次の自分の行動の始めまで残り、
 //              その間は同じ状態を付け直せない（ゲームと同じ。2.10.18 から。tools/ri-restore の CONTROL_EXPIRY_PATCHES）。
 //              1戦の結果には「○○の「威圧」効果が消失」「すでに威圧状態のため付与されない」と出る。持続ダメージ（火傷・一揆など）は今までどおり
@@ -34,8 +37,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.18";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.18";
+import * as RI from "./ri/ri-core.js?v=2.10.19";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.19";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -95,7 +98,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.18", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.19", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -401,7 +404,8 @@ export function createSimulator(deps) {
     tierSubmit: true,
     busy: false,
     progress: "",
-    opt: { target: "0.0", byHero: {}, legacy: null, listOpen: false, open: false },
+    // showUnowned：候補の一覧に未所持の戦法も出す（初期値は所持戦法だけ）
+    opt: { target: "0.0", byHero: {}, legacy: null, listOpen: false, open: false, showUnowned: false },
     // 戦法の最適化の結果（タブごと）。optRunning：計算中のタブ（mock・land）
     optResults: { mock: null, land: null },
     optRunning: "",
@@ -444,6 +448,7 @@ export function createSimulator(deps) {
     sim.opt.legacy = names(saved?.legacy ?? saved?.skills);
     if (/^[012]\.[01]$/.test(saved?.target ?? "")) sim.opt.target = saved.target;
     sim.opt.open = Boolean(saved?.open);
+    sim.opt.showUnowned = Boolean(saved?.showUnowned);
   } catch {
     // 保存がなくても動く（候補なし）
   }
@@ -467,7 +472,7 @@ export function createSimulator(deps) {
   }
   const persistOpt = () => {
     try {
-      window.localStorage.setItem(LAND_OPT_KEY, JSON.stringify({ byHero: sim.opt.byHero, legacy: sim.opt.legacy, target: sim.opt.target, open: sim.opt.open }));
+      window.localStorage.setItem(LAND_OPT_KEY, JSON.stringify({ byHero: sim.opt.byHero, legacy: sim.opt.legacy, target: sim.opt.target, open: sim.opt.open, showUnowned: sim.opt.showUnowned }));
     } catch {
       // 保存できない環境でも最適化はできる
     }
@@ -497,7 +502,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.18`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.19`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -2061,12 +2066,21 @@ export function createSimulator(deps) {
       if (target.checked) set.add(name);
       else set.delete(name);
       setOptChecked([...set]);
-      const names = new Set(optSkillPool().map(label));
+      const names = new Set(optVisiblePool().map(label));
       const count = optChecked().filter((n) => names.has(n)).length;
       const el = document.querySelector("[data-sim-opt-count]");
       if (el) el.textContent = String(count);
       const run = document.querySelector('[data-action="sim-opt-run"]');
       if (run) run.disabled = !(count && optReady(run.dataset.kind) && optTargets().length && !sim.busy);
+      return true;
+    }
+    if (target.matches("[data-sim-opt-unowned]")) {
+      sim.opt.showUnowned = target.checked;
+      sim.opt.listOpen = true;
+      persistOpt();
+      const y = window.scrollY;
+      renderBody();
+      window.scrollTo({ top: y });
       return true;
     }
     if (target.dataset.actionChange === "sim-land-select") {
@@ -2168,6 +2182,20 @@ export function createSimulator(deps) {
     return sim.skills.filter((s) => s.rarity === "S" && !s.npc_only && !s.unreleased && !(s.is_unique && !s.is_teachable));
   }
 
+  // 所持戦法の名前（同期した所持情報。模擬戦の戦法名にそろえる）。所持情報がなければ null
+  function optOwned() {
+    const tactics = state.myInventory?.tactics ?? [];
+    if (!tactics.length) return null;
+    return new Set(tactics.map((t) => String(t?.name ?? "").trim()).filter(Boolean).map((name) => label(skillOf(name)) || name));
+  }
+
+  // 候補の一覧に出す戦法（所持情報があり「未所持の戦法も出す」でなければ、所持戦法だけ）
+  function optVisiblePool() {
+    const owned = optOwned();
+    const pool = optSkillPool();
+    return owned && !sim.opt.showUnowned ? pool.filter((s) => owned.has(label(s))) : pool;
+  }
+
   function optTargets() {
     const team = sim.teams.A;
     return team.members.flatMap((m, i) => (m.hero
@@ -2191,7 +2219,8 @@ export function createSimulator(deps) {
   function optHtml(kind) {
     const ready = optReady(kind);
     const foe = OPT_FOE[kind];
-    const pool = optSkillPool();
+    const owned = optOwned();
+    const pool = optVisiblePool();
     const [ti, tk] = sim.opt.target.split(".").map(Number);
     const problem = (s) => (sim.teams.A.members[ti]?.hero ? skillProblem(sim.teams.A, ti, tk, label(s)) : "");
     const checked = new Set(optChecked());
@@ -2208,7 +2237,7 @@ export function createSimulator(deps) {
     const kinds = [...groups.keys()].sort((x, y) => (order.indexOf(x) + 1 || 99) - (order.indexOf(y) + 1 || 99));
     const list = kinds.map((k) => `<div class="sim-opt-group"><strong>${escapeHtml(k)}</strong><div class="sim-opt-list">${groups.get(k)
       .sort((x, y) => label(x).localeCompare(label(y), "ja"))
-      .map((s) => `<label class="sim-check"><input type="checkbox" data-sim-opt-skill="${escapeAttr(label(s))}" ${checked.has(label(s)) ? "checked" : ""} /> <span>${escapeHtml(label(s))}${problem(s) ? ` <small class="muted">（効きません）</small>` : ""}</span></label>`)
+      .map((s) => `<label class="sim-check"><input type="checkbox" data-sim-opt-skill="${escapeAttr(label(s))}" ${checked.has(label(s)) ? "checked" : ""} /> <span>${escapeHtml(label(s))}${owned && !owned.has(label(s)) ? ` <small class="muted">（未所持）</small>` : ""}${problem(s) ? ` <small class="muted">（効きません）</small>` : ""}</span></label>`)
       .join("")}</div></div>`).join("");
     const running = sim.busy && sim.optRunning === kind;
     return `<details class="card sim-opt" data-sim-opt-card ${sim.opt.open || running ? "open" : ""}>
@@ -2220,8 +2249,9 @@ export function createSimulator(deps) {
       ${kind === "mock" && !ready ? `<p class="muted">敵軍の武将を選ぶと使えます。</p>` : ""}
       <details class="sim-opt-pick" data-sim-opt-list ${sim.opt.listOpen ? "open" : ""}>
         <summary>${hero ? `${escapeHtml(hero)}の` : ""}候補のS戦法（<span data-sim-opt-count>${count}</span>個を選択中）</summary>
+        ${owned ? `<label class="sim-check sim-opt-unowned"><input type="checkbox" data-sim-opt-unowned ${sim.opt.showUnowned ? "checked" : ""} /> <span>未所持の戦法も出す</span></label>` : ""}
         <div class="button-row sim-opt-bulk"><button type="button" class="secondary-button" data-action="sim-opt-all">すべて選ぶ</button><button type="button" class="secondary-button" data-action="sim-opt-none">すべて外す</button></div>
-        ${list}
+        ${list || `<p class="muted">所持しているS戦法がありません。</p>`}
       </details>
       <p class="muted sim-troop-note">候補を500戦×${OPT_ROUNDS}回ずつ戦わせ、平均点の高い上位${OPT_SHOW}つを出します。候補が${OPT_FINALISTS}個より多いときは、先に500戦ずつ戦わせて得点の高い${OPT_FINALISTS}個に絞ります。候補が多いと数分かかります。</p>
       <div class="button-row sim-actions">
@@ -2263,7 +2293,7 @@ export function createSimulator(deps) {
     battle(base);
     const used = optUsedSkills(base, i, k);
     const checked = new Set(optChecked());
-    const pool = optSkillPool().map(label).filter((n) => checked.has(n));
+    const pool = optVisiblePool().map(label).filter((n) => checked.has(n));
     const skipped = pool.filter((n) => used.has(n));
     const inactive = pool.filter((n) => !used.has(n)).map((n) => ({ name: n, why: skillProblem(base, i, k, n) })).filter((x) => x.why);
     const off = new Set(inactive.map((x) => x.name));
@@ -2402,7 +2432,10 @@ export function createSimulator(deps) {
         renderBody();
         revealResult();
       } else if (action === "sim-opt-all" || action === "sim-opt-none") {
-        setOptChecked(action === "sim-opt-all" ? optSkillPool().map(label) : []);
+        // 見えている戦法だけを選ぶ・外す（隠れている未所持の戦法のチェックはそのまま）
+        const shown = new Set(optVisiblePool().map(label));
+        const kept = optChecked().filter((n) => !shown.has(n));
+        setOptChecked(action === "sim-opt-all" ? [...kept, ...shown] : kept);
         sim.opt.listOpen = true;
         renderBody();
       } else if (action === "sim-opt-run") {
