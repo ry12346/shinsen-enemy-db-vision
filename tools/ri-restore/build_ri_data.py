@@ -6,8 +6,9 @@ source_dir（研究所のビルド済みファイルから取り出したもの�
   ri-core.base.js   計算部分（extract.html で生成）
   ri-heroes.json    研究所の武将データ
   ri-growth.json    研究所の Lv1・成長値の表
-  ri-templates.json 標準テンプレ（テンプレ編成の記事から convert_article_templates.py で作る。いまは2026年11月のS5の記事）
-  ri-league.json    標準テンプレのリーグ戦の結果（league/league.html で作る。なければ標準テンプレをすべて出す）
+  ri-templates.json 環境テンプレ（テンプレ編成の記事から convert_article_templates.py で作る。いまは2026年11月のS5の記事）
+  ri-templates-standard.json 標準テンプレ（元の計算に入っていた105編成。S4の記事。2.10.30 までの標準テンプレ）
+  ri-league.json    環境テンプレのリーグ戦の結果（league/league.html で作る。なければ環境テンプレをすべて出す）
 databook_data_dir  真戦データ帳の data/（heroes.json, skills.json）
 out_dir            作戦室の docs/ri/
 
@@ -32,6 +33,7 @@ out.mkdir(parents=True, exist_ok=True)
 ri_heroes = json.loads((src / "ri-heroes.json").read_text(encoding="utf-8"))
 ri_growth = json.loads((src / "ri-growth.json").read_text(encoding="utf-8"))
 ri_templates = json.loads((src / "ri-templates.json").read_text(encoding="utf-8"))
+std_templates = json.loads((src / "ri-templates-standard.json").read_text(encoding="utf-8"))
 core = (src / "ri-core.base.js").read_text(encoding="utf-8")
 db_heroes = json.loads((databook / "heroes.json").read_text(encoding="utf-8"))
 db_skills = json.loads((databook / "skills.json").read_text(encoding="utf-8"))
@@ -479,7 +481,8 @@ CORE_PATCHES += SEED_PATCHES
 # - Wb：lingeringControls に同じ状態（畏縮・萎縮は同じもの扱い）があれば付けない
 # - bS：付いている・残っている状態を付けようとしたら「すでに威圧状態のため付与されない」をログに出す（Mb の状態だけ）
 # - Ub（状態を消す）：lingeringControls からも消す
-# 残っている間の状態は、付け直せないことにだけ使う（「威圧状態の敵に」などの条件や、行動の可否には使わない）。
+# 残っている間の状態は、付け直せないことと、「〇〇状態の場合」などの戦法の条件に使う（条件は 2.10.35 から。STATE_CONDITION_PATCHES）。
+# 行動の可否（麻痺・威圧で動けない）には使わない（次の行動の始めに消えるので、その行動は止めない）。
 # 持続ダメージ（火傷・一揆など。Fv）は別の仕組みで、同じ武将の同じ戦法なら残りターンを付け直す（今までどおり）。
 CONTROL_EXPIRY_PATCHES = [
     ("var BS=(e,t)=>{t.forEach(t=>{!Mb.has(t)||(e.statuses[t]??0)<=0||(--e.statuses[t],e.statuses[t]>0||(delete e.statuses[t],delete e.controlSources[t]))})};",
@@ -824,10 +827,25 @@ for tid, must, order in TEMPLATE_ORDER_FIXES:
 # 標準テンプレの兵種の名前。記事（S4・S5 とも）は騎兵を「騎馬」と書くが、計算部分の兵種（za）は「騎兵」しか読めず、
 # 騎兵の編成は兵種なし（兵種相性・兵種Lv・騎兵の兵種戦法なし）で戦っていた（2.10.31 まで。S5 では134編成のうち43編成）。
 TEMPLATE_TROOP_NAMES = {"騎馬": "騎兵"}
-for t in ri_templates:
+for t in ri_templates + std_templates:
     t["troop_types"] = [TEMPLATE_TROOP_NAMES.get(x, x) for x in t.get("troop_types") or []]
     unknown = [x for x in t["troop_types"] if x not in ("足軽", "弓兵", "騎兵", "鉄砲", "器械")]
-    assert not unknown, f"標準テンプレの兵種が読めない: {t['id']} {unknown}"
+    assert not unknown, f"テンプレの兵種が読めない: {t['id']} {unknown}"
+
+# 標準テンプレ（元の計算に入っていた105編成。2.10.34 から、環境テンプレとは別の一覧で出す）。
+# 2.10.30 まで出していたものと同じにする（下の直しのほかは source のまま。Tier は元の Tier のまま）。
+# 兵種の名前（騎馬→騎兵）は上で直している（2.10.30 までは騎兵の編成が兵種なしで戦っていた。S4 では105編成のうち33編成）。
+# リーグ戦・Tier測定には使わないので、リーグ戦の key にも入れない。
+# - s4-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
+#   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（2.10.27 から）。
+STD_TEMPLATE_FOCUS_FIXES = [
+    ("s4-codomo-001", "c62", "統率＋魅力", "魅力"),
+]
+for tid, cid, old, new in STD_TEMPLATE_FOCUS_FIXES:
+    hits = [m for t in std_templates if t["id"] == tid for m in t["members"] if m["commander_id"] == cid]
+    assert len(hits) == 1 and hits[0]["stat_focus"] == old, f"template fix target not found: {tid} {cid}"
+    hits[0]["stat_focus"] = new
+assert not {t["id"] for t in std_templates} & {t["id"] for t in ri_templates}, "標準テンプレと環境テンプレの id が重なっている"
 
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
@@ -924,6 +942,71 @@ self_names = self_scaled_cases(core)
 core = core[:start] + as_template_literal(ri_skills) + core[end:]
 core = patch_core(core)
 core = skill_level_patch(core, self_names)
+
+# 「〇〇状態の場合」の条件（2.10.35）。行動を妨げる状態は、残りターンがなくなっても次の自分の行動の始めまで残り、
+# その間は付け直せない（CONTROL_EXPIRY_PATCHES。ログに「すでに麻痺状態のため付与されない」）。ところが戦法の条件は
+# 残りターン（statuses）だけを見ていて、残っているだけの状態を「その状態」と数えていなかった。
+# 例：立花誾千代（速い）が前のターンに付けた疾風迅雷の麻痺（1ターン）は、次のターンの誾千代の行動では残っているだけなので、
+# 付け直せないのに回復（対象が麻痺状態の場合）も出ない。電光雷轟（すでに麻痺なら雷鳴）・霹靂一撃（会心）も同じ。
+# S5 の環境テンプレ（誾千代・道雪・氏康）で、疾風迅雷が当たった相手の29%がこの「残っているだけ」だった。
+# 戦法の条件では、残っている状態もその状態と数える（riInState）。行動の可否（zS）・状態の効果（回復不可・封撃など）は今までどおり。
+# - 疾風迅雷：回復と大将技（追加発動）の条件。電光雷轟：雷鳴の条件（下の DENKOU_PATCHES）。霹靂一撃：会心の条件
+# - 越後二天（無策）・表裏比興／瞬息万変（混乱）・千軍辟易（封撃・無策）・殿軍奮戦／機に乗ず（挑発・牽制）・雷神斬り（自身の威圧）
+STATE_CONDITION_PATCHES = [
+    ("var Bb=(e,t)=>zb(e,t)!==null;",
+     "var riInState=(e,t)=>Rb(t).some(x=>(e.statuses[x]??0)>0||!!e.lingeringControls?.[x]);var Bb=(e,t)=>zb(e,t)!==null;"),
+    ("let r=n=>{let r=(n.statuses.麻痺??0)>0;t.dealSkillDamage(e,n,76,`physical`);",
+     "let r=n=>{let r=riInState(n,`麻痺`);t.dealSkillDamage(e,n,76,`physical`);"),
+    ("if(!n)return!0;let r=(n.statuses.麻痺??0)>0;return t.dealSkillDamage(e,n,228,`physical`)",
+     "if(!n)return!0;let r=riInState(n,`麻痺`);return t.dealSkillDamage(e,n,228,`physical`)"),
+    ("let n=(r.statuses.無策??0)>0;t.dealSkillDamage(e,r,108,`physical`);",
+     "let n=riInState(r,`無策`);t.dealSkillDamage(e,r,108,`physical`);"),
+    ("i=(r.statuses.混乱??0)>0;if(t.dealSkillDamage(e,r,Xm(n),`strategy`)",
+     "i=riInState(r,`混乱`);if(t.dealSkillDamage(e,r,Xm(n),`strategy`)"),
+    ("let n=(r.statuses.混乱??0)>0;if(t.dealSkillDamage(e,r,qm(",
+     "let n=riInState(r,`混乱`);if(t.dealSkillDamage(e,r,qm("),
+    ("let r=(n.statuses.封撃??0)>0||(n.statuses.無策??0)>0;t.dealSkillDamage(e,n,106,`physical`)",
+     "let r=riInState(n,`封撃`)||riInState(n,`無策`);t.dealSkillDamage(e,n,106,`physical`)"),
+    ("let r=(n.statuses.挑発??0)>0,i=(n.statuses.牽制??0)>0;",
+     "let r=riInState(n,`挑発`),i=riInState(n,`牽制`);"),
+    ("(n.statuses.挑発??0)>0||(n.statuses.牽制??0)>0?(e.caster.specialState.skillEvasionCh",
+     "riInState(n,`挑発`)||riInState(n,`牽制`)?(e.caster.specialState.skillEvasionCh"),
+    ("n<2||(e.caster.statuses.威圧??0)>0||(e.caster.specialState.thunderSlashCharges=0,",
+     "n<2||riInState(e.caster,`威圧`)||(e.caster.specialState.thunderSlashCharges=0,"),
+]
+
+# 電光雷轟（2.10.35）。ゲームの戦報では、1回の発動で「対象」と「ほかの敵1人」の2人に、順に麻痺の判定をする。
+# それぞれ、麻痺でなければ麻痺（2ターン）を付ける。すでに麻痺なら「[武将]すでに「麻痺」状態」と出て雷鳴（敵全体に52%。大将なら60%）、
+# そのあと麻痺でない敵1人に麻痺（戦法の説明の「さらに麻痺状態でない敵単体に麻痺を付与」）。ほかの1人は、麻痺かどうかに関係なくランダムに選ぶ。
+# 戦報の例：麻痺の誾千代（対象）→ 雷鳴 → 道雪に麻痺 → ほかの1人が道雪（いま麻痺になった）→ 雷鳴 → 氏康に麻痺。
+# 元の計算は対象だけを判定していて、ほかの1人で雷鳴が出ることはなかった（対象が麻痺でなければ、対象と麻痺でない敵1人に麻痺）。
+# ログも、雷鳴の前の「すでに麻痺」がなく、いきなり全体のダメージになっていた。
+# 麻痺かどうかは、残っているだけの麻痺も数える（riInState。上の STATE_CONDITION_PATCHES）。
+DENKOU_PATCHES = [
+    ("case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;if((n.statuses.麻痺??0)>0){let n=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(r=>{t.dealSkillDamage(e,r,n,`physical`)});let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}t.addControl(e,n,`麻痺`,2);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}",
+     "case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;let i=n=>{if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),Q(e.logs,e,`電光雷轟: 雷鳴を発動`);let r=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(n=>{t.dealSkillDamage(e,n,r,`physical`)});let a=t.aliveRandom(e.enemies,e.rng,e).find(e=>!riInState(e,`麻痺`));a&&t.addControl(e,a,`麻痺`,2);return}t.addControl(e,n,`麻痺`,2)};i(n);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id);return r&&i(r),!0}"),
+]
+
+# 疾風迅雷（2.10.35）
+# - 発動の数（戦法ごとの平均・1戦の表の「発動」）：元の計算は、行動のたびに「発動」と数えていた（指揮・発動率100%）。
+#   実際は中で武勇で決まる確率（xh。武勇406で84%）を判定していて、外れても数えていた。大将技の追加発動は数えていなかった。
+#   ゲームは、当たった発動と大将技の追加発動を1回ずつ数える（ゲームでは誾千代が大将で8ターン中7〜9回）。
+#   自分で数える戦法（E_）に入れ、当たったとき・追加発動のときに数える。
+# - 大将技の追加発動の確率：元の計算は 16% ＋（武勇 − 100）× 0.1%（hv。武勇406で47%）。上の条件の直しの後だと
+#   8ターンで約9.8回になり、ゲームの7〜9回より多い。深慮遠謀などで戦報から確かめた伸び方（基準値 ×（1 ＋（武勇 − 100）÷ 375）。
+#   STAT_SCALING_PATCHES）にする（武勇406で29%）。
+SHIPPU_PATCHES = [
+    ("var E_=new Set([`梅雪縦横`,", "var E_=new Set([`疾風迅雷`,`梅雪縦横`,"),
+    ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;let r=n=>{",
+     "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;t.recordActualActivation(e);let r=n=>{"),
+    ("t.roll(e.rng,hv(t.varNumber(e.skill,`extra_trigger_chance`,.16),[t.statOf(e.caster,`val`)]))",
+     "t.roll(e.rng,Math.min(1,t.varNumber(e.skill,`extra_trigger_chance`,.16)*(1+Math.max(0,t.statOf(e.caster,`val`)-100)/375)))"),
+    ("n&&(Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))",
+     "n&&(t.recordActualActivation(e),Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))"),
+]
+for old, new in STATE_CONDITION_PATCHES + DENKOU_PATCHES + SHIPPU_PATCHES:
+    assert core.count(old) == 1, f"patch target not found: {old}"
+    core = core.replace(old, new)
 fa = re.search(r"var Fa=\{.*?\};\n", core, re.S)
 assert fa, "Fa not found"
 core = core[:fa.start()] + "var Fa=JSON.parse(`" + as_template_literal(growth) + "`);\n" + core[fa.end():]
@@ -961,6 +1044,106 @@ ZS_TEXT = {"tier0": "T0", "tier05": "T0.5", "tier1": "T1", "tier15": "T1.5", "ti
 templates_all_text = json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":"))
 heroes_key_text = json.dumps([{k: v for k, v in h.items() if k != "bingxue"} for h in ri_heroes], ensure_ascii=False, separators=(",", ":"))
 league_key = hashlib.sha256("\n".join([re.sub(r"^var ZS=.*$", "var ZS;", core_text, flags=re.M), heroes_key_text, templates_all_text]).encode("utf-8")).hexdigest()[:16]
+
+# ------------------------------------------------------------ 管理者だけの調査用の記録（2.10.33）
+# 管理者が模擬戦を動かしたときだけ、次を記録する（一般の利用者の計算では何もしない）。
+# - eC（まとめて戦わせる）に options.debugStats を渡すと、戦法・特性ごとに
+#   発動判定の回数・不発の回数・判定に使った発動率の合計（PS）、状態異常を付けた回数と防がれた理由（bS・jx）、
+#   相手が麻痺・威圧で動けなかった回数（zS）、ダメージの回数・会心の回数・無効化された理由（Dx）を数え、
+#   結果の debugStats に入れる。武将ごとには、行動の回数・動けなかった回数・受けた攻撃の回数・無効化した回数。
+# - qS（1戦）に options.debugDetail を渡すと、ダメージ1回ごとの計算の内訳（ダメージ率・攻撃と防御の能力・
+#   兵力の項・乱数・増減の一覧・会心・兵種の相性・凸の差など）を、そのダメージの記録（valueType damage）の calc に付ける。
+#   内訳は Dx で作り、記録が積まれたときに、攻撃した武将・受けた武将が同じで、まだ使っていない一番新しい内訳を付ける。
+# どちらも数えて書き写すだけで、乱数を引かず、戦闘の状態も変えない（同じ種なら結果は同じ）。
+# そのため、リーグ戦の key はこの記録を入れる前の計算部分から作る（上で作った key）。
+DEBUG_HELPERS = (
+    "var riDbg=null,riDbgDetail=null;\n"
+    "var riDbgInc=(e,t,n=1)=>{e[t]=(e[t]??0)+n};\n"
+    "var riDbgRow=(e,t)=>{let n=`${e.side}|${e.name}|${t}`,r=riDbg.rows[n];return r||(r=riDbg.rows[n]={side:e.side,role:e.role??``,actor:e.name,source:t,"
+    "rolls:0,fails:0,probSum:0,hits:0,crits:0,calcDamage:0,applied:{},blocked:{},lost:{},nullified:{}}),!r.role&&e.role&&(r.role=e.role),r};\n"
+    "var riDbgHero=e=>{let t=`${e.side}|${e.name}`,n=riDbg.heroes[t];return n||(n=riDbg.heroes[t]={side:e.side,role:e.role??``,actor:e.name,"
+    "actions:0,lost:{},hitsTaken:0,nullified:{}}),n};\n"
+    "var riDbgSrc=(e,t)=>e?Fx(e):t===`normal`?`通常攻撃`:`その他`;\n"
+    "var riDbgStatus=(e,t,n,r)=>{if(!riDbg||!e)return;let i=riDbgRow(e,t);r?riDbgInc(i.blocked,`${n}:${r}`):riDbgInc(i.applied,n)};\n"
+    "var riDbgAct=(e,t)=>{if(!riDbg)return;let n=riDbgHero(e);if(n.actions+=1,!t)return;riDbgInc(n.lost,t);let r=e.controlSources?.[t];"
+    "r&&riDbgInc(riDbgRow({side:e.side===`ally`?`enemy`:`ally`,name:r.actorName},r.sourceSkill).lost,t)};\n"
+    "var riDbgNull=(e,t,n,r,i)=>{riDbg&&e&&t&&(riDbgInc(riDbgRow(e,riDbgSrc(n,r)).nullified,i),riDbgInc(riDbgHero(t).nullified,i));return{amount:0,critical:!1}};\n"
+    "var riDbgHit=(e,t,n,r,i,a)=>{if(!riDbg)return;let o=riDbgRow(e,riDbgSrc(n,r));o.hits+=1,a&&(o.crits+=1),o.calcDamage+=i,riDbgHero(t).hitsTaken+=1};\n"
+    "var riDbgLogs=()=>{let e=[];return riDbgDetail&&(e.push=function(t){if(t&&t.valueType===`damage`)for(let n=riDbgDetail.length-1;n>=0;n--){let r=riDbgDetail[n];"
+    "if(!r.used&&r.a===t.actor&&r.as===t.side&&r.t===t.target){r.used=1,t.calc=r;break}}return Array.prototype.push.call(this,t)}),e};\n"
+)
+DEBUG_PATCHES = [
+    # 電光雷轟の雷鳴の前の「すでに麻痺」も、状態異常の「すでに」に数える
+    ("if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),",
+     "if(riInState(n,`麻痺`)){riDbgStatus(e.caster,Fx(e.skill),`麻痺`,`すでに`),Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),"),
+    # 疾風迅雷は、外の判定（発動率100%）のあとに中で武勇の確率を判定する。発動率の列は中の判定の値にする
+    ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;",
+     "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=n-1);if(!t.roll(e.rng,n))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),!0;"),
+    ("var qS=(e,t,n)=>{let r=Qy(", DEBUG_HELPERS + "var qS=(e,t,n)=>{riDbgDetail=n.debugDetail&&n.collectLogs!==!1?[]:null;let r=Qy("),
+    ("u=n.collectLogs!==!1,d=u?[]:$,", "u=n.collectLogs!==!1,d=u?riDbgLogs():$,"),
+    ("var eC=(e,t,n)=>{let r=Math.max(1,", "var eC=(e,t,n)=>{riDbg=n.debugStats?{rows:{},heroes:{}}:null;let r=Math.max(1,"),
+    ("M=QS(j);return{runs:r,", "M=QS(j),riOut=riDbg;riDbg=null;return{debugStats:riOut,runs:r,"),
+    # 発動判定（PS）：m は戦法の持ち主、p は戦法名、x は発動率
+    ("if(!g&&c()>x){let e=dg(n,h,y);", "if(riDbg&&!g){let q=riDbgRow(m,p);q.rolls+=1,q.probSum+=Math.min(1,Math.max(0,x))}if(!g&&c()>x){let e=dg(n,h,y);"),
+    ("else{_y(n,h,y,b),S&&", "else{riDbg&&(riDbgRow(m,p).fails+=1),_y(n,h,y,b),S&&"),
+    # 行動の始めの麻痺・威圧の判定
+    ("let u=zS(n,r);if(u){", "let u=zS(n,r);riDbg&&riDbgAct(n,u);if(u){"),
+]
+# 同じ書き方が別の関数にもあるので、関数の中だけで置き換える
+DEBUG_FN_PATCHES = {
+    "var bS=": [
+        ("if(!o)return;if(t=o,", "if(!o)return riDbgStatus(e.caster,Fx(e.skill),n,`特性`);if(t=o,"),
+        ("message:`${t.name}は疲弊を無効化`});return}", "message:`${t.name}は疲弊を無効化`});return riDbgStatus(e.caster,Fx(e.skill),n,`無効`)}"),
+        ("message:`${t.name}は${n}耐性で${n}を無効化`});return}", "message:`${t.name}は${n}耐性で${n}を無効化`});return riDbgStatus(e.caster,Fx(e.skill),n,`耐性`)}"),
+        ("message:`${t.name}は洞察で${n}を無効化`});return}", "message:`${t.name}は洞察で${n}を無効化`});return riDbgStatus(e.caster,Fx(e.skill),n,`洞察`)}"),
+        ("message:`兵学の耐性で${n}を防いだ`});return}", "message:`兵学の耐性で${n}を防いだ`});return riDbgStatus(e.caster,Fx(e.skill),n,`兵学`)}"),
+        ("状態のため付与されない`});return}", "状態のため付与されない`});return riDbgStatus(e.caster,Fx(e.skill),n,`すでに`)}"),
+        ("let s=Wb(e.caster,t,n,r,e.skill,i);if(!s)return;Ib(e.controlStats,e.caster,t,n),",
+         "let s=Wb(e.caster,t,n,r,e.skill,i);if(!s)return riDbgStatus(e.caster,Fx(e.skill),n,`すでに`);riDbgStatus(e.caster,Fx(e.skill),n,null),Ib(e.controlStats,e.caster,t,n),"),
+    ],
+    "var jx=": [
+        ("if(!p)return;if(e===`疲弊`", "if(!p)return riDbgStatus(r,Fx(n),e,`特性`);if(e===`疲弊`"),
+        ("message:`${p.name}は疲弊を無効化`});return}", "message:`${p.name}は疲弊を無効化`});return riDbgStatus(r,Fx(n),e,`無効`)}"),
+        ("message:`${p.name}は洞察で${e}を無効化`});return}", "message:`${p.name}は洞察で${e}を無効化`});return riDbgStatus(r,Fx(n),e,`洞察`)}"),
+        ("message:`兵学の耐性で${e}を防いだ`});return}", "message:`兵学の耐性で${e}を防いだ`});return riDbgStatus(r,Fx(n),e,`兵学`)}"),
+        ("let h=Wb(r,p,e,m,n);if(!h)return;Ib(d,r,p,e),",
+         "let h=Wb(r,p,e,m,n);if(!h)return riDbgStatus(r,Fx(n),e,`すでに`);riDbgStatus(r,Fx(n),e,null),Ib(d,r,p,e),"),
+    ],
+    # ダメージ（Dx）：e 攻撃した武将、t 受けた武将、n 戦法、i 種類（normal は通常攻撃）。鉄壁の中では e が別の値になるので riA に取っておく
+    "var Dx=": [
+        ("var Dx=(e,t,n,r,i,a,o)=>{let s=", "var Dx=(e,t,n,r,i,a,o)=>{let riA=e,riAtk=0,riDef=0,s="),
+        ("if(Vb(e,r))return{amount:0,critical:!1};", "if(Vb(e,r))return riDbgNull(e,t,n,i,`疲弊`);"),
+        ("(t.specialState.normalAttackNullifyChance??0)/100)return{amount:0,critical:!1};", "(t.specialState.normalAttackNullifyChance??0)/100)return riDbgNull(e,t,n,i,`通常攻撃無効`);"),
+        ("if(e!==2)return e||--t.specialState.ironWallCharges,{amount:0,critical:!1}}", "if(e!==2)return e||--t.specialState.ironWallCharges,riDbgNull(riA,t,n,i,`鉄壁`)}"),
+        ("u>0&&r()<u/100)return{amount:0,critical:!1};", "u>0&&r()<u/100)return riDbgNull(e,t,n,i,`回避`);"),
+        ("if(C.evaded)return{amount:0,critical:!1};", "if(C.evaded)return riDbgNull(e,t,n,i,`回避`);"),
+        ("g=Ry(a?a.attackStats.reduce((t,n)=>t+Yb(e,n),0):f,a?a.defenseStats.reduce((e,n)=>e+Yb(t,n)*(n===`lea`?1-m:1),0):h,",
+         "g=Ry(riAtk=a?a.attackStats.reduce((t,n)=>t+Yb(e,n),0):f,riDef=a?a.defenseStats.reduce((e,n)=>e+Yb(t,n)*(n===`lea`?1-m:1),0):h,"),
+        ("O=Math.max(S,x)*zh(y)*E*D*C.criticalMultiplier*w*e.troopAffinityModifier*T;return",
+         "O=Math.max(S,x)*zh(y)*E*D*C.criticalMultiplier*w*e.troopAffinityModifier*T;riDbgHit(e,t,n,i,O,C.critical),"
+         "riDbgDetail&&riDbgDetail.push({a:e.name,as:e.side,t:t.name,src:riDbgSrc(n,i),kind:s,skillType:_,rate:d,atk:riAtk,def:riDef,pen:m,hp:e.hp,"
+         "base:g,rand:v,mods:[...y],modMul:zh(y),floor:S,raw:x,crit:C.criticalMultiplier,critBonus:w,affinity:e.troopAffinityModifier,bt:T,extra:E*D,amount:O});return"),
+    ],
+}
+
+
+def debug_patch(text):
+    for old, new in DEBUG_PATCHES:
+        assert text.count(old) == 1, f"debug patch target: {old}"
+        text = text.replace(old, new)
+    for head, pairs in DEBUG_FN_PATCHES.items():
+        assert text.count(head) == 1, f"debug function: {head}"
+        st = text.index(head)
+        en = text.index("\nvar ", st)
+        fn = text[st:en]
+        for old, new in pairs:
+            assert fn.count(old) == 1, f"debug patch target in {head}: {old}"
+            fn = fn.replace(old, new)
+        text = text[:st] + fn + text[en:]
+    return text
+
+
+core_text = debug_patch(core_text)
 league_dir = Path(__file__).resolve().parent / "league"
 (league_dir / "ri-templates-all.json").write_text(json.dumps({"key": league_key, "templates": ri_templates}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
@@ -1069,6 +1252,7 @@ else:
 (out / "ri-core.js").write_text(core_text, encoding="utf-8")
 (out / "ri-heroes.json").write_text(heroes_text, encoding="utf-8")
 (out / "ri-templates.json").write_text(json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+(out / "ri-templates-standard.json").write_text(json.dumps(std_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 report = {
     "league": league_report,
     "heroes": {"ri": len(ri_heroes) - len(added_h), "matched": matched_h, "added": added_h},
