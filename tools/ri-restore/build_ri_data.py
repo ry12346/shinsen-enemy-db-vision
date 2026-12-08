@@ -393,6 +393,43 @@ SEED_PATCHES = [
 ]
 CORE_PATCHES += SEED_PATCHES
 
+# 行動を妨げる状態（Mb：無策・封撃・武器破壊・混乱・疲弊・回復不可・挑発・牽制・麻痺・威圧・畏縮・萎縮）の消え方。
+# 元の計算は、行動の後に残りターンを1減らし（BS）、0になったらすぐ消していた。
+# ゲームでは、残りターンがなくなっても次の自分の行動の始め（準備期間）まで状態が残り、そこで「効果が消失」と出る。
+# その間は同じ状態を付け直せない（すでに付いている状態は付かない。元の計算も Wb の zb で付かない）。
+# 元の計算では、威圧で行動を止められた武将に、次のターン、先に動く武将がまた威圧を付けられて、2ターン続けて止まっていた。
+# - BS：残りが0になったら、状態は消して lingeringControls（次の行動の始めまで残っている状態）に入れる
+# - 行動の始め：lingeringControls を消して「○○の「威圧」効果が消失」をログに出す（気炎万丈の封撃判定などより前）
+# - Wb：lingeringControls に同じ状態（畏縮・萎縮は同じもの扱い）があれば付けない
+# - bS：付いている・残っている状態を付けようとしたら「すでに威圧状態のため付与されない」をログに出す（Mb の状態だけ）
+# - Ub（状態を消す）：lingeringControls からも消す
+# 残っている間の状態は、付け直せないことにだけ使う（「威圧状態の敵に」などの条件や、行動の可否には使わない）。
+# 持続ダメージ（火傷・一揆など。Fv）は別の仕組みで、同じ武将の同じ戦法なら残りターンを付け直す（今までどおり）。
+CONTROL_EXPIRY_PATCHES = [
+    ("var BS=(e,t)=>{t.forEach(t=>{!Mb.has(t)||(e.statuses[t]??0)<=0||(--e.statuses[t],e.statuses[t]>0||(delete e.statuses[t],delete e.controlSources[t]))})};",
+     "var BS=(e,t)=>{t.forEach(t=>{!Mb.has(t)||(e.statuses[t]??0)<=0||(--e.statuses[t],e.statuses[t]>0||(delete e.statuses[t],delete e.controlSources[t],(e.lingeringControls??={})[t]=1))})};"),
+    ("g=new Set(Object.keys(n.statuses).filter(e=>Mb.has(e))),_=!1;try{",
+     "g=new Set(Object.keys(n.statuses).filter(e=>Mb.has(e))),_=!1;try{if(n.lingeringControls){Object.keys(n.lingeringControls).forEach(t=>{d!==$&&d.push({turn:e,side:n.side,actor:n.name,actorHp:n.hp,effect:t,message:`${n.name}の「${t}」効果が消失`})});delete n.lingeringControls}"),
+    ("zb(t,n))return null;t.statuses[n]=Math.max(1,r)",
+     "zb(t,n)||Rb(n).some(x=>t.lingeringControls?.[x]))return null;t.statuses[n]=Math.max(1,r)"),
+    ("let s=Wb(e.caster,t,n,r,e.skill,i);if(!s)return;",
+     "if(Mb.has(n)&&(zb(t,n)||Rb(n).some(x=>t.lingeringControls?.[x]))){e.logs!==$&&e.logs.push({turn:e.turn,side:e.caster.side,actor:e.caster.name,actorHp:e.caster.hp,target:t.name,targetSide:t.side,message:`${Fx(e.skill)}: ${t.name}はすでに${n}状態のため付与されない`});return}let s=Wb(e.caster,t,n,r,e.skill,i);if(!s)return;"),
+    ("var Ub=(e,t)=>{Rb(t).forEach(t=>{delete e.statuses[t],delete e.controlSources[t]})};",
+     "var Ub=(e,t)=>{Rb(t).forEach(t=>{delete e.statuses[t],delete e.controlSources[t],e.lingeringControls&&delete e.lingeringControls[t]})};"),
+]
+CORE_PATCHES += CONTROL_EXPIRY_PATCHES
+
+# 行動の記録に「先攻で動いたか」を付ける（actionActorFirst）。行動順は、ターンの始めに先攻のある武将を先にして、
+# 次に速度の順で決めている。作戦室の1戦の結果で、速度が低いのに先に動いた武将の見出しに「先攻」と出すために使う。
+FIRST_STRIKE_LOG_PATCHES = [
+    ("g=new Set(Object.keys(n.statuses).filter(e=>Mb.has(e))),_=!1;try{",
+     "g=new Set(Object.keys(n.statuses).filter(e=>Mb.has(e))),_=!1,actFirst=(n.statuses.先攻??0)>0;try{"),
+    ("US(d,l,n,u,p,h)}}", "US(d,l,n,u,p,h,actFirst)}}"),
+    ("var US=(e,t,n,r,i,a)=>{e!==$&&e.slice(t).forEach(e=>{e.actionActor=n.name,e.actionSide=n.side,e.actionActorHp=r,e.actionActorSpeed=i,e.actionActorStats=a})};",
+     "var US=(e,t,n,r,i,a,o)=>{e!==$&&e.slice(t).forEach(e=>{e.actionActor=n.name,e.actionSide=n.side,e.actionActorHp=r,e.actionActorSpeed=i,e.actionActorStats=a,o&&(e.actionActorFirst=!0)})};"),
+]
+CORE_PATCHES += FIRST_STRIKE_LOG_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
