@@ -527,6 +527,32 @@ ARTICLE_PATCHES = [
 ]
 CORE_PATCHES += ARTICLE_PATCHES
 
+# 得点（eC の metrics・QS）と Tier の境目（ZS）：標準テンプレ105編成の総当たり（各編成 × Tier測定の相手21編成 × 80戦）で、
+# 得点と標準テンプレの Tier（Tier0〜Tier2）の順位相関が高くなるように直す（ARTICLE_PATCHES の計算で測った値）。
+# - 勝利：引き分けを一律 0.5 勝ではなく、残った兵力の割合で分ける（自軍の残り割合 ÷ (自軍 ＋ 敵の残り割合)）。
+#   8ターン引き分けが多く（全戦闘の3割あまり）、押していた引き分けと押されていた引き分けを区別するため。
+# - 瞬発（1ターンの最大与ダメージ）：重み 0.09 → 0。単独での相関が 0.08 とほぼなく、その分を安定（残兵）に移す（0.09 → 0.18）。
+# - 損害比：満点を 2.4 → 1.5 にする（2.4 に届く編成がほとんどなく、点の差がつきにくかった）。
+# - 順位相関：元の配分 0.509 → この配分 0.538（編成を復元抽出した1,000回のうち 99.7% で上がった。差の90%区間 +0.012〜+0.054）。
+# - Tier の境目：元は 86/72/58/44/30。標準テンプレの Tier と一致する数・ずれの合計が最もよい範囲
+#   （T0.5 68〜70・T1 54〜55・T1.5 39・T2 23）から、T0.5 69・T1 55・T1.5 39・T2 23 にする（一致 49/105、1段以内 96/105）。
+#   T0 は標準テンプレの最高点（78）より上の 80 にする（標準テンプレの Tier0 は3編成しかなく、点で区別できなかった）。
+SCORE_PATCHES = [
+    ("var JS=(e,t)=>",
+     "var riDrawShare=e=>{let t=e.allyMaxHp>0?e.allyHp/e.allyMaxHp:0,n=e.enemyMaxHp>0?e.enemyHp/e.enemyMaxHp:0;return t+n>0?t/(t+n):.5};\n"
+     "var JS=(e,t)=>"),
+    ("b=0,x=0,S=n.seed!=null&&n.seed!==``", "b=0,x=0,riDS=0,S=n.seed!=null&&n.seed!==``"),
+    ("r.summary.outcome===`ally`?l+=1:r.summary.outcome===`enemy`?u+=1:d+=1,Hy(c,r.summary)",
+     "r.summary.outcome===`ally`?l+=1:r.summary.outcome===`enemy`?u+=1:(d+=1,riDS+=riDrawShare(r.summary)),Hy(c,r.summary)"),
+    ("victory:JS((l+d*.5)/r,1)", "victory:JS((l+riDS)/r,1)"),
+    ("exchange:JS(O,2.4)", "exchange:JS(O,1.5)"),
+    ("var QS=e=>Math.round(e.victory*.25+e.output*.12+e.burst*.09+e.multi*.07+e.recovery*.09+e.control*.1+e.destruction*.09+e.stability*.09+e.exchange*.1);",
+     "var QS=e=>Math.round(e.victory*.25+e.output*.12+e.multi*.07+e.recovery*.09+e.control*.1+e.destruction*.09+e.stability*.18+e.exchange*.1);"),
+    ("var ZS=e=>e>=86?`T0`:e>=72?`T0.5`:e>=58?`T1`:e>=44?`T1.5`:e>=30?`T2`:`T3`;",
+     "var ZS=e=>e>=80?`T0`:e>=69?`T0.5`:e>=55?`T1`:e>=39?`T1.5`:e>=23?`T2`:`T3`;"),
+]
+CORE_PATCHES += SCORE_PATCHES
+
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
 # （例：土地守備軍の弓調馬服を Lv4 にしても、武勇−100・双方減少の確率20%）。
