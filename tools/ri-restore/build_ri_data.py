@@ -7,6 +7,7 @@ source_dir（研究所のビルド済みファイルから取り出したもの�
   ri-heroes.json    研究所の武将データ
   ri-growth.json    研究所の Lv1・成長値の表
   ri-templates.json 標準テンプレ（テンプレ編成の記事から convert_article_templates.py で作る。いまは2026年11月のS5の記事）
+  ri-league.json    標準テンプレのリーグ戦の結果（league/league.html で作る。なければ標準テンプレをすべて出す）
 databook_data_dir  真戦データ帳の data/（heroes.json, skills.json）
 out_dir            作戦室の docs/ri/
 
@@ -17,7 +18,9 @@ out_dir            作戦室の docs/ri/
 - 研究所にない武将・戦法（PK3 など）は、データ帳の値から研究所の形式で作る。戦法は研究所の汎用処理
   （ダメージ率・回復率・持続ダメージ・制御などの項目）で動く。
 """
+import hashlib
 import json
+import math
 import re
 import sys
 import unicodedata
@@ -233,7 +236,9 @@ for d in db_skills:
 # - 越後二天：回復率 78%、追加のダメージ率 108%（データ帳・攻略サイトの値。公式の説明文でも追加のダメージ率は
 #   1回目と同じ値。計算部分は勇猛無比の調整前の値 116%・98% になっていた）
 # - 帰蝶の舞：偶数ターンの混乱の確率も 40%（公式の説明文で奇数ターンと同じ値。計算部分は 38% だった）
+# - 直諫敢行：被ダメージ低下 12%→24%（ゲームの事件の画面とデータ帳の値。計算部分は 13%→26% だった）
 SKILL_DESC_FIXES = [
+    ("直諫敢行", "13%→26%", "12%→24%"),
     ("深慮遠謀", "14%→28%", "15%→30%"),
     ("破陣乱舞", "125.5%→251%", "127%→254%"),
     ("越後二天", "回復率58%→116%", "回復率39%→78%"),
@@ -584,16 +589,16 @@ ARTICLE_PATCHES = [
 ]
 CORE_PATCHES += ARTICLE_PATCHES
 
-# 得点（eC の metrics・QS）と Tier の境目（ZS）：標準テンプレ105編成の総当たり（各編成 × Tier測定の相手21編成 × 80戦）で、
-# 得点と標準テンプレの Tier（Tier0〜Tier2）の順位相関が高くなるように直す（ARTICLE_PATCHES の計算で測った値）。
-# - 勝利：引き分けを一律 0.5 勝ではなく、残った兵力の割合で分ける（自軍の残り割合 ÷ (自軍 ＋ 敵の残り割合)）。
-#   8ターン引き分けが多く（全戦闘の3割あまり）、押していた引き分けと押されていた引き分けを区別するため。
-# - 瞬発（1ターンの最大与ダメージ）：重み 0.09 → 0。単独での相関が 0.08 とほぼなく、その分を安定（残兵）に移す（0.09 → 0.18）。
-# - 損害比：満点を 2.4 → 1.5 にする（2.4 に届く編成がほとんどなく、点の差がつきにくかった）。
-# - 順位相関：元の配分 0.509 → この配分 0.538（編成を復元抽出した1,000回のうち 99.7% で上がった。差の90%区間 +0.012〜+0.054）。
-# - Tier の境目：元は 86/72/58/44/30。標準テンプレの Tier と一致する数・ずれの合計が最もよい範囲
-#   （T0.5 68〜70・T1 54〜55・T1.5 39・T2 23）から、T0.5 69・T1 55・T1.5 39・T2 23 にする（一致 49/105、1段以内 96/105）。
-#   T0 は標準テンプレの最高点（78）より上の 80 にする（標準テンプレの Tier0 は3編成しかなく、点で区別できなかった）。
+# 得点（eC の metrics・QS）：戦闘の結果だけで採点する（2.10.32 から）。
+# - 勝敗 40%：勝ち1・負け0。引き分けは残った兵力の割合で分ける（自軍の残り割合 ÷ (自軍 ＋ 敵の残り割合)）。
+# - 戦功 30%：撃破した敵の兵力 ÷ 敵の最大兵力（destruction。元は敵の最大兵力の9割で満点）。
+# - 連戦 30%：自軍の残った兵力 ÷ 自軍の最大兵力（stability。元は自軍の最大兵力の8.5割で満点）。
+# 火力・瞬発・多様・回復・制御・損害比は metrics に残すが、得点には入れない
+# （2.10.31 までは勝利 0.25・火力 0.12・多様 0.07・回復 0.09・制御 0.1・撃破 0.09・安定 0.18・損害比 0.1）。
+# 損害比は戦功と連戦の両方に表れるので別に入れない。過程の項目（火力・回復・制御など）は、結果に効いた分が勝敗・戦功・連戦に出る。
+# - 引き分けの優勢・劣勢（outcomeCounts）は、両軍の残り兵力の割合の差だけで決める（元は差が5ポイント未満を「互角」にしていた）。
+# - eC は引き分けの取り分の合計（drawShare）も返す（リーグ戦で、勝敗を丸めずに足し合わせるため）。
+# Tier の境目（ZS）は、標準テンプレのリーグ戦（source/ri-league.json）から決める（下の LEAGUE）。
 SCORE_PATCHES = [
     ("var JS=(e,t)=>",
      "var riDrawShare=e=>{let t=e.allyMaxHp>0?e.allyHp/e.allyMaxHp:0,n=e.enemyMaxHp>0?e.enemyHp/e.enemyMaxHp:0;return t+n>0?t/(t+n):.5};\n"
@@ -603,10 +608,11 @@ SCORE_PATCHES = [
      "r.summary.outcome===`ally`?l+=1:r.summary.outcome===`enemy`?u+=1:(d+=1,riDS+=riDrawShare(r.summary)),Hy(c,r.summary)"),
     ("victory:JS((l+d*.5)/r,1)", "victory:JS((l+riDS)/r,1)"),
     ("exchange:JS(O,2.4)", "exchange:JS(O,1.5)"),
+    ("destruction:JS(D,x*.9),stability:JS(p/r,b*.85)", "destruction:JS(D,x),stability:JS(p/r,b)"),
+    ("return{runs:r,maxTurns:8,allyWins:l,", "return{runs:r,maxTurns:8,allyWins:l,drawShare:riDS,"),
     ("var QS=e=>Math.round(e.victory*.25+e.output*.12+e.burst*.09+e.multi*.07+e.recovery*.09+e.control*.1+e.destruction*.09+e.stability*.09+e.exchange*.1);",
-     "var QS=e=>Math.round(e.victory*.25+e.output*.12+e.multi*.07+e.recovery*.09+e.control*.1+e.destruction*.09+e.stability*.18+e.exchange*.1);"),
-    ("var ZS=e=>e>=86?`T0`:e>=72?`T0.5`:e>=58?`T1`:e>=44?`T1.5`:e>=30?`T2`:`T3`;",
-     "var ZS=e=>e>=80?`T0`:e>=69?`T0.5`:e>=55?`T1`:e>=39?`T1.5`:e>=23?`T2`:`T3`;"),
+     "var QS=e=>Math.round(e.victory*.4+e.destruction*.3+e.stability*.3);"),
+    ("return t>.05?`advantage`:t<-.05?`disadvantage`:`draw`}", "return t>0?`advantage`:t<0?`disadvantage`:`draw`}"),
 ]
 CORE_PATCHES += SCORE_PATCHES
 
@@ -738,7 +744,10 @@ CORE_PATCHES += CRITICAL_DAMAGE_PATCHES
 # データ帳の値に合わせるもの（説明の直し SKILL_DESC_FIXES を参照）
 # - 越後二天（柿崎景家）：回復率 116%→78%、追加のダメージ率 98%→108%
 # - 帰蝶の舞（帰蝶）：偶数ターンの混乱の確率 38%→40%
+# - 直諫敢行：被ダメージ低下 26%→24%（ゲームの事件の画面の説明とデータ帳で 12%→24%）。
+#   元の式 Bm（知略100で26、1あたり +0.0624）を 24/26 倍にする（知略による伸びの割合はそのまま。知者楽水と同じ）
 BALANCE_PATCHES = [
+    ("var Bm=e=>26+.0624*(e-100);", "var Bm=e=>24+.0576*(e-100);"),
     ("if(e.trigger===`turnEnd`){if(!Tv(e.caster)||(e.caster.specialState.newLifeThresholdReached??0)>0)return!0;",
      "if(e.trigger===`turnEnd`){if((e.caster.specialState.newLifeThresholdReached??0)>0)return!0;"),
     ("return t/Math.max(1,n)<=.7&&(e.caster.specialState.newLifeThresholdReached=1,Q(e.logs,e,`新生: 敵軍総兵力が70%以下になり、以降の行動時回復を獲得`)),!0}"
@@ -797,6 +806,14 @@ for tid, must, order in TEMPLATE_ORDER_FIXES:
     hits = [t for t in ri_templates if t["id"] == tid]
     assert len(hits) == 1 and must in hits[0]["comment"] and "行動順" not in hits[0]["comment"], f"template order fix target not found: {tid}"
     hits[0]["comment"] = f"{hits[0]['comment']} {order}"
+
+# 標準テンプレの兵種の名前。記事（S4・S5 とも）は騎兵を「騎馬」と書くが、計算部分の兵種（za）は「騎兵」しか読めず、
+# 騎兵の編成は兵種なし（兵種相性・兵種Lv・騎兵の兵種戦法なし）で戦っていた（2.10.31 まで。S5 では134編成のうち43編成）。
+TEMPLATE_TROOP_NAMES = {"騎馬": "騎兵"}
+for t in ri_templates:
+    t["troop_types"] = [TEMPLATE_TROOP_NAMES.get(x, x) for x in t.get("troop_types") or []]
+    unknown = [x for x in t["troop_types"] if x not in ("足軽", "弓兵", "騎兵", "鉄砲", "器械")]
+    assert not unknown, f"標準テンプレの兵種が読めない: {t['id']} {unknown}"
 
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
@@ -899,10 +916,145 @@ core = core[:fa.start()] + "var Fa=JSON.parse(`" + as_template_literal(growth) +
 header = ("// 模擬戦の計算部分（ビルド済みファイルから復元）。tools/ri-restore/build_ri_data.py で生成。\n"
           "// 能力値は真戦データ帳を正とし、計算部分のデータにない武将・戦法はデータ帳から同じ形式で追加している。\n")
 core += "export { ja as RI_SKILLS };\n"
-(out / "ri-core.js").write_text(header + core.split("\n", 1)[1], encoding="utf-8")
-(out / "ri-heroes.json").write_text(json.dumps(ri_heroes, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+core_text = header + core.split("\n", 1)[1]
+heroes_text = json.dumps(ri_heroes, ensure_ascii=False, separators=(",", ":"))
+
+# ------------------------------------------------------------ リーグ戦（標準テンプレの総当たり）で Tier を決める
+# league/league.html が、標準テンプレ（上の直しを入れたもの。league/ri-templates-all.json）の全組み合わせを
+# 1組200戦（両方の陣営で100戦ずつ）戦わせ、結果を source/ri-league.json に保存する。ここでは、その結果から
+# 1. 各編成の、相手1編成ごとの点（勝敗40%・戦功30%・連戦30%。サイトの得点 QS と同じ式。200戦をまとめて計算）を出す。
+# 2. まず全編成との平均点で順位を付け、上位 LEAGUE_TOP（Tier0・Tier0.5 の割合）の編成との平均点で付け直す。
+#    上位の顔ぶれが変わらなくなるまで繰り返す（強い編成が集まる環境での強さ。流行の予想は入れない）。
+#    相性の三すくみ（鉄砲・弓・足軽など）で、境目の数編成が入れ替わりをくり返して止まらないことがある
+#    （S5 の134編成では、上位27編成のうち8〜9編成が4回ごとに同じ顔ぶれに戻った）。そのときは、くり返しの間の上位に
+#    入った割合を相手の重みにした平均点にする（例：4回のうち2回上位に入った相手は重み0.5）。止まったときは重み1か0。
+# 3. 順位の割合で Tier を決める（上位5%まで Tier0・20%まで Tier0.5・55%まで Tier1・85%まで Tier1.5・残り Tier2）。
+# 4. Tier の境目（ZS）：サイトの Tier測定は、標準テンプレ（Tier0・Tier0.5）と同じ重みで戦わせる（自分と同じ編成は除く）。
+#    リーグ戦の点（相手の重みが上の2.のもの）とは少しずれるので、各編成をサイトの Tier測定と同じ相手で測った点
+#    （リーグ戦の結果から計算）で、リーグ戦の Tier と同じになる編成が最も多くなる境目にする（同じ数なら、その範囲の真ん中）。
+#    最下位の編成のその点より低い点は Tier3。
+# 5. サイトの標準テンプレは Tier0・Tier0.5 の編成だけにする（Tier測定の相手もこれ）。名前の頭の Tier はリーグの Tier にし、
+#    記事の Tier は article_tier に残す。league には順位と苦手（上位の編成のうち、5割以上負ける相手）を入れる。
+# リーグ戦の結果は、計算部分・武将データ・標準テンプレが同じときのもの（key）。違えば知らせる（作り直すまで前の結果を使う）。
+LEAGUE_TIERS = [("tier0", 0.05), ("tier05", 0.20), ("tier1", 0.55), ("tier15", 0.85), ("tier2", 1.0)]
+LEAGUE_TOP = 0.20
+LEAGUE_COUNTER_LOSS = 0.5
+TIER_TEXT = {"tier0": "Tier0", "tier05": "Tier0.5", "tier1": "Tier1", "tier15": "Tier1.5", "tier2": "Tier2"}
+ZS_TEXT = {"tier0": "T0", "tier05": "T0.5", "tier1": "T1", "tier15": "T1.5", "tier2": "T2"}
+
+# リーグ戦の key は、Tier の境目（ZS）を除いた計算部分・武将データ・標準テンプレから作る（境目はリーグ戦の結果で決まるため）
+templates_all_text = json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":"))
+league_key = hashlib.sha256("\n".join([re.sub(r"^var ZS=.*$", "var ZS;", core_text, flags=re.M), heroes_text, templates_all_text]).encode("utf-8")).hexdigest()[:16]
+league_dir = Path(__file__).resolve().parent / "league"
+(league_dir / "ri-templates-all.json").write_text(json.dumps({"key": league_key, "templates": ri_templates}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+league_path = src / "ri-league.json"
+league_report = None
+if not league_path.exists():
+    print("リーグ戦の結果（source/ri-league.json）がないので、標準テンプレをすべて出し、Tier の境目は元のままにします。")
+else:
+    league = json.loads(league_path.read_text(encoding="utf-8"))
+    if league["key"] != league_key:
+        print(f"（注意）リーグ戦の結果は、いまと違う計算部分・武将データ・標準テンプレのものです（結果 {league['key']}・いま {league_key}）。"
+              "league/league.html で作り直してください。今回は前の結果で Tier を決めます。")
+    by_id = {t["id"]: t for t in ri_templates}
+    ids = [i for i in league["templates"] if i in by_id]
+    missing = [t["id"] for t in ri_templates if t["id"] not in league["templates"]]
+    assert not missing, f"リーグ戦の結果にない標準テンプレ: {missing}"
+    n = len(ids)
+    # pairs: [i, j, 陣営1, 陣営2]（i, j は templates の番号）。陣営1は i が自軍、陣営2は j が自軍。各陣営は
+    # [戦闘数, 自軍の勝ち, 敵軍の勝ち, 引き分けの自軍の取り分の合計, 戦功（撃破した敵の兵力の割合の平均）, 連戦（自軍の残り兵力の割合の平均）]
+    res = {}
+    for i, j, a, b in league["pairs"]:
+        ti, tj = league["templates"][i], league["templates"][j]
+        if ti not in by_id or tj not in by_id:
+            continue
+        runs = a[0] + b[0]
+        # i から見た値（b は j から見た値なので、勝ち負け・戦功と連戦を入れ替える。引き分けの取り分は両軍で1）
+        win = (a[1] + b[2]) / runs
+        loss = (a[2] + b[1]) / runs
+        draws_b = b[0] - b[1] - b[2]
+        victory = (a[1] + a[3] + b[2] + (draws_b - b[3])) / runs
+        merit = (a[4] * a[0] + (1 - b[5]) * b[0]) / runs
+        endure = (a[5] * a[0] + (1 - b[4]) * b[0]) / runs
+        res[(ti, tj)] = {"win": win, "loss": loss, "score": 100 * (0.4 * victory + 0.3 * merit + 0.3 * endure)}
+        res[(tj, ti)] = {"win": loss, "loss": win, "score": 100 * (0.4 * (1 - victory) + 0.3 * (1 - endure) + 0.3 * (1 - merit))}
+    assert len(res) == n * (n - 1), f"リーグ戦の組み合わせが足りない: {len(res)} / {n * (n - 1)}"
+
+    def scores(weight):
+        # 相手の重み付きの平均点（自分自身とは戦わない）
+        out = {}
+        for i in ids:
+            total = sum(weight[j] for j in ids if j != i)
+            out[i] = sum(res[(i, j)]["score"] * weight[j] for j in ids if j != i) / total
+        return out
+
+    k = round(n * LEAGUE_TOP)
+    history = [frozenset(ids)]
+    while True:
+        sc = scores({j: 1.0 if j in history[-1] else 0.0 for j in ids})
+        new_top = frozenset(sorted(ids, key=lambda i: -sc[i])[:k])
+        if new_top in history:
+            cycle = history[history.index(new_top):]
+            break
+        history.append(new_top)
+    rounds = len(history)
+    weight = {j: sum(1 for s in cycle if j in s) / len(cycle) for j in ids}
+    sc = scores(weight)
+    ranked = sorted(ids, key=lambda i: -sc[i])
+    cuts = [(tier, round(n * share)) for tier, share in LEAGUE_TIERS]
+    tier_of = {}
+    for rank, i in enumerate(ranked):
+        tier_of[i] = next(tier for tier, c in cuts if rank < c)
+    site_ids = [i for i in ranked if tier_of[i] in ("tier0", "tier05")]
+    measured = scores({j: 1.0 if j in site_ids else 0.0 for j in ids})
+    level = {tier: n_ for n_, (tier, _) in enumerate(LEAGUE_TIERS)}
+    thresholds = []
+    for b, (tier, _) in enumerate(LEAGUE_TIERS[:-1]):
+        # 境目 b：Tier が b 以上（上）の編成は t 点以上、b より下の編成は t 点未満になってほしい
+        top_v = math.ceil(max(measured.values()))
+        errors = {t: sum(1 for i in ids if (level[tier_of[i]] <= b) != (round(measured[i]) >= t)) for t in range(0, top_v + 2)}
+        best = min(errors.values())
+        ts = [t for t, e in errors.items() if e == best]
+        if thresholds:
+            ts = [t for t in ts if t < thresholds[-1][1]] or [thresholds[-1][1] - 1]
+        thresholds.append((ZS_TEXT[tier], ts[len(ts) // 2]))
+    thresholds.append(("T2", min(math.floor(min(measured.values())), thresholds[-1][1] - 1)))
+    zs_of = lambda v: next((name for name, t in thresholds if v >= t), "T3")
+    agree = sum(1 for i in ids if zs_of(round(measured[i])) == ZS_TEXT[tier_of[i]])
+    zs = "var ZS=e=>" + "".join(f"e>={v}?`{name}`:" for name, v in thresholds) + "`T3`;"
+    assert len(re.findall(r"^var ZS=.*$", core_text, flags=re.M)) == 1
+    core_text = re.sub(r"^var ZS=.*$", zs, core_text, flags=re.M)
+
+    site = []
+    for rank, i in enumerate(ranked):
+        if tier_of[i] not in ("tier0", "tier05"):
+            continue
+        t = dict(by_id[i])
+        t["article_tier"] = t["tier"]
+        t["tier"] = tier_of[i]
+        t["name"] = re.sub(r"^Tier[0-9.]+ ", TIER_TEXT[tier_of[i]] + " ", t["name"])
+        counters = sorted((j for j in ranked if tier_of[j] in ("tier0", "tier05") and j != i and res[(i, j)]["loss"] >= LEAGUE_COUNTER_LOSS),
+                          key=lambda j: -res[(i, j)]["loss"])
+        t["league"] = {"rank": rank + 1, "of": n, "counters": counters}
+        site.append(t)
+    ri_templates = site
+    league_report = {
+        "templates": n, "top": k, "rounds": rounds, "cycle": len(cycle),
+        "partial": {j: weight[j] for j in ranked if 0 < weight[j] < 1},
+        "thresholds": dict(thresholds), "measuredSameTier": agree,
+        "tiers": {TIER_TEXT[tier]: sum(1 for i in ids if tier_of[i] == tier) for tier, _ in LEAGUE_TIERS},
+    }
+    print(json.dumps({"league": league_report}, ensure_ascii=False))
+    for rank, i in enumerate(ranked):
+        t = by_id[i]
+        print(f"{rank + 1:3d} {TIER_TEXT[tier_of[i]]:7s} {sc[i]:5.1f} 測定{measured[i]:5.1f} {zs_of(round(measured[i])):4s} 記事{TIER_TEXT.get(t['tier'], t['tier']):7s} {i} {re.sub(r'^Tier[0-9.]+ ', '', t['name'])}")
+
+(out / "ri-core.js").write_text(core_text, encoding="utf-8")
+(out / "ri-heroes.json").write_text(heroes_text, encoding="utf-8")
 (out / "ri-templates.json").write_text(json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 report = {
+    "league": league_report,
     "heroes": {"ri": len(ri_heroes) - len(added_h), "matched": matched_h, "added": added_h},
     "skills": {"ri": len(ri_skills) - len(added_s), "matched": matched_s, "added": added_s},
     "databookHeroesWithoutStats": [d["name"] for d in db_heroes if not d.get("stats") and not ri_hero_by.get(norm(d["name"]))],
