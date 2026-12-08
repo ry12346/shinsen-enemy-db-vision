@@ -227,6 +227,21 @@ for d in db_skills:
     ri_skills.append(generic_skill(d))
     added_s.append(d["name"])
 
+# 調整で変わった戦法の説明（計算部分の説明は古いまま）。戦法Lvの幅（skLvArrows）にも使う。
+# - 深慮遠謀：2026年11月の調整で 14%→28% から 15%→30%（データ帳は「30%低下（知略依存）」）
+SKILL_DESC_FIXES = [
+    ("深慮遠謀", "14%→28%", "15%→30%"),
+]
+for sname, old, new in SKILL_DESC_FIXES:
+    s = ri_skill_by.get(norm(sname))
+    assert s, f"desc fix target missing: {sname}"
+    hit = 0
+    for k in ("description", "description_jp", "brief_description_jp"):
+        if isinstance(s.get(k), str) and old in s[k]:
+            s[k] = s[k].replace(old, new)
+            hit += 1
+    assert hit, f"desc fix text not found: {sname} {old}"
+
 # ------------------------------------------------------------------ 書き出し
 def as_template_literal(obj):
     text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
@@ -622,6 +637,28 @@ SAGAMI_PATCHES = [
      "var riDxBase=(e,t,n,r,i)=>{r!==$&&i.shares.forEach("),
 ]
 CORE_PATCHES += SAGAMI_PATCHES
+
+# 能力値で変わる効果（「〜依存」）の式。
+# 戦報の実測（2026-12）：
+# - 深慮遠謀（2026年11月の調整で基準値 28% → 30%）：知略369で与ダメージ 51.52% 低下 ＝ 30 ×（1＋269÷375）
+# - 威風凜々（基準値 42%）：武勇362（表示。小数点以下は切り捨て）で 71.45% 低下 ＝ 42 ×（1＋262.9÷375）
+# どちらも「説明の値 ×（1＋（能力 − 100）÷ 375）」に合う。
+# 元の計算の当てはめた式も、多く（風流武者・陣形崩し・僧兵・尼御台・武田之赤備・気勢衝天・城盗りなど）はこの形と1%以内で一致する。
+# 直すもの：
+# - 深慮遠謀（nh）：28＋0.0745×(知略−100) → 30 ×（1＋(知略−100)÷375）
+# - 威風凛凛（dh）：42＋0.113×(武勇−100) → 42 ×（1＋(武勇−100)÷375）（差は 0.1〜0.4 ポイント）
+# - 如水の奇策の確率（yh）：0.48 ＋（比翼連理の式 0.04×(知略−100)＋27.87）÷100 になっていて、知略100でも 76%。
+#   比翼連理の式を足しているのは誤りとみて、48% ×（1＋(知略−100)÷375）にする（知略391で 87.5% → 85.2%、知略300で 83.9% → 73.6%）。
+# - 如水の「初めて戦法回復を受けた時」：元の計算は毎ターン最初の回復で判定していた（1ターンに2回まで奇策が増える）。
+#   説明どおり、戦闘で初めて回復を受けた1回だけ判定する（外れても次の回復では判定しない）。
+STAT_SCALING_PATCHES = [
+    ("var nh=e=>28+.0745*(e-100);", "var nh=e=>30*(1+(e-100)/375);"),
+    ("var yh=e=>Math.max(0,Math.min(1,.48+(.04*(e-100)+27.87)/100));", "var yh=e=>Math.max(0,Math.min(1,.48*(1+(e-100)/375)));"),
+    ("var dh=e=>42+.113*(e-100);", "var dh=e=>42*(1+(e-100)/375);"),
+    ("e.trigger===`onHealed`&&e.caster.specialState.josuiHealTurn!==e.turn&&(e.caster.specialState.josuiHealTurn=e.turn,n(`このターン初めて戦法回復を受けた時`))",
+     "e.trigger===`onHealed`&&!e.caster.specialState.josuiHealed&&(e.caster.specialState.josuiHealed=1,n(`初めての戦法回復`))"),
+]
+CORE_PATCHES += STAT_SCALING_PATCHES
 
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s4-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
