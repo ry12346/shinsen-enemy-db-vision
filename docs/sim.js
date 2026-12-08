@@ -43,8 +43,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.21";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.21";
+import * as RI from "./ri/ri-core.js?v=2.10.22";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.22";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -107,7 +107,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.21", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.22", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -511,7 +511,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.21`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.22`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1267,6 +1267,29 @@ export function createSimulator(deps) {
       .map(([id, text]) => `<button type="button" role="tab" aria-selected="${sim.tab === id}" class="${sim.tab === id ? "active" : ""}" data-action="sim-tab" data-tab="${id}">${text}</button>`)
       .join("")}</div>`;
   }
+
+  // PCで入力欄に打ち込んだあと、そのままボタンを押すと、マウスを押した時点で入力欄の change が来る（入力欄から離れたとき）。
+  // そこで画面を描き直すと押したボタンが入れ替わり、マウスを離しても click が起きない（1回目の押下が効かない）。
+  // 値はすぐ反映し、マウスを押している間の描き直しだけを、離して click が済んでから行う。
+  // 選択欄（select）・チェックは選んだ時点で change が来るので、今までどおりすぐ描き直す。
+  // 選択欄の一覧などでマウスを離したことが届かなかったときは、ボタンを押していないマウスの動きで戻す。
+  let mouseHeld = false;
+  let heldRender = null;
+  const releaseMouse = () => {
+    mouseHeld = false;
+    if (!heldRender) return;
+    const run = heldRender;
+    heldRender = null;
+    setTimeout(run, 0);
+  };
+  document.addEventListener("mousedown", () => { mouseHeld = true; }, true);
+  document.addEventListener("mouseup", releaseMouse, true);
+  document.addEventListener("mousemove", (event) => { if (mouseHeld && !event.buttons) releaseMouse(); }, { capture: true, passive: true });
+  window.addEventListener("blur", releaseMouse);
+  const renderWhenReleased = (target, run) => {
+    if (mouseHeld && target.matches('input:not([type="checkbox"]):not([type="radio"]), textarea')) heldRender = run;
+    else run();
+  };
 
   function renderBody() {
     // ほかのページへ移ったあと（戻るボタンなど）に計算が終わっても、そのページを書き換えない
@@ -2129,7 +2152,7 @@ export function createSimulator(deps) {
       }
       persistLand();
       // 武将・戦法を変えたら固有戦法・戦法Lv・警告を、数値は範囲内に直した値を、兵種・凸を変えたら兵種Lvの欄を出し直す
-      if (/\.(hero|skill0|skill1|level|troops|bt)$/.test(key) || key === "troopType" || key === "troopLv") rerenderLandEditor();
+      if (/\.(hero|skill0|skill1|level|troops|bt)$/.test(key) || key === "troopType" || key === "troopLv") renderWhenReleased(target, rerenderLandEditor);
       return true;
     }
     if (target.dataset.simBingxue) {
@@ -2147,9 +2170,11 @@ export function createSimulator(deps) {
     if (target.dataset.simField) {
       handleField(target);
       if (/\.(hero|skill0|skill1|level|bt|focus|speedOrder|troopType|troopLv|factionLv|clan)$/.test(target.dataset.simField)) {
-        const y = window.scrollY;
-        renderBody();
-        window.scrollTo({ top: y });
+        renderWhenReleased(target, () => {
+          const y = window.scrollY;
+          renderBody();
+          window.scrollTo({ top: y });
+        });
       }
       return true;
     }
