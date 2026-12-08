@@ -3,7 +3,12 @@
 // 能力値は真戦データ帳を正とし、計算部分のデータにない武将・戦法はデータ帳から同じ形式で追加済み（tools/ri-restore）。
 // 手順も計算部分に合わせる：
 //   Tier測定  … tier0・tier05 のテンプレそれぞれと300戦（100戦ずつ）、兵種相性あり、結果をまとめて T0〜T3
-//              標準テンプレは、標準テンプレどうしのリーグ戦（tools/ri-restore の league）で Tier0・Tier0.5 になった編成だけ（2.10.32 から）。
+//              相手は環境テンプレ（環境テンプレどうしのリーグ戦（tools/ri-restore の league）で Tier0・Tier0.5 になった編成。2.10.32 から）と
+//              追加テンプレ（tier0・tier05）。標準テンプレ（元の計算に入っていた105編成）は相手にしない
+//   テンプレ  … 読み込むときは「標準テンプレ」「環境テンプレ」「マイ編成」を別々のプルダウンで出す（2.10.34 から。土地模擬の自軍はマイ編成だけ）
+//              標準テンプレ：元の計算に入っていた105編成（S4 のテンプレ記事。ri/ri-templates-standard.json。名前の頭の Tier も元のまま）
+//              環境テンプレ：S5 のテンプレ記事の134編成をリーグ戦で戦わせて Tier0・Tier0.5 になった編成（ri/ri-templates.json）。
+//              2.10.31〜2.10.33 は、これを「標準テンプレ」として出していた。管理者が登録した追加テンプレも、環境テンプレのプルダウンに出す
 //              得点は勝敗40%・戦功（撃破した敵の兵力）30%・連戦（自軍の残り兵力）30%（計算部分の QS）。Tier の境目もリーグ戦から（ZS）。
 //              相手ごとの結果で、5割以上負けた相手を「苦手」として出す（COUNTER_LOSS。2.10.32 から）
 //              武将・戦法・兵種が測る編成と同じテンプレとは戦わせない（リーグ戦と同じく自分とは戦わない。2.10.32 から）
@@ -54,8 +59,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.33";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.33";
+import * as RI from "./ri/ri-core.js?v=2.10.34";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.34";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -119,7 +124,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.33", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.34", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -282,7 +287,7 @@ function cancelBattles() {
 
 function blankMember() {
   // statsLv：stats（読み込んだ能力値）が何Lvの値か
-  // statsFocus：読み込んだ能力値の振り方（標準テンプレのポイントの振り先。「読み込んだ値のまま」の横に出す）
+  // statsFocus：読み込んだ能力値の振り方（標準テンプレ・環境テンプレのポイントの振り先。「読み込んだ値のまま」の横に出す）
   return { hero: "", level: 50, bt: 0, skills: ["", ""], skillLevels: [10, 10, 10], troops: 10000, focus: "auto", speedOrder: "", bingxue: null, stats: null, statsLv: null, statsFocus: "" };
 }
 
@@ -407,7 +412,8 @@ export function createSimulator(deps) {
     skills: RI.RI_SKILLS,
     heroMap: null,
     skillMap: null,
-    builtinTemplates: [],
+    standardTemplates: [], // 標準テンプレ（ri-templates-standard.json）
+    envTemplates: [], // 環境テンプレ（ri-templates.json。Tier測定の相手）
     rename: (s) => String(s ?? ""),
     templates: [],
     lands: [],
@@ -524,22 +530,26 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.33`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.34`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
-    const [heroes, templates] = await Promise.all([loadRiHeroes(), get("ri-templates.json")]);
+    const [heroes, envTemplates, standardTemplates] = await Promise.all([loadRiHeroes(), get("ri-templates.json"), get("ri-templates-standard.json")]);
     sim.heroes = heroes;
     sim.heroMap = RI.fo(heroes);
     sim.skillMap = RI.fo(sim.skills);
-    // 同じ名前のテンプレ（戦法違い）は「その2」を付けて見分けられるようにする
-    const seen = new Map();
-    for (const t of templates) {
-      const n = (seen.get(t.name) ?? 0) + 1;
-      seen.set(t.name, n);
-      t.label = n > 1 ? `${t.name}（その${n}）` : t.name;
-    }
-    sim.builtinTemplates = templates;
+    // 同じ名前のテンプレ（戦法違い）は「その2」を付けて見分けられるようにする（一覧ごと）
+    const labelled = (templates) => {
+      const seen = new Map();
+      for (const t of templates) {
+        const n = (seen.get(t.name) ?? 0) + 1;
+        seen.set(t.name, n);
+        t.label = n > 1 ? `${t.name}（その${n}）` : t.name;
+      }
+      return templates;
+    };
+    sim.envTemplates = labelled(envTemplates);
+    sim.standardTemplates = labelled(standardTemplates);
     sim.rename = makeRenamer([...heroes, ...sim.skills]);
     sim.ready = true;
   }
@@ -553,7 +563,7 @@ export function createSimulator(deps) {
       sim.serverError = "";
       sim.serverLoaded = true;
     } catch (error) {
-      sim.serverError = `登録済みのテンプレ・土地守備軍を読み込めませんでした（${error.message}）。標準テンプレだけで動きます。`;
+      sim.serverError = `登録済みのテンプレ・土地守備軍を読み込めませんでした（${error.message}）。標準テンプレ・環境テンプレだけで動きます。`;
     }
     if (isAdmin() && sim.tab === "admin") {
       try {
@@ -955,12 +965,12 @@ export function createSimulator(deps) {
     }
   }
 
-  // Tier測定の相手：標準テンプレ（組み込み。tier0・tier05）＋追加テンプレ
+  // Tier測定の相手：環境テンプレ（組み込み。tier0・tier05）＋追加テンプレ。標準テンプレは相手にしない
   function tierTemplates() {
     const list = [];
-    for (const t of sim.builtinTemplates) {
+    for (const t of sim.envTemplates) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
-      list.push({ id: `builtin:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: "標準", foci: (t.members ?? []).map((m) => m.stat_focus ?? ""), league: t.league, lineup: () => builtinToLineup(t) });
+      list.push({ id: `env:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: "環境", foci: (t.members ?? []).map((m) => m.stat_focus ?? ""), league: t.league, lineup: () => builtinToLineup(t) });
     }
     for (const t of sim.templates) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
@@ -1447,19 +1457,30 @@ export function createSimulator(deps) {
     </div>`;
   }
 
-  // options の group があれば、まとまりごとに分けて出す
-  function sourceSelectHtml(side, options, text) {
-    if (!options.length) return "";
+  // options の group があれば、まとまりごとに分けて出す。
+  // empty があれば、選べるものがないときも、その文を出した押せないプルダウンにする（なければ何も出さない）
+  function sourceSelectHtml(side, options, text, empty = "") {
+    if (!options.length && !empty) return "";
     const optionHtml = (o) => `<option value="${escapeAttr(o.value)}">${escapeHtml(o.label)}</option>`;
     const groups = [...new Set(options.map((o) => o.group ?? ""))];
     const body = groups.length > 1 || groups[0]
       ? groups.map((g) => `<optgroup label="${escapeAttr(g || "その他")}">${options.filter((o) => (o.group ?? "") === g).map(optionHtml).join("")}</optgroup>`).join("")
       : options.map(optionHtml).join("");
     return `<label class="field"><span class="field-label">${escapeHtml(text)}</span>
-      <select data-action-change="sim-load" data-side="${side}">
-        <option value="">選ぶと読み込みます</option>
+      <select data-action-change="sim-load" data-side="${side}" ${options.length ? "" : "disabled"}>
+        <option value="">${escapeHtml(options.length ? "選ぶと読み込みます" : empty)}</option>
         ${body}
       </select></label>`;
+  }
+
+  // 模擬対戦・Tier測定の読み込む元：標準テンプレ・環境テンプレ・マイ編成を別々のプルダウンで出す（2.10.34 から）
+  function sourceSelectsHtml(side) {
+    const formationEmpty = sim.formationError || "マイ編成に編成がありません";
+    return `<div class="sim-sources">
+      ${sourceSelectHtml(side, standardOptions(), "標準テンプレ", "標準テンプレがありません")}
+      ${sourceSelectHtml(side, envOptions(), "環境テンプレ", "環境テンプレがありません")}
+      ${sourceSelectHtml(side, myFormationOptions({ grouped: true }), "マイ編成", formationEmpty)}
+    </div>`;
   }
 
   // 土地模擬の自軍：マイ編成の共存編成・自由編成から選ぶ（テンプレは出さない）
@@ -1482,10 +1503,18 @@ export function createSimulator(deps) {
     return [...list.filter((x) => !x.free), ...list.filter((x) => x.free)].map(({ f, free }) => ({ value: `my:${f.id}`, label: nameOf(f), group: free ? "自由編成" : "共存編成" }));
   }
 
-  function templateOptions() {
+  // 標準テンプレ（元の計算に入っていた105編成）
+  function standardOptions() {
+    return sim.standardTemplates.map((t) => ({ value: `std:${t.id}`, label: t.label ?? t.name }));
+  }
+
+  // 環境テンプレ。管理者が登録した追加テンプレがあれば、まとまりを分けて後ろに出す
+  function envOptions() {
+    const env = sim.envTemplates.map((t) => ({ value: `env:${t.id}`, label: t.label ?? t.name }));
+    if (!sim.templates.length) return env;
     return [
-      ...sim.templates.map((t) => ({ value: `db:${t.id}`, label: `追加テンプレ（${TIER_LABEL[t.tier] ?? t.tier ?? "-"}）：${t.name}` })),
-      ...sim.builtinTemplates.map((t) => ({ value: `builtin:${t.id}`, label: `標準テンプレ：${t.label ?? t.name}` })),
+      ...env.map((o) => ({ ...o, group: "環境テンプレ" })),
+      ...sim.templates.map((t) => ({ value: `db:${t.id}`, label: `${t.name}（${TIER_LABEL[t.tier] ?? t.tier ?? "-"}）`, group: "追加テンプレ" })),
     ];
   }
 
@@ -1530,8 +1559,8 @@ export function createSimulator(deps) {
     } else if (kind === "db") {
       const t = sim.templates.find((x) => String(x.id) === id);
       if (t) team = fromBlob(t.team, { name: t.name });
-    } else if (kind === "builtin") {
-      const t = sim.builtinTemplates.find((x) => String(x.id) === id);
+    } else if (kind === "env" || kind === "std") {
+      const t = (kind === "env" ? sim.envTemplates : sim.standardTemplates).find((x) => String(x.id) === id);
       if (t) team = fromLineup(builtinToLineup(t));
     }
     if (!team) return;
@@ -1950,8 +1979,8 @@ export function createSimulator(deps) {
   // 入力欄は土地模擬と同じく、敵軍が先・自軍が後。敵軍に土地守備軍は出さない（土地模擬で使う）
   function mockHtml() {
     return workspaceHtml(
-      `${teamEditorHtml("B", "敵軍", sourceSelectHtml("B", [...templateOptions(), ...myFormationOptions()], "テンプレ・マイ編成から読み込む"))}
-      ${teamEditorHtml("A", "自軍", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"))}`,
+      `${teamEditorHtml("B", "敵軍", sourceSelectsHtml("B"))}
+      ${teamEditorHtml("A", "自軍", sourceSelectsHtml("A"))}`,
       `<div class="button-row sim-actions">
         <button type="button" class="secondary-button" data-action="sim-swap">入れ替え</button>
         <button type="button" class="secondary-button" data-action="sim-run-many" ${sim.busy ? "disabled" : ""}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
@@ -2042,10 +2071,10 @@ export function createSimulator(deps) {
     const templates = tierTemplates();
     const tier = sim.tier;
     return workspaceHtml(
-      teamEditorHtml("A", "測定する編成", sourceSelectHtml("A", [...myFormationOptions(), ...templateOptions()], "マイ編成・テンプレから読み込む"), { mode: "tier" }),
+      teamEditorHtml("A", "測定する編成", sourceSelectsHtml("A"), { mode: "tier" }),
       `<div class="card">
         <div class="card-header"><div><h2>Tier測定</h2><small>Tier0・Tier0.5の完凸テンプレ${templates.length}編成と、それぞれ${TIER_RUNS}戦。勝敗・戦功（撃破した兵力）・連戦（残った兵力）で採点</small></div></div>
-        ${leagueSize() ? `<p class="muted" style="margin:0 0 8px">標準テンプレの Tier は、テンプレ記事の${leagueSize()}編成を総当たりで戦わせた順位で決めています（上位5%が Tier0、20%までが Tier0.5）。</p>` : ""}
+        ${leagueSize() ? `<p class="muted" style="margin:0 0 8px">相手は環境テンプレです。環境テンプレの Tier は、テンプレ記事の${leagueSize()}編成を総当たりで戦わせた順位で決めています（上位5%が Tier0、20%までが Tier0.5）。</p>` : ""}
         ${templates.length ? `<details class="sim-tier-templates"><summary>相手のテンプレ${templates.length}編成の中身（凸・振り先・戦法・兵学・苦手）</summary>${templates.map(tierTemplateHtml).join("")}</details>` : ""}
         <label class="field sim-check"><input type="checkbox" data-sim-field="tierSubmit" ${sim.tierSubmit ? "checked" : ""} /> <span>T0・T0.5、または勝率70%以上なら「テンプレ候補」として管理者に送る</span></label>
         <button type="button" class="primary-button" style="width:100%" data-action="sim-tier-run" ${sim.busy || !templates.length ? "disabled" : ""}>${sim.busy ? escapeHtml(sim.progress || "測定中...") : "測定する"}</button>
@@ -2076,12 +2105,12 @@ export function createSimulator(deps) {
     return `<div class="notice warning">苦手な相手（5割以上負けた相手）：${list.map((r) => `${escapeHtml(r.name)}（${pct(r.lossRate)}）`).join("、")}</div>`;
   }
 
-  // リーグ戦の編成数（標準テンプレの league.of）
-  const leagueSize = () => sim.builtinTemplates.find((t) => t.league)?.league.of ?? 0;
+  // リーグ戦の編成数（環境テンプレの league.of）
+  const leagueSize = () => sim.envTemplates.find((t) => t.league)?.league.of ?? 0;
 
-  // 標準テンプレの武将の並びとリーグ戦の順位（苦手の相手の名前。同じ3人で戦法違いの編成があるので順位を付ける）
+  // 環境テンプレの武将の並びとリーグ戦の順位（苦手の相手の名前。同じ3人で戦法違いの編成があるので順位を付ける）
   function builtinHeroes(id) {
-    const t = sim.builtinTemplates.find((x) => x.id === id);
+    const t = sim.envTemplates.find((x) => x.id === id);
     if (!t) return id;
     const heroes = (t.members ?? []).map((m) => label(heroOf(m.commander_id)) || "?").join("・");
     return t.league ? `${heroes}（${t.league.rank}位）` : heroes;
@@ -2152,7 +2181,7 @@ export function createSimulator(deps) {
       </div>
 
       <div class="card">
-        <div class="card-header"><div><h2>追加テンプレ</h2><small>${sim.templates.length}件（このほかに標準テンプレ${sim.builtinTemplates.length}件）</small></div></div>
+        <div class="card-header"><div><h2>追加テンプレ</h2><small>${sim.templates.length}件（このほかに標準テンプレ${sim.standardTemplates.length}件・環境テンプレ${sim.envTemplates.length}件）</small></div></div>
         ${sim.templates.length ? sim.templates.map((t) => `<div class="sim-candidate"><div><strong>${escapeHtml(TIER_LABEL[t.tier] ?? t.tier ?? "-")}</strong> ${escapeHtml(t.name)}</div>
             <div class="sim-team-line">${line(t.team)}</div>
             <button type="button" class="secondary-button compact-button" data-action="sim-template-delete" data-id="${escapeAttr(t.id)}">削除</button></div>`).join("") : `<div class="empty-state"><span>まだありません。</span></div>`}

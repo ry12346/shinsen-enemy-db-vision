@@ -6,8 +6,9 @@ source_dir（研究所のビルド済みファイルから取り出したもの�
   ri-core.base.js   計算部分（extract.html で生成）
   ri-heroes.json    研究所の武将データ
   ri-growth.json    研究所の Lv1・成長値の表
-  ri-templates.json 標準テンプレ（テンプレ編成の記事から convert_article_templates.py で作る。いまは2026年11月のS5の記事）
-  ri-league.json    標準テンプレのリーグ戦の結果（league/league.html で作る。なければ標準テンプレをすべて出す）
+  ri-templates.json 環境テンプレ（テンプレ編成の記事から convert_article_templates.py で作る。いまは2026年11月のS5の記事）
+  ri-templates-standard.json 標準テンプレ（元の計算に入っていた105編成。S4の記事。2.10.30 までの標準テンプレ）
+  ri-league.json    環境テンプレのリーグ戦の結果（league/league.html で作る。なければ環境テンプレをすべて出す）
 databook_data_dir  真戦データ帳の data/（heroes.json, skills.json）
 out_dir            作戦室の docs/ri/
 
@@ -32,6 +33,7 @@ out.mkdir(parents=True, exist_ok=True)
 ri_heroes = json.loads((src / "ri-heroes.json").read_text(encoding="utf-8"))
 ri_growth = json.loads((src / "ri-growth.json").read_text(encoding="utf-8"))
 ri_templates = json.loads((src / "ri-templates.json").read_text(encoding="utf-8"))
+std_templates = json.loads((src / "ri-templates-standard.json").read_text(encoding="utf-8"))
 core = (src / "ri-core.base.js").read_text(encoding="utf-8")
 db_heroes = json.loads((databook / "heroes.json").read_text(encoding="utf-8"))
 db_skills = json.loads((databook / "skills.json").read_text(encoding="utf-8"))
@@ -824,10 +826,25 @@ for tid, must, order in TEMPLATE_ORDER_FIXES:
 # 標準テンプレの兵種の名前。記事（S4・S5 とも）は騎兵を「騎馬」と書くが、計算部分の兵種（za）は「騎兵」しか読めず、
 # 騎兵の編成は兵種なし（兵種相性・兵種Lv・騎兵の兵種戦法なし）で戦っていた（2.10.31 まで。S5 では134編成のうち43編成）。
 TEMPLATE_TROOP_NAMES = {"騎馬": "騎兵"}
-for t in ri_templates:
+for t in ri_templates + std_templates:
     t["troop_types"] = [TEMPLATE_TROOP_NAMES.get(x, x) for x in t.get("troop_types") or []]
     unknown = [x for x in t["troop_types"] if x not in ("足軽", "弓兵", "騎兵", "鉄砲", "器械")]
-    assert not unknown, f"標準テンプレの兵種が読めない: {t['id']} {unknown}"
+    assert not unknown, f"テンプレの兵種が読めない: {t['id']} {unknown}"
+
+# 標準テンプレ（元の計算に入っていた105編成。2.10.34 から、環境テンプレとは別の一覧で出す）。
+# 2.10.30 まで出していたものと同じにする（下の直しのほかは source のまま。Tier は元の Tier のまま）。
+# 兵種の名前（騎馬→騎兵）は上で直している（2.10.30 までは騎兵の編成が兵種なしで戦っていた。S4 では105編成のうち33編成）。
+# リーグ戦・Tier測定には使わないので、リーグ戦の key にも入れない。
+# - s4-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
+#   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（2.10.27 から）。
+STD_TEMPLATE_FOCUS_FIXES = [
+    ("s4-codomo-001", "c62", "統率＋魅力", "魅力"),
+]
+for tid, cid, old, new in STD_TEMPLATE_FOCUS_FIXES:
+    hits = [m for t in std_templates if t["id"] == tid for m in t["members"] if m["commander_id"] == cid]
+    assert len(hits) == 1 and hits[0]["stat_focus"] == old, f"template fix target not found: {tid} {cid}"
+    hits[0]["stat_focus"] = new
+assert not {t["id"] for t in std_templates} & {t["id"] for t in ri_templates}, "標準テンプレと環境テンプレの id が重なっている"
 
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた
@@ -1163,6 +1180,7 @@ else:
 (out / "ri-core.js").write_text(core_text, encoding="utf-8")
 (out / "ri-heroes.json").write_text(heroes_text, encoding="utf-8")
 (out / "ri-templates.json").write_text(json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+(out / "ri-templates-standard.json").write_text(json.dumps(std_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 report = {
     "league": league_report,
     "heroes": {"ri": len(ri_heroes) - len(added_h), "matched": matched_h, "added": added_h},
