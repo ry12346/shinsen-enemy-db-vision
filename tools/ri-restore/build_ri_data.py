@@ -6,7 +6,7 @@ source_dir（研究所のビルド済みファイルから取り出したもの�
   ri-core.base.js   計算部分（extract.html で生成）
   ri-heroes.json    研究所の武将データ
   ri-growth.json    研究所の Lv1・成長値の表
-  ri-templates.json 研究所の組み込みテンプレ
+  ri-templates.json 標準テンプレ（テンプレ編成の記事から convert_article_templates.py で作る。いまは2026年11月のS5の記事）
 databook_data_dir  真戦データ帳の data/（heroes.json, skills.json）
 out_dir            作戦室の docs/ri/
 
@@ -771,15 +771,32 @@ BALANCE_PATCHES = [
 CORE_PATCHES += BALANCE_PATCHES
 
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
-# - s4-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
+# - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
+# - s5-codomo-065・066（伊達晴宗・成田甲斐／福島正則・柴田勝家）：記事の条件は「武勇No.1は成田甲斐（福島正則）に調整」。
+#   柴田勝家が武勇振りだと武勇308で、成田甲斐（264）・福島正則（306）より高い。柴田勝家は統率と武勇に半分ずつ振る（武勇258）。
 TEMPLATE_FOCUS_FIXES = [
-    ("s4-codomo-001", "c62", "統率＋魅力", "魅力"),
+    ("s5-codomo-001", "c62", "統率＋魅力", "魅力"),
+    ("s5-codomo-065", "c3", "武勇", "統率＋武"),
+    ("s5-codomo-066", "c3", "武勇", "統率＋武"),
 ]
 for tid, cid, old, new in TEMPLATE_FOCUS_FIXES:
     hits = [m for t in ri_templates if t["id"] == tid for m in t["members"] if m["commander_id"] == cid]
     assert len(hits) == 1 and hits[0]["stat_focus"] == old, f"template fix target not found: {tid} {cid}"
     hits[0]["stat_focus"] = new
+
+# 標準テンプレの行動順。計算部分は「行動順 A→B→C」（3人とも名前がある並び）だけを読み、前の武将の速度を
+# 次の武将より1だけ上になるように振る。記事の「〇〇最速」は読めないので、振り方のままだと最速にならない編成に並びを足す。
+# - s5-codomo-032：北条氏康最速（そのままだと北条綱成204・立花道雪170・北条氏康150）
+# - s5-codomo-058：吉岡妙林自軍最速（そのままだと伊達政宗117・吉岡妙林114。速度に4振れば最速）
+TEMPLATE_ORDER_FIXES = [
+    ("s5-codomo-032", "北条氏康最速", "行動順 北条氏康→北条綱成→立花道雪"),
+    ("s5-codomo-058", "吉岡妙林自軍最速", "行動順 吉岡妙林→伊達政宗→三好実休"),
+]
+for tid, must, order in TEMPLATE_ORDER_FIXES:
+    hits = [t for t in ri_templates if t["id"] == tid]
+    assert len(hits) == 1 and must in hits[0]["comment"] and "行動順" not in hits[0]["comment"], f"template order fix target not found: {tid}"
+    hits[0]["comment"] = f"{hits[0]['comment']} {order}"
 
 # 戦法Lv：元の計算で戦法Lvが効くのは、ダメージ率・回復率だけ（yx：Lv1＝Lv10の半分）だった。
 # 能力の増減・確率・持続ダメージのダメージ率・発動率は、戦法Lvに関係なく Lv10 の値で計算していた

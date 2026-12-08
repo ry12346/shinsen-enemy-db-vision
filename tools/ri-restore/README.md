@@ -10,7 +10,9 @@
 | `extract_data.py` | ビルド済み `index.html` から武将・戦法・組み込みテンプレの JSON を取り出す |
 | `build_ri_data.py` | 取り出した計算部分に真戦データ帳のデータを合わせて `docs/ri/` を作る |
 | `source/ri-core.base.js` | 取り出した計算部分（画面の部品は含まない。名前は圧縮されたまま） |
-| `source/ri-heroes.json` `source/ri-growth.json` `source/ri-templates.json` | 研究所の武将・Lv1と成長値・組み込みテンプレ |
+| `source/ri-heroes.json` `source/ri-growth.json` | 元の計算の武将・Lv1と成長値 |
+| `source/ri-templates.json` | 標準テンプレ（`convert_article_templates.py` でテンプレ編成の記事から作る。いまは2026年11月のS5の記事の134編成） |
+| `convert_article_templates.py` | テンプレ編成の記事から読み取った編成を、標準テンプレの形に直す |
 
 ## 真戦データ帳が更新されたとき（新しい武将・戦法）
 
@@ -26,6 +28,52 @@ py -3 -X utf8 build_ri_data.py source <真戦データ帳の data フォルダ> 
 - 結果は `docs/ri/ri-build-report.json`（追加した武将・戦法の一覧）で確認できます。
 
 `docs/sim.js` と `docs/sw.js` の `?v=` を上げてから公開してください。
+
+## 標準テンプレを新しい記事に入れ替えるとき
+
+標準テンプレは、はてなの真戦ブログの「テンプレ編成リスト」の記事から作ります（S5：`https://www.sanguo-zhi.com/entry/s5-newmeta-template/`）。
+
+1. 記事のページをブラウザで開き、開発者ツールのコンソールで次を動かして、出てきた JSON をファイル（例：`s6_raw.json`）に保存します。
+
+   ```js
+   copy(JSON.stringify([...document.querySelectorAll('.s4tpl-card')].map((c) => {
+     const com = c.querySelector('.s4tpl-comment'), comment = [];
+     let cur = null;
+     com?.childNodes.forEach((n) => {
+       if (n.nodeType === 1 && n.classList.contains('label')) comment.push(cur = { label: n.textContent.trim(), text: '' });
+       else { if (!cur) comment.push(cur = { label: '', text: '' }); cur.text += n.textContent; }
+     });
+     return {
+       tier: c.dataset.tier, btype: c.dataset.btype, faction: c.dataset.faction,
+       badges: [...c.querySelectorAll('.s4tpl-header .s4tpl-badge')].map((b) => ({ cls: b.className.replace('s4tpl-badge', '').trim(), text: b.textContent.trim() })),
+       rows: [...c.querySelectorAll('table.s4tpl-table tbody tr')].map((tr) => {
+         const b = tr.querySelector('.col-busho');
+         return {
+           hero: [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim(),
+           skills: [...tr.querySelectorAll('.s4tpl-senpo')].map((x) => x.textContent.trim()),
+           main: [...tr.querySelectorAll('.s4tpl-heigaku-main')].map((x) => x.textContent.trim()),
+           mainCls: [...tr.querySelectorAll('.s4tpl-heigaku-main')].map((x) => x.className.replace('s4tpl-heigaku-main', '').trim()),
+           subs: [...tr.querySelectorAll('.s4tpl-heigaku-sub')].map((x) => x.textContent.trim()),
+           stat: tr.querySelector('.s4tpl-stat')?.textContent.trim() || '',
+         };
+       }),
+       comment: comment.map((x) => ({ label: x.label, text: x.text.trim() })),
+     };
+   })));
+   ```
+
+2. 先に `build_ri_data.py` で `docs/ri` を作り直してから（新しい武将・戦法の番号を使うため）、変換します。
+
+   ```bash
+   cd tools/ri-restore
+   py -3 -X utf8 convert_article_templates.py s6_raw.json ../../docs/ri source/ri-templates.json s6-codomo <記事のURL>
+   py -3 -X utf8 build_ri_data.py source <真戦データ帳の data フォルダ> ../../docs/ri
+   ```
+
+   - 武将・戦法が見つからなければ止まります。表記ゆれは `build_ri_data.py` の `SKILL_ALIASES` に足します。
+   - 兵学が武将の候補にないときは「（注意）」と出して、記事のとおりに入れます（S5では山県昌景の陣立「返り討ちの計」）。
+   - 記事の行動順（「柴田→伊達→柿崎の行動順」など）は、計算部分が読める「行動順 柴田勝家→伊達政宗→柿崎景家」に直します。
+3. 記事の条件（「統率自軍No.1」「〇〇最速」など）が振り方で満たされているかを画面で確かめ、満たされていなければ `build_ri_data.py` の `TEMPLATE_FOCUS_FIXES`・`TEMPLATE_ORDER_FIXES` に足します（id が変わるので、記事を入れ替えたら見直します）。
 
 ## 作戦室で計算部分に加えている変更（`build_ri_data.py`）
 
@@ -81,4 +129,7 @@ py -3 -X utf8 build_ri_data.py source <真戦データ帳の data フォルダ> 
   - 鬼若子：自軍全体に連撃40%。大将技は連撃の確率を統率依存（`gv`）にします。
   - 知者楽水：被ダメージ低下22%、増える方26%。
 - データ帳の値に合わせる戦法（`BALANCE_PATCHES`・`SKILL_DESC_FIXES`）：越後二天の回復率78%・追加のダメージ率108%（元の計算は勇猛無比の調整前の値116%・98%になっていました）、帰蝶の舞の偶数ターンの確率40%（公式の説明文で奇数ターンと同じ値）。
-- 標準テンプレの振り方（`TEMPLATE_FOCUS_FIXES`）：黒田官兵衛・豊臣秀吉・ねね（s4-codomo-001）のねねを「統率＋魅力」から「魅力」にします。記事の条件「統率自軍No.1豊臣秀吉」に合わせ、玄謀が秀吉に付くようにします。
+- 標準テンプレの振り方（`TEMPLATE_FOCUS_FIXES`）：記事の条件に合わせます。
+  - 黒田官兵衛・豊臣秀吉・ねね（s5-codomo-001）のねねを「統率＋魅力」から「魅力」にします。条件「統率自軍No.1豊臣秀吉」に合わせ、玄謀が秀吉に付くようにします。
+  - 武勇No.1を成田甲斐・福島正則にする編成（s5-codomo-065・066）の柴田勝家を「武勇」から「統率＋武」にします（武勇308→258）。
+- 標準テンプレの行動順（`TEMPLATE_ORDER_FIXES`）：「北条氏康最速」（s5-codomo-032）、「吉岡妙林自軍最速」（s5-codomo-058）は、そのままの振り方だと最速にならないので、「行動順 A→B→C」を足します。
