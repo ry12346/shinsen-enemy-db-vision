@@ -976,14 +976,15 @@ STATE_CONDITION_PATCHES = [
 ]
 
 # 電光雷轟（2.10.35）。ゲームの戦報では、1回の発動で「対象」と「ほかの敵1人」の2人に、順に麻痺の判定をする。
-# それぞれ、麻痺でなければ麻痺（2ターン）を付け、すでに麻痺なら「[武将]すでに「麻痺」状態」と出て雷鳴（敵全体に52%。大将なら60%）。
-# 2人ともすでに麻痺なら、雷鳴は2回出る（戦報で確認）。ほかの1人は、麻痺かどうかに関係なくランダムに選ぶ。
-# 元の計算は、対象が麻痺なら雷鳴のあとに「麻痺でない敵1人」に麻痺、対象が麻痺でなければ対象と「麻痺でない敵1人」に麻痺で、
-# ほかの1人で雷鳴が出ることはなかった。ログも、雷鳴の前の「すでに麻痺」がなく、いきなり全体のダメージになっていた。
+# それぞれ、麻痺でなければ麻痺（2ターン）を付ける。すでに麻痺なら「[武将]すでに「麻痺」状態」と出て雷鳴（敵全体に52%。大将なら60%）、
+# そのあと麻痺でない敵1人に麻痺（戦法の説明の「さらに麻痺状態でない敵単体に麻痺を付与」）。ほかの1人は、麻痺かどうかに関係なくランダムに選ぶ。
+# 戦報の例：麻痺の誾千代（対象）→ 雷鳴 → 道雪に麻痺 → ほかの1人が道雪（いま麻痺になった）→ 雷鳴 → 氏康に麻痺。
+# 元の計算は対象だけを判定していて、ほかの1人で雷鳴が出ることはなかった（対象が麻痺でなければ、対象と麻痺でない敵1人に麻痺）。
+# ログも、雷鳴の前の「すでに麻痺」がなく、いきなり全体のダメージになっていた。
 # 麻痺かどうかは、残っているだけの麻痺も数える（riInState。上の STATE_CONDITION_PATCHES）。
 DENKOU_PATCHES = [
     ("case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;if((n.statuses.麻痺??0)>0){let n=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(r=>{t.dealSkillDamage(e,r,n,`physical`)});let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}t.addControl(e,n,`麻痺`,2);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}",
-     "case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;let i=n=>{if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),Q(e.logs,e,`電光雷轟: 雷鳴を発動`);let r=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(n=>{t.dealSkillDamage(e,n,r,`physical`)});return}t.addControl(e,n,`麻痺`,2)};i(n);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id);return r&&i(r),!0}"),
+     "case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;let i=n=>{if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),Q(e.logs,e,`電光雷轟: 雷鳴を発動`);let r=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(n=>{t.dealSkillDamage(e,n,r,`physical`)});let a=t.aliveRandom(e.enemies,e.rng,e).find(e=>!riInState(e,`麻痺`));a&&t.addControl(e,a,`麻痺`,2);return}t.addControl(e,n,`麻痺`,2)};i(n);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id);return r&&i(r),!0}"),
 ]
 
 # 疾風迅雷（2.10.35）
