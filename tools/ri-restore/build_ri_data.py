@@ -947,26 +947,16 @@ core = skill_level_patch(core, self_names)
 # その間は付け直せない（CONTROL_EXPIRY_PATCHES。ログに「すでに麻痺状態のため付与されない」）。ところが戦法の条件は
 # 残りターン（statuses）だけを見ていて、残っているだけの状態を「その状態」と数えていなかった。
 # 例：立花誾千代（速い）が前のターンに付けた疾風迅雷の麻痺（1ターン）は、次のターンの誾千代の行動では残っているだけなので、
-# 付け直せないのに回復（対象が麻痺状態の場合）も出ない。電光雷轟（対象が麻痺中の場合、雷鳴）・霹靂一撃（会心）も同じ。
+# 付け直せないのに回復（対象が麻痺状態の場合）も出ない。電光雷轟（すでに麻痺なら雷鳴）・霹靂一撃（会心）も同じ。
 # S5 の環境テンプレ（誾千代・道雪・氏康）で、疾風迅雷が当たった相手の29%がこの「残っているだけ」だった。
 # 戦法の条件では、残っている状態もその状態と数える（riInState）。行動の可否（zS）・状態の効果（回復不可・封撃など）は今までどおり。
-# - 疾風迅雷：回復と大将技（追加発動）の条件。電光雷轟：雷鳴の条件と「麻痺でない敵」の選び方。霹靂一撃：会心の条件
+# - 疾風迅雷：回復と大将技（追加発動）の条件。電光雷轟：雷鳴の条件（下の DENKOU_PATCHES）。霹靂一撃：会心の条件
 # - 越後二天（無策）・表裏比興／瞬息万変（混乱）・千軍辟易（封撃・無策）・殿軍奮戦／機に乗ず（挑発・牽制）・雷神斬り（自身の威圧）
-# 電光雷轟のログ：ゲームの戦報は、まず対象に麻痺を付けようとして「[対象]すでに「麻痺」状態」と出てから、雷鳴のダメージが出る。
-# 元の計算は雷鳴のときにこの行を出さず、いきなり全体のダメージになっていたので、雷鳴の前に
-# 「電光雷轟: ○○はすでに麻痺状態のため付与されない」「電光雷轟: 雷鳴を発動」を出す（ログだけ。戦闘の結果は変わらない）。
-# このあとの「麻痺状態でない敵単体に麻痺を付与」（戦法の説明のとおり）は今までどおり。
 STATE_CONDITION_PATCHES = [
     ("var Bb=(e,t)=>zb(e,t)!==null;",
      "var riInState=(e,t)=>Rb(t).some(x=>(e.statuses[x]??0)>0||!!e.lingeringControls?.[x]);var Bb=(e,t)=>zb(e,t)!==null;"),
     ("let r=n=>{let r=(n.statuses.麻痺??0)>0;t.dealSkillDamage(e,n,76,`physical`);",
      "let r=n=>{let r=riInState(n,`麻痺`);t.dealSkillDamage(e,n,76,`physical`);"),
-    ("if(!n)return!0;if((n.statuses.麻痺??0)>0){let n=Tv(e.caster)?60:52;",
-     "if(!n)return!0;if(riInState(n,`麻痺`)&&(Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),Q(e.logs,e,`電光雷轟: 雷鳴を発動`),!0)){let n=Tv(e.caster)?60:52;"),
-    ("let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}",
-     "let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>!riInState(e,`麻痺`));return r&&t.addControl(e,r,`麻痺`,2),!0}"),
-    ("let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&(e.statuses.麻痺??0)<=0);",
-     "let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&!riInState(e,`麻痺`));"),
     ("if(!n)return!0;let r=(n.statuses.麻痺??0)>0;return t.dealSkillDamage(e,n,228,`physical`)",
      "if(!n)return!0;let r=riInState(n,`麻痺`);return t.dealSkillDamage(e,n,228,`physical`)"),
     ("let n=(r.statuses.無策??0)>0;t.dealSkillDamage(e,r,108,`physical`);",
@@ -983,6 +973,17 @@ STATE_CONDITION_PATCHES = [
      "riInState(n,`挑発`)||riInState(n,`牽制`)?(e.caster.specialState.skillEvasionCh"),
     ("n<2||(e.caster.statuses.威圧??0)>0||(e.caster.specialState.thunderSlashCharges=0,",
      "n<2||riInState(e.caster,`威圧`)||(e.caster.specialState.thunderSlashCharges=0,"),
+]
+
+# 電光雷轟（2.10.35）。ゲームの戦報では、1回の発動で「対象」と「ほかの敵1人」の2人に、順に麻痺の判定をする。
+# それぞれ、麻痺でなければ麻痺（2ターン）を付け、すでに麻痺なら「[武将]すでに「麻痺」状態」と出て雷鳴（敵全体に52%。大将なら60%）。
+# 2人ともすでに麻痺なら、雷鳴は2回出る（戦報で確認）。ほかの1人は、麻痺かどうかに関係なくランダムに選ぶ。
+# 元の計算は、対象が麻痺なら雷鳴のあとに「麻痺でない敵1人」に麻痺、対象が麻痺でなければ対象と「麻痺でない敵1人」に麻痺で、
+# ほかの1人で雷鳴が出ることはなかった。ログも、雷鳴の前の「すでに麻痺」がなく、いきなり全体のダメージになっていた。
+# 麻痺かどうかは、残っているだけの麻痺も数える（riInState。上の STATE_CONDITION_PATCHES）。
+DENKOU_PATCHES = [
+    ("case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;if((n.statuses.麻痺??0)>0){let n=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(r=>{t.dealSkillDamage(e,r,n,`physical`)});let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}t.addControl(e,n,`麻痺`,2);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}",
+     "case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;let i=n=>{if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),Q(e.logs,e,`電光雷轟: 雷鳴を発動`);let r=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(n=>{t.dealSkillDamage(e,n,r,`physical`)});return}t.addControl(e,n,`麻痺`,2)};i(n);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id);return r&&i(r),!0}"),
 ]
 
 # 疾風迅雷（2.10.35）
@@ -1002,7 +1003,7 @@ SHIPPU_PATCHES = [
     ("n&&(Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))",
      "n&&(t.recordActualActivation(e),Q(e.logs,e,`疾風迅雷: 大将効果でもう1回発動`),r(n))"),
 ]
-for old, new in STATE_CONDITION_PATCHES + SHIPPU_PATCHES:
+for old, new in STATE_CONDITION_PATCHES + DENKOU_PATCHES + SHIPPU_PATCHES:
     assert core.count(old) == 1, f"patch target not found: {old}"
     core = core.replace(old, new)
 fa = re.search(r"var Fa=\{.*?\};\n", core, re.S)
@@ -1072,8 +1073,8 @@ DEBUG_HELPERS = (
 )
 DEBUG_PATCHES = [
     # 電光雷轟の雷鳴の前の「すでに麻痺」も、状態異常の「すでに」に数える
-    ("if(riInState(n,`麻痺`)&&(Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),",
-     "if(riInState(n,`麻痺`)&&(riDbgStatus(e.caster,Fx(e.skill),`麻痺`,`すでに`),Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),"),
+    ("if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),",
+     "if(riInState(n,`麻痺`)){riDbgStatus(e.caster,Fx(e.skill),`麻痺`,`すでに`),Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),"),
     # 疾風迅雷は、外の判定（発動率100%）のあとに中で武勇の確率を判定する。発動率の列は中の判定の値にする
     ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return!0;",
      "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=n-1);if(!t.roll(e.rng,n))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),!0;"),
