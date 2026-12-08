@@ -19,8 +19,14 @@
 //              入力欄は土地模擬と同じく、敵軍が先・自軍が後
 //   最適化    … 戦法の最適化は模擬対戦（相手は敵軍）と土地模擬（相手は守備軍）の両方にある。条件はそれぞれの1戦・500戦と同じ。
 //              自軍の1人の第1・第2戦法の1つを、チェックしたS戦法に1つずつ入れ替えて相手と戦わせる。
-//              ほかの武将・戦法は今のまま。まず全候補を500戦ずつ（ふるい分け）、得点の高い10個は500戦×5回の平均点で比べ、上位5つを出す。
+//              ほかの武将・戦法は今のまま。得点の高い候補ほど多く戦わせる（2.10.20 から）：
+//                候補が10個より多いときは、全候補を200戦ずつ（ふるい分け）→ 得点の高い10個を500戦×2回 →
+//                平均点の高い6個を500戦×5回まで戦わせ、平均点の高い上位5つを出す（候補が6個以下なら全部を500戦×5回）。
+//              2.10.19 までは、全候補を500戦ずつ → 上位10個を500戦×5回だった。手元で25候補を比べたところ、
+//              500戦1回の点と500戦×5回の平均点の差は±1点ほどで、上位5つは200戦・500戦×2回の時点の上位に入っていた。
 //              回ごとの乱数の種（seed）は全候補で同じにして、候補どうしを同じ乱数で比べる（運の差が点の差に混ざりにくい）。
+//              1回の500戦は100戦ずつの塊で計算し、塊の種は「種-回-何戦目から」。ふるい分けの200戦は1回目の最初の2塊と同じ戦闘なので、
+//              残った候補は1回目の残りの300戦だけを足す（500戦×5回の結果は、2.10.19 までの計算と同じ戦闘になる）。
 //              計算部分の eC が seed を使うのは 2.10.15 から（それまでは呼ぶたびに種を決めていた。tools/ri-restore の SEED_PATCHES）
 //              自軍・入れ替える戦法・候補のチェックは両方のタブで同じもの。結果はタブごとに持つ（sim.optResults.mock / land）
 //              候補の一覧は、所持戦法（同期した所持情報 state.myInventory.tactics）だけを出す。「未所持の戦法も出す」で全部（2.10.19 から）。
@@ -37,8 +43,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.19";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.19";
+import * as RI from "./ri/ri-core.js?v=2.10.20";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.20";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -62,8 +68,11 @@ const LAND_ALLY_KEY = "shinsen-sim-land-ally-v1";
 // 戦法の最適化（候補にチェックしたS戦法・最適化する戦法の欄）。模擬対戦・土地模擬で同じもの（名前は土地模擬だけだったころのまま）
 const LAND_OPT_KEY = "shinsen-sim-land-opt-v1";
 const OPT_RUNS = 500; // 1回あたりの戦闘数
-const OPT_ROUNDS = 5; // 上位の候補をくり返す回数（ふるい分けの1回目を含む）
+const OPT_ROUNDS = 5; // 最後まで残った候補をくり返す回数
+const OPT_SCREEN_RUNS = 200; // ふるい分けの戦闘数（1回目の最初の200戦。残った候補は1回目の続きに使う）
 const OPT_FINALISTS = 10; // ふるい分けで残す数
+const OPT_EARLY_ROUNDS = 2; // ふるい分けで残った候補を、まず何回まで戦わせるか
+const OPT_KEEP = 6; // OPT_EARLY_ROUNDS 回の平均点で残し、OPT_ROUNDS 回まで戦わせる数（結果に出す5つ＋1）
 const OPT_SHOW = 5; // 結果に出す数
 // 勢力属性バフ：Lv → 上昇率（%）
 const FACTION_BUFF = [0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0];
@@ -98,7 +107,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.19", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.20", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -502,7 +511,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.19`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.20`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -2253,7 +2262,7 @@ export function createSimulator(deps) {
         <div class="button-row sim-opt-bulk"><button type="button" class="secondary-button" data-action="sim-opt-all">すべて選ぶ</button><button type="button" class="secondary-button" data-action="sim-opt-none">すべて外す</button></div>
         ${list || `<p class="muted">所持しているS戦法がありません。</p>`}
       </details>
-      <p class="muted sim-troop-note">候補を500戦×${OPT_ROUNDS}回ずつ戦わせ、平均点の高い上位${OPT_SHOW}つを出します。候補が${OPT_FINALISTS}個より多いときは、先に500戦ずつ戦わせて得点の高い${OPT_FINALISTS}個に絞ります。候補が多いと数分かかります。</p>
+      <p class="muted sim-troop-note">得点の高い候補ほど多く戦わせて絞り込み（最後は500戦×${OPT_ROUNDS}回）、平均点の高い上位${OPT_SHOW}つを出します。候補が多いと時間がかかります。</p>
       <div class="button-row sim-actions">
         ${running
           ? `<button type="button" class="secondary-button" data-action="sim-opt-stop">止める</button><span class="muted" data-sim-opt-progress>${escapeHtml(sim.progress)}</span>`
@@ -2262,10 +2271,19 @@ export function createSimulator(deps) {
     </details>`;
   }
 
+  // 結果の下に出す、比べ方（何個を何戦ずつ比べたか）
+  function optStepsText(r) {
+    const steps = [];
+    if (r.screened) steps.push(`${r.compared}個を${OPT_SCREEN_RUNS}戦ずつ比べ`);
+    if (r.finalists > r.kept) steps.push(`${r.screened ? "上位" : ""}${r.finalists}個を${OPT_RUNS}戦×${OPT_EARLY_ROUNDS}回`);
+    steps.push(`${steps.length ? "上位" : ""}${r.kept}個を${OPT_RUNS}戦×${r.rounds}回で比べました。`);
+    return steps.join("、");
+  }
+
   function optResultHtml(kind) {
     const r = sim.optResults[kind];
     if (!r) return "";
-    const row = (x, rank) => `<tr><td>${rank}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.avg.toFixed(1)}点<small>${x.min === x.max ? `${x.min}点` : `${x.min}〜${x.max}点`}${x.rounds < r.rounds ? `（${x.rounds}回）` : ""}</small></td><td>${pct(x.win)}</td><td>${rank ? `<button type="button" class="secondary-button" data-action="sim-opt-apply" data-kind="${kind}" data-skill="${escapeAttr(x.name)}">この戦法にする</button>` : ""}</td></tr>`;
+    const row = (x, rank) => `<tr><td>${rank}</td><td><strong>${escapeHtml(x.name)}</strong></td><td>${x.avg.toFixed(1)}点<small>${x.min === x.max ? `${x.min}点` : `${x.min}〜${x.max}点`}${x.battles < OPT_RUNS * r.rounds ? `（${x.battles.toLocaleString()}戦）` : ""}</small></td><td>${pct(x.win)}</td><td>${rank ? `<button type="button" class="secondary-button" data-action="sim-opt-apply" data-kind="${kind}" data-skill="${escapeAttr(x.name)}">この戦法にする</button>` : ""}</td></tr>`;
     return `<div class="card sim-result sim-opt-result">
       <div class="card-header"><div><h2>戦法の最適化の結果</h2><small>${escapeHtml(r.title)}</small></div></div>
       ${r.cancelled ? `<div class="notice warning">途中で止めました。止めるまでに比べた分の結果です。</div>` : ""}
@@ -2273,7 +2291,7 @@ export function createSimulator(deps) {
         ? `<div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>戦法</th><th>平均点</th><th>勝率</th><th></th></tr></thead><tbody>${r.rows.map((x, n) => row(x, n + 1)).join("")}</tbody></table></div>`
         : `<p class="muted">比べられた戦法がありません。</p>`}
       ${r.current ? `<p class="muted" style="margin:8px 0 0">今の戦法（${escapeHtml(r.current.name)}${r.current.why ? "・この編成では効きません" : ""}）：${r.current.avg.toFixed(1)}点（${r.current.min === r.current.max ? `${r.current.min}点` : `${r.current.min}〜${r.current.max}点`}）・勝率${pct(r.current.win)}</p>` : ""}
-      <p class="muted" style="margin:8px 0 0">${r.cancelled ? `${r.compared}個を比べたところで止めました。` : r.screened ? `${r.compared}個を500戦ずつ比べ、上位${r.finalists}個を500戦×${r.rounds}回で比べました。` : `${r.compared}個を500戦×${r.rounds}回で比べました。`}${r.skipped.length ? `自軍のほかの戦法と同じため外した戦法：${escapeHtml(r.skipped.join("・"))}。` : ""}${r.inactive?.length ? `この編成では効かないため外した戦法：${escapeHtml(r.inactive.map((x) => `${x.name}（${x.why}）`).join("・"))}。` : ""}</p>
+      <p class="muted" style="margin:8px 0 0">${r.cancelled ? `${r.compared}個を比べたところで止めました。` : optStepsText(r)}${r.skipped.length ? `自軍のほかの戦法と同じため外した戦法：${escapeHtml(r.skipped.join("・"))}。` : ""}${r.inactive?.length ? `この編成では効かないため外した戦法：${escapeHtml(r.inactive.map((x) => `${x.name}（${x.why}）`).join("・"))}。` : ""}</p>
     </div>`;
   }
 
@@ -2310,51 +2328,110 @@ export function createSimulator(deps) {
       sim.progress = `最適化 ${text}`;
       document.querySelectorAll("[data-sim-opt-progress]").forEach((el) => { el.textContent = sim.progress; });
     };
-    // 候補 name（null は今の戦法のまま）の round 回目。結果は results（今の戦法は currentList）に入れる
-    const results = new Map();
-    const currentList = [];
+    // 戦闘の結果は100戦ずつの塊で持つ：store.get(候補名)（null は今の戦法のまま）.get(回).get(何戦目から)
+    // 塊の種は「種-回-何戦目から」（runMany で total 戦を配るときと同じ）なので、回の途中まで戦わせた候補も続きから足せる
+    const store = new Map();
+    const chunksOf = (key, round) => store.get(key)?.get(round) ?? new Map();
+    const put = (key, round, from, result) => {
+      if (!store.has(key)) store.set(key, new Map());
+      const rounds = store.get(key);
+      if (!rounds.has(round)) rounds.set(round, new Map());
+      rounds.get(round).set(from, result);
+    };
+    // key の round 回目の最初の upTo 戦のうち、まだ戦わせていない塊
+    const missing = (key, round, upTo = OPT_RUNS) => {
+      const have = chunksOf(key, round);
+      const list = [];
+      for (let from = 0; from < upTo; from += TIER_CHUNK) if (!have.has(from)) list.push({ key, round, from, runs: Math.min(TIER_CHUNK, upTo - from) });
+      return list;
+    };
+    const roundsUpTo = (key, count) => Array.from({ length: count }, (_, r) => missing(key, r)).flat();
+    // round 回目の最初の upTo 戦の結果（塊がそろっていなければ null）
+    const merged = (key, round, upTo = OPT_RUNS) => {
+      const have = chunksOf(key, round);
+      const list = [];
+      for (let from = 0; from < upTo; from += TIER_CHUNK) {
+        if (!have.has(from)) return null;
+        list.push(have.get(from));
+      }
+      return mergeResults(list);
+    };
+    // 終わった回の結果の一覧。1回も終わっていなければ（途中で止めたとき）、1回目の終わった塊だけをまとめたもの
+    const evaluate = (key) => {
+      const list = Array.from({ length: OPT_ROUNDS }, (_, r) => merged(key, r)).filter(Boolean);
+      if (list.length) return list;
+      const part = [...chunksOf(key, 0).entries()].sort((x, y) => x[0] - y[0]).map(([, result]) => result);
+      return part.length ? [mergeResults(part)] : [];
+    };
+    const average = (key) => {
+      const list = evaluate(key);
+      return list.length ? list.reduce((x, r) => x + r.scoreValue, 0) / list.length : -Infinity;
+    };
+    // 計算係へ渡す編成は、候補ごとに1回だけ作る
+    const prepared = new Map();
+    const prepare = (key) => {
+      if (!prepared.has(key)) {
+        const { a, b, options } = key === null ? battle(base) : setup(key);
+        prepared.set(key, { a: playable(a), b: playable(b), options });
+      }
+      return prepared.get(key);
+    };
     const now = m.skills[k] ? label(skillOf(m.skills[k])) || m.skills[k] : "";
     let cancelled = false;
-    // jobs（{ name, round }）を全部まとめて計算係へ配る。止めたときは、それまでに終わった回の結果だけが残る
+    // jobs（塊）を全部まとめて計算係へ配る。止めたときは、それまでに終わった塊の結果だけが残る
     const runPhase = async (text, jobs) => {
       if (sim.optCancel) cancelled = true;
       if (!jobs.length || cancelled) return;
-      const counter = progressCounter(jobs.length * OPT_RUNS, (done, total) => show(`${text} ${done}/${total}戦`));
-      show(`${text} 0/${jobs.length * OPT_RUNS}戦`);
+      const total = jobs.reduce((x, job) => x + job.runs, 0);
+      let done = 0;
+      show(`${text} 0/${total}戦`);
       try {
-        await Promise.all(jobs.map(async ({ name, round }) => {
-          const { a, b, options } = name === null ? battle(base) : setup(name);
-          const result = await runMany(a, b, { ...options, seed: `${seedBase}-${round}` }, OPT_RUNS, counter());
-          if (name === null) currentList.push(result);
-          else {
-            if (!results.has(name)) results.set(name, []);
-            results.get(name).push(result);
-          }
+        await Promise.all(jobs.map(async ({ key, round, from, runs }) => {
+          const p = prepare(key);
+          const result = await runBattles({ a: p.a, b: p.b, options: { ...p.options, runs, seed: `${seedBase}-${round}-${from}` } });
+          put(key, round, from, result);
+          done += runs;
+          show(`${text} ${done}/${total}戦`);
         }));
       } catch (error) {
         if (!(error instanceof BattlesCancelled)) throw error;
       }
       if (sim.optCancel) cancelled = true;
     };
-    const rounds = (list, from) => list.flatMap((name) => Array.from({ length: OPT_ROUNDS - from }, (_, r) => ({ name, round: from + r })));
-    // 今の戦法が上位に残っていなければ、今の戦法のままでも同じ回数だけ戦わせる
-    const currentJobs = (finalists) => (now && !finalists.includes(now) ? rounds([null], 0) : []);
+    const byAverage = (list) => [...list].sort((x, y) => average(y) - average(x));
+    // 今の戦法が候補に入っていなければ、今の戦法のままの分は初めから一緒に戦わせる（計算係のすき間を埋める）
+    const currentAlone = now && !names.includes(now);
+    const currentJobs = () => (currentAlone ? roundsUpTo(null, OPT_ROUNDS) : []);
     sim.optCancel = false;
     sim.optResults[kind] = null;
     renderBody();
-    // 候補が OPT_FINALISTS 個以下なら全部が残るので、ふるい分けをせず全部を OPT_ROUNDS 回戦わせる
+    // 1. ふるい分け（候補が OPT_FINALISTS 個より多いとき）：全候補を1回目の最初の OPT_SCREEN_RUNS 戦
     const screened = names.length > OPT_FINALISTS;
-    let finalists;
-    if (!screened) {
-      await runPhase(`${names.length}個を${OPT_ROUNDS}回ずつ`, [...rounds(names, 0), ...currentJobs(names)]);
-      finalists = names.filter((name) => results.has(name));
-    } else {
-      // ふるい分け：全候補を1回ずつ。得点の高い OPT_FINALISTS 個に、残りの回もくり返す
-      await runPhase("ふるい分け", names.map((name) => ({ name, round: 0 })));
-      const first = (name) => results.get(name)?.[0]?.scoreValue ?? -Infinity;
-      finalists = names.filter((name) => results.has(name)).sort((x, y) => first(y) - first(x)).slice(0, OPT_FINALISTS);
-      if (!cancelled) await runPhase(`上位${finalists.length}個を${OPT_ROUNDS}回ずつ`, [...rounds(finalists, 1), ...currentJobs(finalists)]);
+    let stage = names;
+    let finalists = names;
+    if (screened) {
+      await runPhase("ふるい分け", [...names.flatMap((name) => missing(name, 0, OPT_SCREEN_RUNS)), ...currentJobs()]);
+      const first = (name) => merged(name, 0, OPT_SCREEN_RUNS)?.scoreValue ?? -Infinity;
+      if (!cancelled) {
+        finalists = names.filter((name) => merged(name, 0, OPT_SCREEN_RUNS)).sort((x, y) => first(y) - first(x)).slice(0, OPT_FINALISTS);
+        stage = finalists;
+      }
     }
+    // 2. 残った候補を OPT_EARLY_ROUNDS 回まで。平均点の高い OPT_KEEP 個を残す（OPT_KEEP 個以下なら全部が残る）
+    let kept = finalists;
+    if (finalists.length > OPT_KEEP) {
+      await runPhase(`${screened ? "上位" : ""}${finalists.length}個を${OPT_RUNS}戦×${OPT_EARLY_ROUNDS}回`, [...finalists.flatMap((name) => roundsUpTo(name, OPT_EARLY_ROUNDS)), ...(screened ? [] : currentJobs())]);
+      if (!cancelled) {
+        kept = byAverage(finalists.filter((name) => merged(name, OPT_EARLY_ROUNDS - 1))).slice(0, OPT_KEEP);
+        stage = kept;
+      }
+    }
+    // 3. 残った候補を OPT_ROUNDS 回まで。今の戦法が残っていなければ、今の戦法のままでも同じ回数だけ戦わせる
+    const currentKey = now && kept.includes(now) ? now : null;
+    await runPhase(`${kept.length < names.length ? "上位" : ""}${kept.length}個を${OPT_RUNS}戦×${OPT_ROUNDS}回`, [
+      ...kept.flatMap((name) => roundsUpTo(name, OPT_ROUNDS)),
+      ...(now && currentKey === null ? roundsUpTo(null, OPT_ROUNDS) : []),
+    ]);
     const summary = (name, list) => {
       const scores = list.map((r) => r.scoreValue);
       return {
@@ -2364,23 +2441,25 @@ export function createSimulator(deps) {
         max: Math.max(...scores),
         win: list.reduce((x, r) => x + r.allyWinRate, 0) / list.length,
         rounds: list.length,
+        battles: list.reduce((x, r) => x + r.runs, 0),
       };
     };
-    const rows = finalists.map((name) => summary(name, results.get(name))).sort((x, y) => y.avg - x.avg).slice(0, OPT_SHOW);
-    // 今の戦法も同じ条件で（候補に入っていて上位に残っていれば、その値を使う。残っていなければ最後の段階で一緒に計算済み）
+    // 結果は、いちばん先まで進んだ段階の候補から（止めたときは、その段階で終わった分だけ）
+    const rows = stage.map((name) => [name, evaluate(name)]).filter(([, list]) => list.length).map(([name, list]) => summary(name, list)).sort((x, y) => y.avg - x.avg).slice(0, OPT_SHOW);
+    // 今の戦法も同じ条件で（最後まで残っていれば、その値を使う。残っていなければ最後の段階で一緒に計算済み）
     let current = null;
     if (now && !cancelled) {
-      if (finalists.includes(now)) current = summary(now, results.get(now));
-      else if (currentList.length) current = summary(now, currentList);
-      if (current) current.why = skillProblem(base, i, k, now);
+      const list = evaluate(currentKey);
+      if (list.length) current = { ...summary(now, list), why: skillProblem(base, i, k, now) };
     }
     sim.optResults[kind] = {
       target: sim.opt.target,
       title: `${kind === "land" ? land.name : `敵軍（${enemyName(enemy)}）`}・${ROLE_LABEL[ROLES[i]]} ${m.hero} の第${k + 1}戦法`,
       rows,
       current,
-      compared: results.size,
+      compared: names.filter((name) => store.has(name)).length,
       finalists: finalists.length,
+      kept: kept.length,
       screened,
       rounds: OPT_ROUNDS,
       skipped,
