@@ -660,6 +660,19 @@ STAT_SCALING_PATCHES = [
 ]
 CORE_PATCHES += STAT_SCALING_PATCHES
 
+# 会心・奇策のダメージの上乗せ。
+# 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
+# 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
+# 破竹の勢いなどの会心ダメージ（criticalDamageBonus）も、基本の150%に足す書き方（記録は「150＋上乗せ」%）なので、
+# ほかの上乗せがあっても足し算になるようにする（元の計算は (1.5＋上乗せ) × (1＋破竹÷150) の掛け算）。
+CRITICAL_DAMAGE_PATCHES = [
+    ("x=Ih(r===`physical`?[2.5*uy(t,`突貫`),b*100]:[2.5*uy(t,`奇謀`),y*100,b*100])/100,S=v?1.5+x:1;",
+     "x=(r===`physical`?2.5*uy(t,`突貫`)+b*100:2.5*uy(t,`奇謀`)+y*100+b*100)/100,S=v?1.5+x:1;"),
+    ("w=C.critical&&s===`physical`?1+Math.max(0,e.specialState.criticalDamageBonus??0)/150:1;",
+     "w=C.critical&&s===`physical`?1+Math.max(0,e.specialState.criticalDamageBonus??0)/100/C.criticalMultiplier:1;"),
+]
+CORE_PATCHES += CRITICAL_DAMAGE_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s4-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
