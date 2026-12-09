@@ -744,6 +744,20 @@ KISAKU_LOG_PATCHES = [
 ]
 CORE_PATCHES += KISAKU_LOG_PATCHES
 
+# 肥前の熊（龍造寺隆信）の反撃の確率（2.10.38）。
+# 説明は「兵刃ダメージを受けるたびに、15%→30%の確率（統率依存、戦闘不能の友軍武将が増えるほど低下）で敵軍複数（2名）に兵刃ダメージ」。
+# 元の計算は 30% ＋（統率−100）× 0.1%（t_）に生き残っている友軍の割合を掛けていて、統率400で60%、自立の志などで統率が
+# 600を超えると80%を超えていた（環境テンプレで判定の平均は約69%、1戦に約13回発動）。
+# 戦報（2026-12、2戦）：17回の判定で4回発動・13回不発、16回の判定で5回発動・11回不発（合わせて33回で9回、27%）。
+# 統率で大きく伸びるなら 60%前後になるはずで、33回で9回以下になることはまずない（0.1%未満）。30% ならよく合う。
+# そこで、統率では伸ばさず 30%（戦法Lvの倍率は掛ける）× 生き残っている友軍の割合 にする。
+# 外れたときは、ゲームの戦報と同じように「不発（○%）」を出す（ゲームでも外れた判定が戦報に出る）。
+KUMA_PATCHES = [
+    ("let i=qg(e.allies).length/Math.max(1,e.allies.length),a=t_(.3*n,r)*i;if(!t.roll(e.rng,a))return!0;",
+     "let i=qg(e.allies).length/Math.max(1,e.allies.length),a=.3*n*i;if(!t.roll(e.rng,a))return Q(e.logs,e,`肥前の熊: 不発（${TS(a)}）`),!0;"),
+]
+CORE_PATCHES += KUMA_PATCHES
+
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
 # 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
@@ -1094,6 +1108,12 @@ DEBUG_PATCHES = [
     # 疾風迅雷は、外の判定（発動率100%）のあとに中で武勇の確率を判定する。発動率の列は中の判定の値にする
     ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return Q(",
      "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=n-1);if(!t.roll(e.rng,n))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),Q("),
+    # 肥前の熊も、兵刃ダメージを受けたときの判定（発動率100%）のあとに中で確率を判定する。発動率の列は中の判定の値にする。
+    # 準備ターンの被ダメージ低下は反撃の判定ではないので、判定の数に入れない
+    ("case`肥前の熊`:{let n=t.skillLevelEffectMultiplier(e.skill),r=X(e.caster,`lea`);if(e.trigger===`preparationTurn`){",
+     "case`肥前の熊`:{let n=t.skillLevelEffectMultiplier(e.skill),r=X(e.caster,`lea`);if(e.trigger===`preparationTurn`){if(riDbg){let q=riDbgRow(e.caster,Fx(e.skill));q.rolls-=1,q.probSum-=1}"),
+    ("a=.3*n*i;if(!t.roll(e.rng,a))return Q(e.logs,e,`肥前の熊: 不発",
+     "a=.3*n*i;riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=a-1);if(!t.roll(e.rng,a))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),Q(e.logs,e,`肥前の熊: 不発"),
     ("var qS=(e,t,n)=>{let r=Qy(", DEBUG_HELPERS + "var qS=(e,t,n)=>{riDbgDetail=n.debugDetail&&n.collectLogs!==!1?[]:null;let r=Qy("),
     ("u=n.collectLogs!==!1,d=u?[]:$,", "u=n.collectLogs!==!1,d=u?riDbgLogs():$,"),
     ("var eC=(e,t,n)=>{let r=Math.max(1,", "var eC=(e,t,n)=>{riDbg=n.debugStats?{rows:{},heroes:{}}:null;let r=Math.max(1,"),
