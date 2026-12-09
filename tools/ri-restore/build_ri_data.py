@@ -817,14 +817,15 @@ CORE_PATCHES += LABEL_PATCHES
 # 通常攻撃を回避・無効化されてダメージ0のときも「通常攻撃を受けた」扱いにする。元の計算は、ダメージが0だと
 # 被通常攻撃の効果（自身の「通常攻撃を受けると」系＝古今独歩・三河魂の大将技の援護など、友軍が受けたときの
 # 三河魂・三河武士など、兵法の気勢崩し）を一切判定しなかった。利用者の戦報（2026-12）で、徳川家康が回避状態で
-# 兵力0損失のあとも「気勢崩し-予備」の判定と「三河魂-強化-予備」（援護付与）が出ている。被ダメージ時の効果
-# （兵刃/計略ダメージを受けた時）・吸収・会心などはダメージが入ったときだけのまま。
+# 兵力0損失のあとも「気勢崩し-予備」の判定と「三河魂-強化-予備」（援護付与）が出ている。
+# 被ダメージ時の効果（Dg・兵刃/計略ダメージを受けた時・Kx）もここで呼ぶ（ZERO_DAMAGE_PATCHES と同じ考え方。2026-12 の利用者の確認）。
 EVADE_RECEIVED_PATCHES = [
     ("Kx(n,l,g,t,a,e,d,r,f,i,m)}if(Jb(a,o)||(Wx(n,l,s,c,e,d,r,f,i,m),",
-     "Kx(n,l,g,t,a,e,d,r,f,i,m)}else if(Ab(l)){let t=D,a=O;My(l,n,e,r,yS(t,a,e,d,r,f,i,m)),"
+     "Kx(n,l,g,t,a,e,d,r,f,i,m)}else if(Ab(l)){let t=D,a=O;Dg(xS(l,t,a,e,d,r,f,i,m),n,null,0),My(l,n,e,r,yS(t,a,e,d,r,f,i,m)),"
      "Hx(l,`onNormalAttackReceived`,n,t,a,e,d,r,f,i,m,void 0,l),"
      "t.filter(e=>e.id!==l.id&&Ab(e)).forEach(o=>{let s=o.skills.filter(e=>I_.has(Fx(e))||I_.has(e.name));"
-     "s.length!==0&&Vx(o,s,`onNormalAttackReceived`,n,t,a,e,d,r,f,i,m,void 0,l??void 0)})}"
+     "s.length!==0&&Vx(o,s,`onNormalAttackReceived`,n,t,a,e,d,r,f,i,m,void 0,l??void 0)}),"
+     "Hx(l,g===`strategy`?`onStrategyDamageReceived`:`onPhysicalDamageReceived`,n,t,a,e,d,r,f,i,m),Kx(n,l,g,t,a,e,d,r,f,i,m)}"
      "if(Jb(a,o)||(Wx(n,l,s,c,e,d,r,f,i,m),"),
 ]
 CORE_PATCHES += EVADE_RECEIVED_PATCHES
@@ -838,38 +839,62 @@ MIKAWA_PATCHES = [
 ]
 CORE_PATCHES += MIKAWA_PATCHES
 
-# ダメージ0でも「ダメージを与えた」扱いにする（利用者の確認、2026-12：回避・鉄壁でダメージが0でも、0のダメージを与えている）。
-# 元の計算は、与ダメージ時の処理をダメージが入ったときだけ呼んでいた。ダメージ0のときも、与えた側の処理を呼ぶ。
-# - Eg（特性：方円の器・一番槍・猪武者・坂東太郎・姫家督/姫城督、Tg の無形之位）。量0で呼べるよう、入口の「0以下なら戻る」を「0未満なら戻る」にする
-#   （ほかの呼び出しはすべてダメージが入ったときだけなので、変わらない）。
-# - lv（伊達の粋・文武両道の重ねがけ、七本槍筆頭の兵刃ダメージの回数、回数付きの与ダメージ上昇の消費。会心が条件のものは、0では会心が出ないので動かない）。
-# - _S（三州総大将：味方がダメージを与えた後の回復判定）。
+# ダメージ0でも「ダメージを与えた／受けた」扱いにする（利用者の確認、2026-12：回避・鉄壁でダメージが0でも、0のダメージを与えている・受けている）。
+# 元の計算は、与ダメージ時・被ダメージ時の処理をダメージが入ったときだけ呼んでいた。ダメージ0のときも両方を呼ぶ。
+# 与えた側：
+# - Eg（特性：方円の器・一番槍・猪武者・坂東太郎・姫家督/姫城督、Tg の無形之位）
+# - lv（伊達の粋・文武両道の重ねがけ、七本槍筆頭の兵刃ダメージの回数、回数付きの与ダメージ上昇の消費。会心が条件のものは、0では会心が出ないので動かない）
+# - _S（三州総大将：味方がダメージを与えた後の回復判定）
+# 受けた側：
+# - Dg（特性：心腹之智・紅炉点雪・老功古実・死守・瓶割り）
+# - 兵刃／計略ダメージを受けた時の戦法（肥前の熊・捨て身の義・犬山離弦・鬼美濃・乗敵不虞・死中求活・城盗りなど）
+# - Kx（味方が受けた時の戦法：援護射撃・三河弓兵隊・所領役帳・救援・同気連枝・剛毅木訥）
+# Eg・Tg・Dg は量0で呼べるよう、入口の「0以下なら戻る」を「0未満なら戻る」にする（ほかの呼び出しはすべてダメージが入ったときだけなので、変わらない）。
 # 吸収（離反・心攻）は与えたダメージの割合なので0のまま。会心・奇策の回数（赤備え隊・七十二の計）も0では数えない。
-# 受けた側の処理（被ダメージ時の戦法・特性）は今までどおりダメージが入ったときだけ。
-# 戦法ダメージ（2か所）・兵学などのダメージ・持続ダメージ・通常攻撃の5か所すべて。
-ZERO_DEALT_PATCHES = [
+# 戦法ダメージ（2か所）・兵学などのダメージ・持続ダメージの4か所はここで、通常攻撃は EVADE_RECEIVED_PATCHES（受けた側）とここ（与えた側）で。
+ZERO_DAMAGE_PATCHES = [
     ("var Eg=(e,t,n,r)=>{if(r<=0)return;", "var Eg=(e,t,n,r)=>{if(r<0)return;"),
     ("var Tg=(e,t,n)=>{if(n<=0)return;", "var Tg=(e,t,n)=>{if(n<0)return;"),
+    ("var Dg=(e,t,n,r)=>{if(r<=0)return;", "var Dg=(e,t,n,r)=>{if(r<0)return;"),
     ("dx(e.caster,Fx(e.skill),e.turn,e.logs,u),f>0){",
-     "dx(e.caster,Fx(e.skill),e.turn,e.logs,u),f>0||(Eg(xS(e.caster,e.allies,e.enemies,e.turn,e.logs,e.rng,e.stats,e.turnStat,e.controlStats),t,r,0),"
-     "lv(e.caster,r,e.turn,e.logs,!1),_S(e.caster,e),!1)){"),
+     "dx(e.caster,Fx(e.skill),e.turn,e.logs,u),f>0||(((n,i)=>{Eg(xS(e.caster,e.allies,e.enemies,e.turn,e.logs,e.rng,e.stats,e.turnStat,e.controlStats),t,r,0);"
+     "Dg(xS(t,n,i,e.turn,e.logs,e.rng,e.stats,e.turnStat,e.controlStats),e.caster,A_(e.skill),0);lv(e.caster,r,e.turn,e.logs,!1);_S(e.caster,e);"
+     "Hx(t,r===`strategy`?`onStrategyDamageReceived`:`onPhysicalDamageReceived`,e.caster,n,i,e.turn,e.logs,e.rng,e.stats,e.turnStat,e.controlStats);"
+     "Kx(e.caster,t,r,n,i,e.turn,e.logs,e.rng,e.stats,e.turnStat,e.controlStats)})"
+     "(t.side===e.caster.side?e.allies:e.enemies,t.side===e.caster.side?e.enemies:e.allies),!1)){"),
     ("dx(c,f,n,r,b),S>0){let u=m.filter(e=>e.side===c.side)",
-     "dx(c,f,n,r,b),S>0||(((u,f)=>{Tg(xS(c,u,f,n,r,i,a,o,s),l,0),lv(c,d,n,r,!1),"
-     "_S(c,{caster:c,target:l,allies:u,enemies:f,skill:p,trigger:`beforeAction`,turn:n,logs:r,rng:i,stats:a,turnStat:o,controlStats:s})})"
-     "(m.filter(e=>e.side===c.side),m.filter(e=>e.side!==c.side)),!1)){let u=m.filter(e=>e.side===c.side)"),
+     "dx(c,f,n,r,b),S>0||(((u,f,h,g)=>{Tg(xS(c,u,f,n,r,i,a,o,s),l,0);lv(c,d,n,r,!1);"
+     "_S(c,{caster:c,target:l,allies:u,enemies:f,skill:p,trigger:`beforeAction`,turn:n,logs:r,rng:i,stats:a,turnStat:o,controlStats:s});"
+     "Dg(xS(l,h,g,n,r,i,a,o,s),c,null,0);Hx(l,d===`strategy`?`onStrategyDamageReceived`:`onPhysicalDamageReceived`,c,h,g,n,r,i,a,o,s);Kx(c,l,d,h,g,n,r,i,a,o,s)})"
+     "(m.filter(e=>e.side===c.side),m.filter(e=>e.side!==c.side),m.filter(e=>e.side===l.side),m.filter(e=>e.side!==l.side)),!1)){let u=m.filter(e=>e.side===c.side)"),
     ("dx(e,v,o,s,b),S>0){Eg(xS(e,n,r,o,s,c,l,u,d),t,y,x);",
-     "dx(e,v,o,s,b),S>0||(Eg(xS(e,n,r,o,s,c,l,u,d),t,y,0),lv(e,y,o,s,!1),"
-     "_S(e,{caster:e,target:t,allies:n,enemies:r,skill:i,trigger:a,turn:o,logs:s,rng:c,stats:l,turnStat:u,controlStats:d,eventSubject:f}),!1)){"
+     "dx(e,v,o,s,b),S>0||(((p,m)=>{Eg(xS(e,n,r,o,s,c,l,u,d),t,y,0);Dg(xS(t,p,m,o,s,c,l,u,d),e,A_(i),0);lv(e,y,o,s,!1);"
+     "_S(e,{caster:e,target:t,allies:n,enemies:r,skill:i,trigger:a,turn:o,logs:s,rng:c,stats:l,turnStat:u,controlStats:d,eventSubject:f});"
+     "Hx(t,y===`strategy`?`onStrategyDamageReceived`:`onPhysicalDamageReceived`,e,p,m,o,s,c,l,u,d);Kx(e,t,y,p,m,o,s,c,l,u,d)})(t.side===e.side?n:r,t.side===e.side?r:n),!1)){"
      "Eg(xS(e,n,r,o,s,c,l,u,d),t,y,x);"),
     ("dx(u,l.name,t,n,_),y>0){let c=l.dotType??`physical`",
-     "dx(u,l.name,t,n,_),y>0||(((c,d,p)=>{Eg(xS(u,d,p,t,n,r,i,o,s),e,c,0),lv(u,c,t,n,!1),"
-     "_S(u,{caster:u,target:e,allies:d,enemies:p,skill:f,trigger:`beforeAction`,turn:t,logs:n,rng:r,stats:i,turnStat:o,controlStats:s})})"
-     "(l.dotType??`physical`,a.filter(e=>e.side===u.side),a.filter(e=>e.side!==u.side)),!1)){let c=l.dotType??`physical`"),
+     "dx(u,l.name,t,n,_),y>0||(((c,d,p,m,h)=>{Eg(xS(u,d,p,t,n,r,i,o,s),e,c,0);Dg(xS(e,m,h,t,n,r,i,o,s),u,null,0);lv(u,c,t,n,!1);"
+     "_S(u,{caster:u,target:e,allies:d,enemies:p,skill:f,trigger:`beforeAction`,turn:t,logs:n,rng:r,stats:i,turnStat:o,controlStats:s});"
+     "Hx(e,c===`strategy`?`onStrategyDamageReceived`:`onPhysicalDamageReceived`,u,m,h,t,n,r,i,o,s);Kx(u,e,c,m,h,t,n,r,i,o,s)})"
+     "(l.dotType??`physical`,a.filter(e=>e.side===u.side),a.filter(e=>e.side!==u.side),a.filter(t=>t.side===e.side),a.filter(t=>t.side!==e.side)),!1)){let c=l.dotType??`physical`"),
     ("if(S>0&&(n.specialState.satsumaStrategyNormalNextTurn=e+2),C>0){let t=D,a=O;",
      "if(S>0&&(n.specialState.satsumaStrategyNormalNextTurn=e+2),C>0||(Eg(xS(n,s,c,e,d,r,f,i,m),l,g,0),lv(n,g,e,d,!1),"
      "_S(n,{caster:n,target:l,allies:s,enemies:c,skill:_??{id:`normal-attack`,name:`通常攻撃`},trigger:`afterNormalAttack`,turn:e,logs:d,rng:r,stats:f,turnStat:i,controlStats:m}),!1)){let t=D,a=O;"),
 ]
-CORE_PATCHES += ZERO_DEALT_PATCHES
+CORE_PATCHES += ZERO_DAMAGE_PATCHES
+
+# 必中：鉄壁の付いた相手を必中で攻撃すると、鉄壁は1回分消費されるが、ダメージはそのまま通る（利用者の確認、2026-12）。
+# 元の計算は、必中は回避だけを無視し、鉄壁では止められていた。相模の獅子の鉄壁は判定せず「無効化できず」（大将技の回復の対象）にする。
+HICHU_PATCHES = [
+    ("var riSagamiRoll=(e,t)=>{", "var riSagamiPierce=e=>{let n=riSagamiMap.get(e);return n&&(n.hit=2),2};var riSagamiRoll=(e,t)=>{"),
+    # 鉄壁の判定の中では攻撃者の e が隠れるので、入る前に必中かを取っておく
+    ("if((t.specialState.ironWallCharges??0)>0){let e=!1;",
+     "let riH=(e.statuses.必中??0)>0;if((t.specialState.ironWallCharges??0)>0){let e=!1;"),
+    ("e=n===`sagamiIronWallCharges`?riSagamiRoll(t,r):!0;break}if(e!==2)return e||--t.specialState.ironWallCharges,{amount:0,critical:!1}}",
+     "e=n===`sagamiIronWallCharges`?(riH?riSagamiPierce(t):riSagamiRoll(t,r)):!0;break}"
+     "if(e!==2){if(e||--t.specialState.ironWallCharges,!riH)return{amount:0,critical:!1}}}"),
+]
+CORE_PATCHES += HICHU_PATCHES
 
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
@@ -1262,7 +1287,7 @@ DEBUG_FN_PATCHES = {
         ("var Dx=(e,t,n,r,i,a,o)=>{let s=", "var Dx=(e,t,n,r,i,a,o)=>{let riA=e,riAtk=0,riDef=0,s="),
         ("if(Vb(e,r))return{amount:0,critical:!1};", "if(Vb(e,r))return riDbgNull(e,t,n,i,`疲弊`);"),
         ("(t.specialState.normalAttackNullifyChance??0)/100)return{amount:0,critical:!1};", "(t.specialState.normalAttackNullifyChance??0)/100)return riDbgNull(e,t,n,i,`通常攻撃無効`);"),
-        ("if(e!==2)return e||--t.specialState.ironWallCharges,{amount:0,critical:!1}}", "if(e!==2)return e||--t.specialState.ironWallCharges,riDbgNull(riA,t,n,i,`鉄壁`)}"),
+        ("if(e!==2){if(e||--t.specialState.ironWallCharges,!riH)return{amount:0,critical:!1}}}", "if(e!==2){if(e||--t.specialState.ironWallCharges,!riH)return riDbgNull(riA,t,n,i,`鉄壁`)}}"),
         ("u>0&&r()<u/100)return{amount:0,critical:!1};", "u>0&&r()<u/100)return riDbgNull(e,t,n,i,`回避`);"),
         ("if(C.evaded)return{amount:0,critical:!1};", "if(C.evaded)return riDbgNull(e,t,n,i,`回避`);"),
         ("g=Ry(a?a.attackStats.reduce((t,n)=>t+Yb(e,n),0):f,a?a.defenseStats.reduce((e,n)=>e+Yb(t,n)*(n===`lea`?1-m:1),0):h,",
