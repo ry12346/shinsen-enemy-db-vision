@@ -733,6 +733,111 @@ STAT_SCALING_PATCHES = [
 ]
 CORE_PATCHES += STAT_SCALING_PATCHES
 
+# 如水の記録の奇策率（2.10.38）。
+# 奇策率は戦法ごとの分（specialState の josuiStrategyCriticalChance・seventyTwoStrategyCriticalChance など）を
+# strategyCriticalChance に足し合わせていて、計算では七十二の計の50%も入っている。
+# ところが如水の記録は如水の分（5%ずつ・最大40%）だけを「奇策率○%」と出していたので、七十二の計と一緒に付けると
+# 「奇策率5%」のように見えて、七十二の計が効いていないように読めた。如水の分と、ダメージの判定に使う合計（戦法の分＋一時的な増減）を出す。
+KISAKU_LOG_PATCHES = [
+    ("Q(e.logs,e,`如水: ${n}で奇策を獲得（奇策率${a*5}%）`)",
+     "Q(e.logs,e,`如水: ${n}で奇策を獲得（如水の分${a*5}%・奇策率${+(Math.max(0,e.caster.specialState.strategyCriticalChance??0)+Math.max(0,e.caster.buffs.strategyCriticalChance??0)).toFixed(2)}%）`)"),
+]
+CORE_PATCHES += KISAKU_LOG_PATCHES
+
+# 肥前の熊（龍造寺隆信）の反撃の確率（2.10.38）。
+# 説明は「兵刃ダメージを受けるたびに、15%→30%の確率（統率依存、戦闘不能の友軍武将が増えるほど低下）で敵軍複数（2名）に兵刃ダメージ」。
+# 元の計算は 30% ＋（統率−100）× 0.1%（t_）に生き残っている友軍の割合を掛けていて、統率400で60%、自立の志などで統率が
+# 600を超えると80%を超えていた（環境テンプレで判定の平均は約69%、1戦に約13回発動）。
+# 戦報（2026-12、2戦）：17回の判定で4回発動・13回不発、16回の判定で5回発動・11回不発（合わせて33回で9回、27%）。
+# 統率で大きく伸びるなら 60%前後になるはずで、33回で9回以下になることはまずない（0.1%未満）。30% ならよく合う。
+# そこで、統率での伸びを小さくし、（30%（戦法Lvの倍率は掛ける）＋（0.0312×統率−3.1129）%）× 生き残っている友軍の割合 にする
+# （その戦報の隆信は統率376で 38.62%。全員生き残っていても 33回で9回以下は 12% ほどで起きる）
+# （発動率の増加量の式 Lm。統率300で +6.25%）。2026-12 に利用者の指示で、30%で止めずにこの式にした。
+# 外れたときは、ゲームの戦報と同じように「不発（○%）」を出す（ゲームでも外れた判定が戦報に出る）。
+KUMA_PATCHES = [
+    ("let i=qg(e.allies).length/Math.max(1,e.allies.length),a=t_(.3*n,r)*i;if(!t.roll(e.rng,a))return!0;",
+     "let i=qg(e.allies).length/Math.max(1,e.allies.length),a=Math.min(1,.3*n+Lm([r])/100)*i;if(!t.roll(e.rng,a))return Q(e.logs,e,`肥前の熊: 不発（${TS(a)}）`),!0;"),
+]
+CORE_PATCHES += KUMA_PATCHES
+
+# 戦闘終了時の負傷兵の戦死：sanguo-zhi.com の検証記事（回復と負傷兵）では、戦闘が終わる瞬間に、残った負傷兵のうち
+# 負けた側は約 29%、引き分けなら両軍とも約 42% がまとめて戦死になる（「終戦精算」）。
+# 残兵・勝敗・得点には効かないが、1戦の結果の「負傷」「戦死」がゲームの戦報と合うようにする。
+# 勝った側の値は記事にないので、勝った側は変えない。戦死した分は、ほかの戦死と同じく最大兵力（maxHp）からも引く。
+# 戦闘のログの最後（勝敗の行の後）に「戦闘終了：残った負傷兵のうち ○ が戦死」を出す（作戦室の1戦の結果では「戦闘終了」の欄に出す）。
+END_SETTLE_PATCHES = [
+    ("C=qb(a),w=C===qb(o)?`draw`:C?`ally`:`enemy`;",
+     "C=qb(a),w=C===qb(o)?`draw`:C?`ally`:`enemy`;let riEndQ={ally:0,enemy:0};(w===`draw`?[...a,...o]:w===`ally`?o:a).forEach(e=>{"
+     "let t=Math.round(Math.max(0,e.wounded)*(w===`draw`?.42:.29));t>0&&(e.wounded-=t,e.dead+=t,e.maxHp=Math.max(0,e.maxHp-t),riEndQ[e.side]+=t)});"),
+    ("return d!==$&&d.push({turn:h,side:`system`,message:w===`draw`?`引き分け`:`${w===`ally`?e.name:t.name} の勝利`}),",
+     "return d!==$&&d.push({turn:h,side:`system`,message:w===`draw`?`引き分け`:`${w===`ally`?e.name:t.name} の勝利`}),"
+     "d!==$&&(riEndQ.ally>0||riEndQ.enemy>0)&&d.push({turn:h,side:`system`,message:`戦闘終了：残った負傷兵のうち${[riEndQ.ally>0?`自軍 ${riEndQ.ally.toLocaleString()}`:``,riEndQ.enemy>0?`敵軍 ${riEndQ.enemy.toLocaleString()}`:``].filter(Boolean).join(`・`)} が戦死`}),"),
+]
+CORE_PATCHES += END_SETTLE_PATCHES
+
+# 勇猛無比の会心：説明は「自身が25%の会心を獲得（2ターン持続）…さらに65%の確率で再び15%の会心を獲得（この戦法による会心は合計2回まで）」。
+# 元の計算は、2つ目（15%）にだけ「2回まで」を付けていて、1つ目（25%）は何回でも重なった
+# （続けて発動すると 25%＋15%＋25% のように3つ目が残る）。1つ目にも同じ「2回まで」を付ける（古いものから外す）。
+YUUMOU_PATCHES = [
+    ("case`勇猛無比`:{t.addTimedModifier(e,e.caster,`physicalCriticalChance`,bv(t.varNumber(e.skill,`crit_rate_1`,.25)),2);",
+     "case`勇猛無比`:{t.addTimedModifier(e,e.caster,`physicalCriticalChance`,bv(t.varNumber(e.skill,`crit_rate_1`,.25)),2,2);"),
+]
+CORE_PATCHES += YUUMOU_PATCHES
+
+# 利用者の戦報・指示（2026-12）で直した「〜依存」の計算。
+# - まろばし（転）：元の計算は、発動率 45%・下げる量 8 とも能力で伸びなかった。
+#   発動率は、発動率の増加量の式（Lm：0.0312×武勇−3.1129）を足す（武勇416.74で 45%＋9.89%＝54.9%）。
+#   下げる量（同じ量だけ自分の武勇が上がる）は、戦報（武勇416.74で13.96）に合わせて 8×(1＋(武勇−100)÷425)（13.96）にする。
+# - 帰蝶の舞：奇数ターンに敵軍の統率・知略を下げる割合。元の計算は 22% で、知略で伸びなかった。
+#   戦報（知略304で31.3%）に合わせて 22%×(1＋(知略−100)÷482)（31.31%）にする。戦法Lvの倍率も掛ける。
+# - 啄木鳥：威圧を付ける確率（速度依存）は、元の計算は山本勘助（発動者）の速度だった。
+#   兵刃ダメージを与える「武勇が最も高い自軍武将」の速度で計算する。
+USER_REPORT_PATCHES = [
+    ("r=t.varNumber(e.skill,`trigger_rate`,.45)*n;",
+     "r=Math.min(1,t.varNumber(e.skill,`trigger_rate`,.45)*n+Lm([t.statOf(e.caster,`val`)])/100);"),
+    ("c=t.varNumber(e.skill,`stat_down`,8)*n,",
+     "c=t.varNumber(e.skill,`stat_down`,8)*n*(1+Math.max(0,t.statOf(e.caster,`val`)-100)/425),"),
+    ("if(!t.roll(e.rng,t_(.4,X(e.caster,`int`))))return!0;n.forEach(n=>{t.addTimedModifier(e,n,`lea`,-X(n,`lea`)*.22,1),t.addTimedModifier(e,n,`int`,-X(n,`int`)*.22,1)})",
+     "if(!t.roll(e.rng,t_(.4,X(e.caster,`int`))))return!0;let r=.22*t.skillLevelEffectMultiplier(e.skill)*(1+Math.max(0,X(e.caster,`int`)-100)/482);"
+     "n.forEach(n=>{t.addTimedModifier(e,n,`lea`,-X(n,`lea`)*r,1),t.addTimedModifier(e,n,`int`,-X(n,`int`)*r,1)})"),
+    ("let i=vh(t.statOf(e.caster,`spd`));n.hp>0&&t.roll(e.rng,i)&&t.addControl(e,n,`威圧`,1)",
+     "let i=vh(t.statOf(r??e.caster,`spd`));n.hp>0&&t.roll(e.rng,i)&&t.addControl(e,n,`威圧`,1)"),
+]
+CORE_PATCHES += USER_REPORT_PATCHES
+
+# 武将のラベル「雑賀・本願寺」：元の計算は本願寺顕如・藤林正保だけだった。
+# 利用者の確認（2026-12）で、鈴木佐大夫・鈴木重朝にも付いている。一切皆空（大将技：1人につき一揆のダメージ率+12%。
+# 顕如本人も数える＝今の計算どおり）・一揆の回復・求道（付いていない味方1人に付ける）に効く。
+LABEL_PATCHES = [
+    ("鈴木佐大夫:[]", "鈴木佐大夫:[`雑賀・本願寺`]"),
+    ("鈴木重朝:[]", "鈴木重朝:[`雑賀・本願寺`]"),
+]
+CORE_PATCHES += LABEL_PATCHES
+
+# 通常攻撃を回避・無効化されてダメージ0のときも「通常攻撃を受けた」扱いにする。元の計算は、ダメージが0だと
+# 被通常攻撃の効果（自身の「通常攻撃を受けると」系＝古今独歩・三河魂の大将技の援護など、友軍が受けたときの
+# 三河魂・三河武士など、兵法の気勢崩し）を一切判定しなかった。利用者の戦報（2026-12）で、徳川家康が回避状態で
+# 兵力0損失のあとも「気勢崩し-予備」の判定と「三河魂-強化-予備」（援護付与）が出ている。被ダメージ時の効果
+# （兵刃/計略ダメージを受けた時）・吸収・会心などはダメージが入ったときだけのまま。
+EVADE_RECEIVED_PATCHES = [
+    ("Kx(n,l,g,t,a,e,d,r,f,i,m)}if(Jb(a,o)||(Wx(n,l,s,c,e,d,r,f,i,m),",
+     "Kx(n,l,g,t,a,e,d,r,f,i,m)}else if(Ab(l)){let t=D,a=O;My(l,n,e,r,yS(t,a,e,d,r,f,i,m)),"
+     "Hx(l,`onNormalAttackReceived`,n,t,a,e,d,r,f,i,m,void 0,l),"
+     "t.filter(e=>e.id!==l.id&&Ab(e)).forEach(o=>{let s=o.skills.filter(e=>I_.has(Fx(e))||I_.has(e.name));"
+     "s.length!==0&&Vx(o,s,`onNormalAttackReceived`,n,t,a,e,d,r,f,i,m,void 0,l??void 0)})}"
+     "if(Jb(a,o)||(Wx(n,l,s,c,e,d,r,f,i,m),"),
+]
+CORE_PATCHES += EVADE_RECEIVED_PATCHES
+
+# 三河魂の全属性低下（統率依存）：元の計算は 2.5%×(1＋(統率−100)×0.1%)（統率459で3.40%）。利用者の戦報（2026-12）では
+# 家康の統率459で1回4.47%（山本勘助の武勇・統率・知略の低下量から4.471〜4.474%）。2.5%×(1＋(統率−100)÷455)＝4.473%に合わせる。
+# 低下量は毎回、元の能力に対する割合（戦報の2回目の低下でも同じ量）で、今の計算どおり。
+MIKAWA_PATCHES = [
+    ("let a=1+Math.max(0,t.statOf(e.caster,`lea`)-100)*.001,o=t.varNumber(e.skill,`stat_reduction_rate`,.025)*a;",
+     "let a=1+Math.max(0,t.statOf(e.caster,`lea`)-100)/455,o=t.varNumber(e.skill,`stat_reduction_rate`,.025)*a;"),
+]
+CORE_PATCHES += MIKAWA_PATCHES
+
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
 # 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
@@ -1083,6 +1188,12 @@ DEBUG_PATCHES = [
     # 疾風迅雷は、外の判定（発動率100%）のあとに中で武勇の確率を判定する。発動率の列は中の判定の値にする
     ("case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));if(!t.roll(e.rng,n))return Q(",
      "case`疾風迅雷`:{let n=xh(t.statOf(e.caster,`val`));riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=n-1);if(!t.roll(e.rng,n))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),Q("),
+    # 肥前の熊も、兵刃ダメージを受けたときの判定（発動率100%）のあとに中で確率を判定する。発動率の列は中の判定の値にする。
+    # 準備ターンの被ダメージ低下は反撃の判定ではないので、判定の数に入れない
+    ("case`肥前の熊`:{let n=t.skillLevelEffectMultiplier(e.skill),r=X(e.caster,`lea`);if(e.trigger===`preparationTurn`){",
+     "case`肥前の熊`:{let n=t.skillLevelEffectMultiplier(e.skill),r=X(e.caster,`lea`);if(e.trigger===`preparationTurn`){if(riDbg){let q=riDbgRow(e.caster,Fx(e.skill));q.rolls-=1,q.probSum-=1}"),
+    ("a=Math.min(1,.3*n+Lm([r])/100)*i;if(!t.roll(e.rng,a))return Q(e.logs,e,`肥前の熊: 不発",
+     "a=Math.min(1,.3*n+Lm([r])/100)*i;riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=a-1);if(!t.roll(e.rng,a))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),Q(e.logs,e,`肥前の熊: 不発"),
     ("var qS=(e,t,n)=>{let r=Qy(", DEBUG_HELPERS + "var qS=(e,t,n)=>{riDbgDetail=n.debugDetail&&n.collectLogs!==!1?[]:null;let r=Qy("),
     ("u=n.collectLogs!==!1,d=u?[]:$,", "u=n.collectLogs!==!1,d=u?riDbgLogs():$,"),
     ("var eC=(e,t,n)=>{let r=Math.max(1,", "var eC=(e,t,n)=>{riDbg=n.debugStats?{rows:{},heroes:{}}:null;let r=Math.max(1,"),

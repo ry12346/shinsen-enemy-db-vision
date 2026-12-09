@@ -62,8 +62,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.37";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.37";
+import * as RI from "./ri/ri-core.js?v=2.10.38";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.38";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -127,7 +127,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.37", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.38", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -533,7 +533,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.37`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.38`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1913,7 +1913,9 @@ export function createSimulator(deps) {
     // 先攻で速度の順より先に動いた武将は見出しに「先攻」、ダメージで兵力が0になった行には「撤退」を付ける。
     // 撤退した武将の負傷兵もターン開始時に戦死するので、その行は「撤退済み」と出す。
     // 戦闘の終わり（勝敗の行）は「戦闘終了」の欄にして、大将の撤退で終わったときは、そのターンにまだ行動していない武将も出す。
-    const isEndLine = (l) => l.side === "system" && /の勝利$|^引き分け$/.test(l.message ?? "");
+    // 戦闘終了時に負傷兵がまとめて戦死した行（「戦闘終了：…」）も、この欄の最後に出す。
+    const isSettleLine = (l) => l.side === "system" && /^戦闘終了[:：]/.test(l.message ?? "");
+    const isEndLine = (l) => (l.side === "system" && /の勝利$|^引き分け$/.test(l.message ?? "")) || isSettleLine(l);
     const actionsHtml = (lines) => {
       const blocks = [];
       for (const l of lines) {
@@ -1928,10 +1930,12 @@ export function createSimulator(deps) {
       const endHtml = (b) => {
         const fallen = units.filter((u) => u.role === "main" && u.hp <= 0);
         const waiting = units.filter((u) => u.hp > 0 && !acted.has(`${u.side}:${u.name}`));
+        const line = (l) => `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(name((l.message ?? "").replace(/^戦闘終了[:：]\s*/, "")), l)}</span></li>`;
         const rows = [
-          ...b.entries.map((l) => `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(name(l.message ?? ""), l)}</span></li>`),
+          ...b.entries.filter((l) => !isSettleLine(l)).map(line),
           fallen.length ? `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(`大将の${fallen.map((u) => name(u.name)).join("・")}が撤退したため、戦闘が終わりました。`, {})}</span></li>` : "",
           fallen.length && waiting.length ? `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(`このターンにまだ行動していなかった武将：${waiting.map((u) => name(u.name)).join("・")}`, {})}</span></li>` : "",
+          ...b.entries.filter(isSettleLine).map(line),
         ];
         return `<section class="rep-act side-system"><header><strong>戦闘終了</strong></header><ol>${rows.join("")}</ol></section>`;
       };
