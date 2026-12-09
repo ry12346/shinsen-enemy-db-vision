@@ -11,6 +11,7 @@
 //              2.10.31〜2.10.33 は、これを「標準テンプレ」として出していた。管理者が登録した追加テンプレも、環境テンプレのプルダウンに出す
 //              得点は勝敗40%・戦功（撃破した敵の兵力）30%・連戦（自軍の残り兵力）30%（計算部分の QS）。Tier の境目もリーグ戦から（ZS）。
 //              相手ごとの表で、5割以上負けた相手に「苦手」の印を付ける（COUNTER_LOSS。2.10.32 から。表の上の一覧は 2.10.39 でやめた）
+//              測定する編成は、Tier測定のタブで読み込むと、どの編成でも武将Lv50にする（applyTierLevel。2.10.39 から）
 //              武将・戦法・兵種が測る編成と同じテンプレとは戦わせない（リーグ戦と同じく自分とは戦わない。2.10.32 から）
 //              兵種Lvは両軍とも3人の特性＋5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
@@ -1554,6 +1555,14 @@ export function createSimulator(deps) {
     });
   }
 
+  // Tier測定：どの編成を読み込んでも、武将Lvは50にする（相手の環境テンプレと同じ。マイ編成の所持Lvや追加テンプレのLvは使わない）
+  function applyTierLevel() {
+    sim.teams.A.members.forEach((m) => {
+      if (m.stats && m.statsLv == null) m.statsLv = m.level;
+      m.level = 50;
+    });
+  }
+
   function loadSource(side, value) {
     if (!value) return;
     const kind = value.slice(0, value.indexOf(":"));
@@ -1572,6 +1581,7 @@ export function createSimulator(deps) {
     if (!team) return;
     sim.teams[side] = team;
     if (side === "A" && sim.tab === "land") applyLandAllyDefaults();
+    if (side === "A" && sim.tab === "tier") applyTierLevel();
     sim.result = null;
     sim.many = null;
     // 模擬対戦の最適化の結果は、その時の敵軍に対するもの
