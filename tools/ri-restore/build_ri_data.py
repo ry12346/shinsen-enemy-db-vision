@@ -1212,6 +1212,43 @@ templates_all_text = json.dumps(ri_templates, ensure_ascii=False, separators=(",
 heroes_key_text = json.dumps([{k: v for k, v in h.items() if k != "bingxue"} for h in ri_heroes], ensure_ascii=False, separators=(",", ":"))
 league_key = hashlib.sha256("\n".join([re.sub(r"^var ZS=.*$", "var ZS;", core_text, flags=re.M), heroes_key_text, templates_all_text]).encode("utf-8")).hexdigest()[:16]
 
+# ------------------------------------------------------------ 1戦の記録に、効果を受けた武将を残す（2.10.44）
+# 画面の1戦の結果は、文中の武将名を自軍は青・敵軍は赤にする。同じ武将が両軍にいるとき（同じ編成どうしなど）は、
+# 記録の target（効果を受けた武将）で見分ける。ダメージ・回復・状態異常の記録には target があるが、
+# 兵学・特性の記録の一部（右往左往・搦手の策など、相手に付ける効果）にはなかったので、ここで残す。
+# 記録を書くだけで、乱数を引かず、戦闘の状態も変えない（同じ種なら結果は同じ）。
+# そのため、リーグ戦の key はこれを入れる前の計算部分から作る（上で作った key）。
+LOG_TARGET_PATCHES = [
+    # 兵学の記録（yS の log）と、特性などの記録（xS の log）に、効果を受けた武将を渡せるようにする（渡さないときは今までどおり）
+    ("log:(e,t)=>{r!==$&&r.push({turn:n,side:e.side,actor:e.name,actorHp:e.hp,effect:`兵学`,message:t})}",
+     "log:(e,t,u)=>{r!==$&&r.push({turn:n,side:e.side,actor:e.name,actorHp:e.hp,...(u&&{target:u.name,targetSide:u.side}),effect:`兵学`,message:t})}"),
+    ("log:(e,t,n)=>{i!==$&&i.push({turn:r,side:e.side,actor:e.name,actorHp:e.hp,effect:t,message:n})}",
+     "log:(e,t,n,u)=>{i!==$&&i.push({turn:r,side:e.side,actor:e.name,actorHp:e.hp,...(u&&{target:u.name,targetSide:u.side}),effect:t,message:n})}"),
+    # 兵学：相手に付ける効果（右往左往・軍律擾乱・搦手の策・気勢崩し）と、回復した相手に付ける効果（不惑・手当の心得・鼓舞激励。混乱中は相手を回復することがある）
+    ("o.log(e,`右往左往: ${t.name}の与ダメージ-8%`)", "o.log(e,`右往左往: ${t.name}の与ダメージ-8%`,t)"),
+    ("o.log(e,`軍律擾乱: ${t.name}の統率・知略-8%`)", "o.log(e,`軍律擾乱: ${t.name}の統率・知略-8%`,t)"),
+    ("ly(t,iy(`搦手の策`),8,i+1,`搦手の策`,t=>o.log(e,t))", "ly(t,iy(`搦手の策`),8,i+1,`搦手の策`,riMsg=>o.log(e,riMsg,t))"),
+    ("`不惑${n}`,t=>o.log(e,t))", "`不惑${n}`,riMsg=>o.log(e,riMsg,t))"),
+    ("i.log(e,`気勢崩し: ${t.name}の武勇・知略-18(1T)`)", "i.log(e,`気勢崩し: ${t.name}の武勇・知略-18(1T)`,t)"),
+    ("`手当の心得`,t=>i.log(e,t))", "`手当の心得`,riMsg=>i.log(e,riMsg,t))"),
+    ("i.log(e,`鼓舞激励: ${t.name}の与ダメージ+4%`)", "i.log(e,`鼓舞激励: ${t.name}の与ダメージ+4%`,t)"),
+    # 特性：相手に付ける効果（無形之位・雄略絶倫・老功古実・赤備え・波風）と、回復した相手に付ける効果（人たらし）
+    ("n.forEach(e=>o.log(r,`無形之位`,`${e}（1ターン）`)):o.log(r,`無形之位`,`${t.name}の被ダメージ+7%を更新（1ターン）`)",
+     "n.forEach(e=>o.log(r,`無形之位`,`${e}（1ターン）`,t)):o.log(r,`無形之位`,`${t.name}の被ダメージ+7%を更新（1ターン）`,t)"),
+    ("a.log(n,`雄略絶倫`,`${t.name}から${e===`lea`?`統率`:e===`val`?`武勇`:`知略`}を2吸収`)",
+     "a.log(n,`雄略絶倫`,`${t.name}から${e===`lea`?`統率`:e===`val`?`武勇`:`知略`}を2吸収`,t)"),
+    ("a.log(i,`老功古実`,`${t.name}の知略が15低下（${a.statOf(t,`int`).toFixed(2)}）`)",
+     "a.log(i,`老功古実`,`${t.name}の知略が15低下（${a.statOf(t,`int`).toFixed(2)}）`,t)"),
+    ("a.log(n,`赤備え`,`${t.name}の統率が18低下（${a.statOf(t,`lea`).toFixed(2)}）`)",
+     "a.log(n,`赤備え`,`${t.name}の統率が18低下（${a.statOf(t,`lea`).toFixed(2)}）`,t)"),
+    ("a.log(n,`波風`,`${t.name}から知略を2吸収（${n.name}: ${a.statOf(n,`int`).toFixed(2)}）`)",
+     "a.log(n,`波風`,`${t.name}から知略を2吸収（${n.name}: ${a.statOf(n,`int`).toFixed(2)}）`,t)"),
+    ("s.log(i,`人たらし`,`${t.name}の主要属性が15上昇`)", "s.log(i,`人たらし`,`${t.name}の主要属性が15上昇`,t)"),
+]
+for old, new in LOG_TARGET_PATCHES:
+    assert core_text.count(old) == 1, f"log target patch not found: {old}"
+    core_text = core_text.replace(old, new)
+
 league_dir = Path(__file__).resolve().parent / "league"
 (league_dir / "ri-templates-all.json").write_text(json.dumps({"key": league_key, "templates": ri_templates}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 

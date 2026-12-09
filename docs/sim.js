@@ -67,8 +67,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.43";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.43";
+import * as RI from "./ri/ri-core.js?v=2.10.44";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.44";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -137,7 +137,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.43", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.44", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -551,7 +551,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.43`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.44`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1704,7 +1704,7 @@ export function createSimulator(deps) {
   // 明るい紙面に、両軍の兵力・武将ごとの戦法の成績・ターンごとの詳細を出す。
   // ターンは最初はすべて閉じる（見出しに、そのターンの両軍の与ダメージ・回復を出す）。
   // 詳細は、準備ターンを種類ごと（開始・兵種・属性バフ・特性・兵学・戦法）、1ターン目からは武将の行動ごとにまとめ、
-  // 武将名（自軍は青・敵軍は赤）・ダメージ・回復・状態異常に色を付ける。
+  // 武将名（自軍は青・敵軍は赤。同じ武将が両軍にいるときは、効果を受けた側の色）・ダメージ・回復・状態異常に色を付ける。
   const LOG_STATUS = "武器破壊|回復不可|水攻め|疲弊|混乱|封撃|挑発|牽制|威圧|無策|麻痺|畏縮|潰走|火傷|消沈|中毒|一揆|恐慌|反乱";
   const SIDE_LABEL = { ally: "自軍", enemy: "敵軍" };
   const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1734,13 +1734,20 @@ export function createSimulator(deps) {
       ].join("|"),
       "g",
     );
-    const toneOf = (text, l) => {
+    // 同じ武将が両軍にいるときは、その行の記録で決める。
+    // 1. 三河魂の「…の通常攻撃を引き受ける」の前の武将は、攻撃した相手（その行と逆の軍）
+    // 2. 波風の「（明智光秀: 434.71）」のように、名前のすぐ後ろに「: 数値」があるのは、行動した武将自身の値（その行の軍）
+    // 3. 効果を受けた武将（target）なら、その武将の軍（「立花誾千代に632ダメージ」など。行動した武将と同じ名前でも、受けた側を優先する）
+    // 4. それ以外（行動した武将自身・味方への効果）は、その行の軍
+    const toneOf = (text, l, rest = "") => {
       const sides = sidesOf.get(text);
       if (sides) {
         if (sides.size === 1) return `tk-${[...sides][0]}`;
-        if (name(l.actor) === text) return `tk-${l.side}`;
-        if (name(l.target) === text && l.targetSide) return `tk-${l.targetSide}`;
-        return "";
+        const own = SIDE_LABEL[l.side] ? l.side : "";
+        if (own && /^の通常攻撃を引き受ける/.test(rest)) return `tk-${own === "ally" ? "enemy" : "ally"}`;
+        if (own && /^[:：]\s*\d/.test(rest) && name(l.actor) === text) return `tk-${own}`;
+        if (name(l.target) === text && SIDE_LABEL[l.targetSide]) return `tk-${l.targetSide}`;
+        return own ? `tk-${own}` : "";
       }
       if (/ダメージ|負傷|戦死/.test(text) && !/復帰/.test(text)) return "tk-dmg";
       if (/回復|蓄積|復帰/.test(text)) return "tk-heal";
@@ -1755,7 +1762,7 @@ export function createSimulator(deps) {
       for (const m of msg.matchAll(tokenRe)) {
         if (!m[0]) continue;
         html += escapeHtml(msg.slice(at, m.index));
-        const tone = toneOf(m[0], l);
+        const tone = toneOf(m[0], l, msg.slice(m.index + m[0].length));
         html += tone ? `<span class="${tone}">${escapeHtml(m[0])}</span>` : escapeHtml(m[0]);
         at = m.index + m[0].length;
       }
