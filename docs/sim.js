@@ -1913,7 +1913,9 @@ export function createSimulator(deps) {
     // 先攻で速度の順より先に動いた武将は見出しに「先攻」、ダメージで兵力が0になった行には「撤退」を付ける。
     // 撤退した武将の負傷兵もターン開始時に戦死するので、その行は「撤退済み」と出す。
     // 戦闘の終わり（勝敗の行）は「戦闘終了」の欄にして、大将の撤退で終わったときは、そのターンにまだ行動していない武将も出す。
-    const isEndLine = (l) => l.side === "system" && /の勝利$|^引き分け$/.test(l.message ?? "");
+    // 戦闘終了時に負傷兵がまとめて戦死した行（「戦闘終了：…」）も、この欄の最後に出す。
+    const isSettleLine = (l) => l.side === "system" && /^戦闘終了[:：]/.test(l.message ?? "");
+    const isEndLine = (l) => (l.side === "system" && /の勝利$|^引き分け$/.test(l.message ?? "")) || isSettleLine(l);
     const actionsHtml = (lines) => {
       const blocks = [];
       for (const l of lines) {
@@ -1928,10 +1930,12 @@ export function createSimulator(deps) {
       const endHtml = (b) => {
         const fallen = units.filter((u) => u.role === "main" && u.hp <= 0);
         const waiting = units.filter((u) => u.hp > 0 && !acted.has(`${u.side}:${u.name}`));
+        const line = (l) => `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(name((l.message ?? "").replace(/^戦闘終了[:：]\s*/, "")), l)}</span></li>`;
         const rows = [
-          ...b.entries.map((l) => `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(name(l.message ?? ""), l)}</span></li>`),
+          ...b.entries.filter((l) => !isSettleLine(l)).map(line),
           fallen.length ? `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(`大将の${fallen.map((u) => name(u.name)).join("・")}が撤退したため、戦闘が終わりました。`, {})}</span></li>` : "",
           fallen.length && waiting.length ? `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(`このターンにまだ行動していなかった武将：${waiting.map((u) => name(u.name)).join("・")}`, {})}</span></li>` : "",
+          ...b.entries.filter(isSettleLine).map(line),
         ];
         return `<section class="rep-act side-system"><header><strong>戦闘終了</strong></header><ol>${rows.join("")}</ol></section>`;
       };

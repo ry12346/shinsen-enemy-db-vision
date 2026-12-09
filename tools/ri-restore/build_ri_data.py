@@ -758,6 +758,30 @@ KUMA_PATCHES = [
 ]
 CORE_PATCHES += KUMA_PATCHES
 
+# 戦闘終了時の負傷兵の戦死：sanguo-zhi.com の検証記事（回復と負傷兵）では、戦闘が終わる瞬間に、残った負傷兵のうち
+# 負けた側は約 29%、引き分けなら両軍とも約 42% がまとめて戦死になる（「終戦精算」）。
+# 残兵・勝敗・得点には効かないが、1戦の結果の「負傷」「戦死」がゲームの戦報と合うようにする。
+# 勝った側の値は記事にないので、勝った側は変えない。戦死した分は、ほかの戦死と同じく最大兵力（maxHp）からも引く。
+# 戦闘のログの最後（勝敗の行の後）に「戦闘終了：残った負傷兵のうち ○ が戦死」を出す（作戦室の1戦の結果では「戦闘終了」の欄に出す）。
+END_SETTLE_PATCHES = [
+    ("C=qb(a),w=C===qb(o)?`draw`:C?`ally`:`enemy`;",
+     "C=qb(a),w=C===qb(o)?`draw`:C?`ally`:`enemy`;let riEndQ={ally:0,enemy:0};(w===`draw`?[...a,...o]:w===`ally`?o:a).forEach(e=>{"
+     "let t=Math.round(Math.max(0,e.wounded)*(w===`draw`?.42:.29));t>0&&(e.wounded-=t,e.dead+=t,e.maxHp=Math.max(0,e.maxHp-t),riEndQ[e.side]+=t)});"),
+    ("return d!==$&&d.push({turn:h,side:`system`,message:w===`draw`?`引き分け`:`${w===`ally`?e.name:t.name} の勝利`}),",
+     "return d!==$&&d.push({turn:h,side:`system`,message:w===`draw`?`引き分け`:`${w===`ally`?e.name:t.name} の勝利`}),"
+     "d!==$&&(riEndQ.ally>0||riEndQ.enemy>0)&&d.push({turn:h,side:`system`,message:`戦闘終了：残った負傷兵のうち${[riEndQ.ally>0?`自軍 ${riEndQ.ally.toLocaleString()}`:``,riEndQ.enemy>0?`敵軍 ${riEndQ.enemy.toLocaleString()}`:``].filter(Boolean).join(`・`)} が戦死`}),"),
+]
+CORE_PATCHES += END_SETTLE_PATCHES
+
+# 勇猛無比の会心：説明は「自身が25%の会心を獲得（2ターン持続）…さらに65%の確率で再び15%の会心を獲得（この戦法による会心は合計2回まで）」。
+# 元の計算は、2つ目（15%）にだけ「2回まで」を付けていて、1つ目（25%）は何回でも重なった
+# （続けて発動すると 25%＋15%＋25% のように3つ目が残る）。1つ目にも同じ「2回まで」を付ける（古いものから外す）。
+YUUMOU_PATCHES = [
+    ("case`勇猛無比`:{t.addTimedModifier(e,e.caster,`physicalCriticalChance`,bv(t.varNumber(e.skill,`crit_rate_1`,.25)),2);",
+     "case`勇猛無比`:{t.addTimedModifier(e,e.caster,`physicalCriticalChance`,bv(t.varNumber(e.skill,`crit_rate_1`,.25)),2,2);"),
+]
+CORE_PATCHES += YUUMOU_PATCHES
+
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
 # 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
