@@ -56,12 +56,6 @@
 //   引き分け  … 500戦・Tier測定の結果は、引き分けを優勢と劣勢に分けて出す（2.10.37 から）。計算部分の outcomeCounts
 //              （両軍の残った兵力の割合を比べる。tools/ri-restore の SCORE_PATCHES）を足し合わせる。割合が同じ（互角）が1%以上のときだけ、下に別に出す
 //   500戦     … 結果に Tier は出さない（相手が1編成だけなので、どの相手かで Tier の意味が変わるため。2.10.33 から）。Tier は Tier測定だけ
-//   調査用    … 管理者が500戦・1戦を動かしたときだけ、計算部分に記録を頼む（2.10.33 から。tools/ri-restore の DEBUG_PATCHES）。
-//              500戦（options.debugStats）：戦法・特性ごとの発動判定と不発・状態異常を付けた回数と防がれた理由・相手が動けなかった回数・
-//              ダメージの回数と会心・無効化された回数、武将ごとの行動・動けなかった回数・攻撃を受けた回数・無効化した回数を、
-//              結果の下の「調査用（管理者だけ）」に1戦あたりで出す。
-//              1戦（options.debugDetail）：ダメージの行の下に計算の内訳（ダメージ率・能力・兵力・乱数・増減・会心・兵種相性・凸の差）を出す。
-//              一般の利用者には出さない（計算の中のことは利用者に関係しないため）
 //   1戦の結果 … 先攻で動いた武将の見出しに「先攻」、兵力が0になった行に「撤退」、勝敗は「戦闘終了」の欄（大将の撤退で終わったときは、まだ行動していない武将も）
 //   兵種Lv    … 部隊の兵種Lv＝武将の兵種Lv（3人の特性。兵種大将など）＋施設の兵種Lv（0〜5）。上限10、兵種大将の特性があれば11（計算部分の Gl・ql）。
 //              画面は武将の兵種Lv（変えられない）と施設の兵種Lv（0〜5を選ぶ）を分けて出す（2.10.40 から。それまでは部隊の兵種Lvを1つ選んでいた）。
@@ -73,8 +67,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.41";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.41";
+import * as RI from "./ri/ri-core.js?v=2.10.42";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.42";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -143,7 +137,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.41", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.42", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -557,7 +551,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.41`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.42`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1288,28 +1282,7 @@ export function createSimulator(deps) {
       scoreValue,
       scoreTier: zs(scoreValue),
       skillStats,
-      debugStats: mergeDebug(list),
     };
-  }
-
-  // 管理者だけの調査用の記録（計算部分の eC の debugStats）を、塊ごとに足し合わせる。数は足し、名前などは最初のものを使う
-  function mergeDebug(list) {
-    const parts = list.map((r) => r.debugStats).filter(Boolean);
-    if (!parts.length) return null;
-    const add = (into, from) => {
-      for (const [k, v] of Object.entries(from ?? {})) {
-        if (typeof v === "number") into[k] = (into[k] ?? 0) + v;
-        else if (v && typeof v === "object") add((into[k] ??= {}), v);
-        else if (into[k] === undefined || into[k] === "") into[k] = v;
-      }
-      return into;
-    };
-    const out = { rows: {}, heroes: {} };
-    for (const part of parts) {
-      for (const [k, v] of Object.entries(part.rows ?? {})) out.rows[k] = add(out.rows[k] ?? {}, v);
-      for (const [k, v] of Object.entries(part.heroes ?? {})) out.heroes[k] = add(out.heroes[k] ?? {}, v);
-    }
-    return out;
   }
 
   // total 戦を100戦ずつの塊にして計算係へ配り、終わったらまとめる。塊ごとの乱数の種は「種-何戦目から」。
@@ -1724,119 +1697,7 @@ export function createSimulator(deps) {
       ${top.length ? `<details><summary>戦法ごとの平均（1戦あたり）</summary><div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>戦法</th><th>発動</th><th>ダメージ</th><th>回復</th></tr></thead><tbody>${top
         .map((s) => `<tr class="${s.side === "ally" ? "sim-a" : "sim-b"}"><td>${s.side === "ally" ? labels[0] : labels[1]}</td><td>${escapeHtml(sim.rename(s.actorName))}</td><td>${escapeHtml(sim.rename(s.skillName))}</td><td>${s.avgActivations.toFixed(1)}</td><td>${Math.round(s.avgDamage).toLocaleString()}</td><td>${Math.round(s.avgHealing).toLocaleString()}</td></tr>`)
         .join("")}</tbody></table></div></details>` : ""}
-      ${debugStatsHtml(many, labels)}
     </div>`;
-  }
-
-  // ------------------------------------------------------------ 調査用（管理者だけ）
-  // 500戦の結果の下に、戦法・特性ごとと武将ごとの記録を1戦あたりで出す（計算部分の debugStats）
-  const ROLE_ORDER = { main: 0, vice1: 1, vice2: 2 };
-  const perRun = (v, runs) => (v ?? 0) / Math.max(1, runs);
-  const dnum = (v) => (v >= 100 ? Math.round(v).toLocaleString() : v >= 10 ? v.toFixed(1) : v.toFixed(2));
-  // { 麻痺: 12, 威圧: 3 } → 「麻痺 0.24・威圧 0.06」（1戦あたり）
-  const countText = (obj, runs) =>
-    Object.entries(obj ?? {})
-      .filter(([, v]) => v > 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([k, v]) => `${k} ${dnum(perRun(v, runs))}`)
-      .join("・");
-  // 防がれた理由 { "麻痺:すでに": 3, "麻痺:耐性": 1 } → 「麻痺 0.08（すでに 0.06・耐性 0.02）」
-  const blockedText = (obj, runs) => {
-    const by = new Map();
-    for (const [key, v] of Object.entries(obj ?? {})) {
-      const [status, why] = key.split(":");
-      const e = by.get(status) ?? { total: 0, why: {} };
-      e.total += v;
-      e.why[why] = (e.why[why] ?? 0) + v;
-      by.set(status, e);
-    }
-    return [...by.entries()]
-      .sort((a, b) => b[1].total - a[1].total)
-      .map(([status, e]) => `${status} ${dnum(perRun(e.total, runs))}（${countText(e.why, runs)}）`)
-      .join("・");
-  };
-
-  function debugStatsHtml(many, labels) {
-    const dbg = many?.debugStats;
-    if (!dbg || !isAdmin()) return "";
-    const runs = many.runs;
-    const sideLabel = (side) => (side === "ally" ? labels[0] : labels[1]);
-    const rows = new Map();
-    const keyOf = (side, actor, source) => `${side}|${actor}|${source}`;
-    for (const r of Object.values(dbg.rows ?? {})) rows.set(keyOf(r.side, r.actor, r.source), { ...r });
-    for (const s of many.skillStats ?? []) {
-      const k = keyOf(s.side, s.actorName, s.skillName);
-      const r = rows.get(k) ?? { side: s.side, role: s.role, actor: s.actorName, source: s.skillName };
-      r.role ||= s.role;
-      r.stat = s;
-      rows.set(k, r);
-    }
-    const sorted = [...rows.values()].sort(
-      (a, b) =>
-        (a.side === b.side ? 0 : a.side === "ally" ? -1 : 1) ||
-        (ROLE_ORDER[a.role] ?? 3) - (ROLE_ORDER[b.role] ?? 3) ||
-        a.actor.localeCompare(b.actor) ||
-        (b.calcDamage ?? 0) + (b.stat?.avgHealing ?? 0) * runs - ((a.calcDamage ?? 0) + (a.stat?.avgHealing ?? 0) * runs),
-    );
-    const rate = (r) => {
-      if (!r.rolls) return "—";
-      const real = 1 - r.fails / r.rolls;
-      return `${pct(real)}（設定 ${pct(r.probSum / r.rolls)}・判定 ${dnum(perRun(r.rolls, runs))}）`;
-    };
-    const dmgCell = (r) => {
-      if (!r.hits) return "—";
-      const dmg = perRun(r.calcDamage, runs);
-      const hits = perRun(r.hits, runs);
-      return `${Math.round(dmg).toLocaleString()}<br><small>${dnum(hits)}回・1回 ${Math.round(dmg / hits).toLocaleString()}${r.crits ? `・会心 ${pct(r.crits / r.hits)}` : ""}</small>`;
-    };
-    const statusCell = (r) =>
-      [
-        countText(r.applied, runs) ? `付与 ${countText(r.applied, runs)}` : "",
-        blockedText(r.blocked, runs) ? `防がれた ${blockedText(r.blocked, runs)}` : "",
-        countText(r.lost, runs) ? `動けなくした ${countText(r.lost, runs)}` : "",
-      ]
-        .filter(Boolean)
-        .join("<br>") || "—";
-    const heroes = Object.values(dbg.heroes ?? {}).sort(
-      (a, b) => (a.side === b.side ? 0 : a.side === "ally" ? -1 : 1) || (ROLE_ORDER[a.role] ?? 3) - (ROLE_ORDER[b.role] ?? 3),
-    );
-    return `<details class="sim-debug"><summary>調査用（管理者だけ）</summary>
-      <p class="muted" style="margin:6px 0">数字は1戦あたり。発動と回復は戦法の持ち主の行（「戦法ごとの平均」と同じ）。発動率は、発動の判定をしたときの実際の割合（設定は判定に使った発動率の平均）。ダメージは実際に攻撃した武将の行で、兵力の残りで頭打ちになる前の計算の値（竜騎兵などで味方が攻撃した分は、その味方の行）。「回」はダメージを与えた回数。状態異常の「防がれた」は、すでに同じ状態・耐性・洞察・兵学・特性（上下一心など）で付かなかった回数。「動けなくした」は、その戦法の麻痺・威圧で相手が行動できなかった回数。</p>
-      <div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>戦法・特性</th><th>発動</th><th>発動率</th><th>ダメージ</th><th>回復</th><th>状態異常</th><th>無効化された</th></tr></thead><tbody>${sorted
-        .map(
-          (r) => `<tr class="${r.side === "ally" ? "sim-a" : "sim-b"}"><td>${escapeHtml(sideLabel(r.side))}</td><td>${escapeHtml(sim.rename(r.actor))}</td><td>${escapeHtml(sim.rename(r.source))}</td><td>${r.stat?.avgActivations ? dnum(r.stat.avgActivations) : "—"}</td><td>${rate(r)}</td><td>${dmgCell(r)}</td><td>${r.stat?.avgHealing ? Math.round(r.stat.avgHealing).toLocaleString() : "—"}</td><td>${statusCell(r)}</td><td>${escapeHtml(countText(r.nullified, runs)) || "—"}</td></tr>`,
-        )
-        .join("")}</tbody></table></div>
-      <div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>行動</th><th>動けなかった</th><th>攻撃を受けた</th><th>無効化した</th></tr></thead><tbody>${heroes
-        .map(
-          (h) => `<tr class="${h.side === "ally" ? "sim-a" : "sim-b"}"><td>${escapeHtml(sideLabel(h.side))}</td><td>${escapeHtml(sim.rename(h.actor))}</td><td>${dnum(perRun(h.actions, runs))}</td><td>${escapeHtml(countText(h.lost, runs)) || "—"}</td><td>${dnum(perRun(h.hitsTaken, runs))}</td><td>${escapeHtml(countText(h.nullified, runs)) || "—"}</td></tr>`,
-        )
-        .join("")}</tbody></table></div>
-    </details>`;
-  }
-
-  // 1戦の記録のダメージの行に付いた計算の内訳（計算部分の Dx が付けた calc）を1行にする
-  const KIND_STATS = { physical: ["武勇", "統率"], strategy: ["知略", "知略"] };
-  function calcHtml(c) {
-    if (!c || !isAdmin()) return "";
-    const [atkName, defName] = KIND_STATS[c.kind] ?? ["攻撃", "防御"];
-    const x = (v) => `×${Number(v).toFixed(3)}`;
-    const mods = (c.mods ?? []).filter((v) => v).map((v) => `${v > 0 ? "+" : ""}${Number(v).toFixed(1)}%`);
-    const parts = [
-      `${c.src}（${c.kind === "strategy" ? "計略" : "兵刃"}${c.skillType ? `・${c.skillType}` : ""}）`,
-      `ダメージ率 ${Number(c.rate).toFixed(1)}%`,
-      `${atkName} ${Number(c.atk).toFixed(1)} − ${defName} ${Number(c.def).toFixed(1)}${c.pen ? `（貫通 ${pct(c.pen)}）` : ""}`,
-      `兵力 ${intText(c.hp)}`,
-      `基礎 ${Number(c.base).toFixed(1)}`,
-      `乱数 ${x(c.rand)}`,
-      `増減 ${mods.length ? mods.join(" ") : "なし"}（${x(c.modMul)}）`,
-      c.crit !== 1 || c.critBonus !== 1 ? `会心・奇策 ${x(c.crit * c.critBonus)}` : "",
-      c.affinity !== 1 ? `兵種相性 ${x(c.affinity)}` : "",
-      c.bt !== 1 ? `凸の差 ${x(c.bt)}` : "",
-      c.extra !== 1 ? `その他 ${x(c.extra)}` : "",
-    ].filter(Boolean);
-    const floor = c.floor > c.raw ? "（最低値）" : "";
-    return `<br><small class="muted rep-calc">計算：${escapeHtml(parts.join("・"))} → ${intText(c.amount)}${floor}</small>`;
   }
 
   // ------------------------------------------------------------ 1戦の結果
@@ -2058,7 +1919,7 @@ export function createSimulator(deps) {
               const sub = [other ? `<span class="tk-${l.side}">${escapeHtml(e.actor)}</span>${gone ? "（撤退済み）" : ""}` : "", e.kind ? escapeHtml(e.kind) : ""].filter(Boolean).join("・");
               const cls = [l.valueType === "damage" ? "is-damage" : l.valueType === "healing" ? "is-healing" : "", other && l.side !== b.side ? `from-${l.side}` : ""].filter(Boolean).join(" ");
               const retreat = l.valueType === "damage" && l.afterHp === 0 ? ` <b class="tk-dmg">撤退</b>` : "";
-              return `<li${cls ? ` class="${cls}"` : ""}><span class="rep-eff">${sub ? `<small>${sub}</small>` : ""}${escapeHtml(e.eff || "—")}</span><span class="rep-msg">${tokens(e.msg, l)}${retreat}${calcHtml(l.calc)}</span></li>`;
+              return `<li${cls ? ` class="${cls}"` : ""}><span class="rep-eff">${sub ? `<small>${sub}</small>` : ""}${escapeHtml(e.eff || "—")}</span><span class="rep-msg">${tokens(e.msg, l)}${retreat}</span></li>`;
             })
             .join("")}</ol></section>`;
         })
@@ -2900,10 +2761,10 @@ export function createSimulator(deps) {
         renderBody();
       } else if (action === "sim-run-one" || action === "sim-run-many") {
         const { a, b, options } = mockBattle(sim.teams.A, sim.teams.B);
-        if (action === "sim-run-one") sim.result = RI.qS(playable(a), playable(b), { ...options, seed: seed("mock"), collectLogs: true, debugDetail: isAdmin() });
+        if (action === "sim-run-one") sim.result = RI.qS(playable(a), playable(b), { ...options, seed: seed("mock"), collectLogs: true });
         else {
           await runWithProgress(async () => {
-            sim.many = await runMany(a, b, { ...options, seed: seed("mock"), debugStats: isAdmin() }, 500, (done, total) => {
+            sim.many = await runMany(a, b, { ...options, seed: seed("mock") }, 500, (done, total) => {
               sim.progress = `計算中 ${done}/${total}`;
               const el = document.querySelector('[data-action="sim-run-many"]');
               if (el) el.textContent = sim.progress;
@@ -2957,10 +2818,10 @@ export function createSimulator(deps) {
         const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
         if (!land) return true;
         const { a, b, options } = landBattle(sim.teams.A, land);
-        if (action === "sim-land-one") sim.landResult = RI.qS(playable(a), playable(b), { ...options, seed: seed("land"), collectLogs: true, debugDetail: isAdmin() });
+        if (action === "sim-land-one") sim.landResult = RI.qS(playable(a), playable(b), { ...options, seed: seed("land"), collectLogs: true });
         else {
           await runWithProgress(async () => {
-            sim.landMany = await runMany(a, b, { ...options, seed: seed("land"), debugStats: isAdmin() }, 500, (done, total) => {
+            sim.landMany = await runMany(a, b, { ...options, seed: seed("land") }, 500, (done, total) => {
               sim.progress = `計算中 ${done}/${total}`;
               const el = document.querySelector('[data-action="sim-land-many"]');
               if (el) el.textContent = sim.progress;
