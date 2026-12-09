@@ -814,6 +814,21 @@ LABEL_PATCHES = [
 ]
 CORE_PATCHES += LABEL_PATCHES
 
+# 通常攻撃を回避・無効化されてダメージ0のときも「通常攻撃を受けた」扱いにする。元の計算は、ダメージが0だと
+# 被通常攻撃の効果（自身の「通常攻撃を受けると」系＝古今独歩・三河魂の大将技の援護など、友軍が受けたときの
+# 三河魂・三河武士など、兵法の気勢崩し）を一切判定しなかった。利用者の戦報（2026-12）で、徳川家康が回避状態で
+# 兵力0損失のあとも「気勢崩し-予備」の判定と「三河魂-強化-予備」（援護付与）が出ている。被ダメージ時の効果
+# （兵刃/計略ダメージを受けた時）・吸収・会心などはダメージが入ったときだけのまま。
+EVADE_RECEIVED_PATCHES = [
+    ("Kx(n,l,g,t,a,e,d,r,f,i,m)}if(Jb(a,o)||(Wx(n,l,s,c,e,d,r,f,i,m),",
+     "Kx(n,l,g,t,a,e,d,r,f,i,m)}else if(Ab(l)){let t=D,a=O;My(l,n,e,r,yS(t,a,e,d,r,f,i,m)),"
+     "Hx(l,`onNormalAttackReceived`,n,t,a,e,d,r,f,i,m,void 0,l),"
+     "t.filter(e=>e.id!==l.id&&Ab(e)).forEach(o=>{let s=o.skills.filter(e=>I_.has(Fx(e))||I_.has(e.name));"
+     "s.length!==0&&Vx(o,s,`onNormalAttackReceived`,n,t,a,e,d,r,f,i,m,void 0,l??void 0)})}"
+     "if(Jb(a,o)||(Wx(n,l,s,c,e,d,r,f,i,m),"),
+]
+CORE_PATCHES += EVADE_RECEIVED_PATCHES
+
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
 # 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
