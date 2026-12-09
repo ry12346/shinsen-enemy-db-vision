@@ -5286,6 +5286,7 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-stats div { display: grid; text-align: center; padding: 8px 4px; border-radius: 10px; background: rgba(37, 45, 48, 0.04); }
 .sim-stats strong { font-size: 1.25rem; }
 .sim-stats span { font-size: .75rem; opacity: .8; }
+.sim-stats.sim-stats5 { grid-template-columns: repeat(5, 1fr); }
 .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .sim-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 .sim-table th, .sim-table td { padding: 6px; border-bottom: 1px solid rgba(37, 45, 48, 0.08); text-align: left; vertical-align: top; white-space: nowrap; }
@@ -5344,6 +5345,7 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
   .sim-row4 { grid-template-columns: 1fr 1fr; }
   .sim-actions .primary-button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .sim-stats { grid-template-columns: repeat(2, 1fr); }
+  .sim-stats.sim-stats5 { grid-template-columns: repeat(3, 1fr); }
   .battle-review .battle-troop-row { grid-template-columns: 1fr 1fr; }
 }
 .sim-troop-note { margin: 0 0 8px; font-size: .85rem; }
