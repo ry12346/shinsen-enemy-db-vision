@@ -750,11 +750,12 @@ CORE_PATCHES += KISAKU_LOG_PATCHES
 # 600を超えると80%を超えていた（環境テンプレで判定の平均は約69%、1戦に約13回発動）。
 # 戦報（2026-12、2戦）：17回の判定で4回発動・13回不発、16回の判定で5回発動・11回不発（合わせて33回で9回、27%）。
 # 統率で大きく伸びるなら 60%前後になるはずで、33回で9回以下になることはまずない（0.1%未満）。30% ならよく合う。
-# そこで、統率では伸ばさず 30%（戦法Lvの倍率は掛ける）× 生き残っている友軍の割合 にする。
+# そこで、統率での伸びを小さくし、（30%（戦法Lvの倍率は掛ける）＋（0.0312×統率−3.1129）%）× 生き残っている友軍の割合 にする
+# （発動率の増加量の式 Lm。統率300で +6.25%）。2026-12 に利用者の指示で、30%で止めずにこの式にした。
 # 外れたときは、ゲームの戦報と同じように「不発（○%）」を出す（ゲームでも外れた判定が戦報に出る）。
 KUMA_PATCHES = [
     ("let i=qg(e.allies).length/Math.max(1,e.allies.length),a=t_(.3*n,r)*i;if(!t.roll(e.rng,a))return!0;",
-     "let i=qg(e.allies).length/Math.max(1,e.allies.length),a=.3*n*i;if(!t.roll(e.rng,a))return Q(e.logs,e,`肥前の熊: 不発（${TS(a)}）`),!0;"),
+     "let i=qg(e.allies).length/Math.max(1,e.allies.length),a=Math.min(1,.3*n+Lm([r])/100)*i;if(!t.roll(e.rng,a))return Q(e.logs,e,`肥前の熊: 不発（${TS(a)}）`),!0;"),
 ]
 CORE_PATCHES += KUMA_PATCHES
 
@@ -781,6 +782,27 @@ YUUMOU_PATCHES = [
      "case`勇猛無比`:{t.addTimedModifier(e,e.caster,`physicalCriticalChance`,bv(t.varNumber(e.skill,`crit_rate_1`,.25)),2,2);"),
 ]
 CORE_PATCHES += YUUMOU_PATCHES
+
+# 利用者の戦報・指示（2026-12）で直した「〜依存」の計算。
+# - まろばし（転）：元の計算は、発動率 45%・下げる量 8 とも能力で伸びなかった。
+#   発動率は、発動率の増加量の式（Lm：0.0312×武勇−3.1129）を足す（武勇416.74で 45%＋9.89%＝54.9%）。
+#   下げる量（同じ量だけ自分の武勇が上がる）は、戦報（武勇416.74で13.96）に合わせて 8×(1＋(武勇−100)÷425)（13.96）にする。
+# - 帰蝶の舞：奇数ターンに敵軍の統率・知略を下げる割合。元の計算は 22% で、知略で伸びなかった。
+#   戦報（知略304で31.3%）に合わせて 22%×(1＋(知略−100)÷482)（31.31%）にする。戦法Lvの倍率も掛ける。
+# - 啄木鳥：威圧を付ける確率（速度依存）は、元の計算は山本勘助（発動者）の速度だった。
+#   兵刃ダメージを与える「武勇が最も高い自軍武将」の速度で計算する。
+USER_REPORT_PATCHES = [
+    ("r=t.varNumber(e.skill,`trigger_rate`,.45)*n;",
+     "r=Math.min(1,t.varNumber(e.skill,`trigger_rate`,.45)*n+Lm([t.statOf(e.caster,`val`)])/100);"),
+    ("c=t.varNumber(e.skill,`stat_down`,8)*n,",
+     "c=t.varNumber(e.skill,`stat_down`,8)*n*(1+Math.max(0,t.statOf(e.caster,`val`)-100)/425),"),
+    ("if(!t.roll(e.rng,t_(.4,X(e.caster,`int`))))return!0;n.forEach(n=>{t.addTimedModifier(e,n,`lea`,-X(n,`lea`)*.22,1),t.addTimedModifier(e,n,`int`,-X(n,`int`)*.22,1)})",
+     "if(!t.roll(e.rng,t_(.4,X(e.caster,`int`))))return!0;let r=.22*t.skillLevelEffectMultiplier(e.skill)*(1+Math.max(0,X(e.caster,`int`)-100)/482);"
+     "n.forEach(n=>{t.addTimedModifier(e,n,`lea`,-X(n,`lea`)*r,1),t.addTimedModifier(e,n,`int`,-X(n,`int`)*r,1)})"),
+    ("let i=vh(t.statOf(e.caster,`spd`));n.hp>0&&t.roll(e.rng,i)&&t.addControl(e,n,`威圧`,1)",
+     "let i=vh(t.statOf(r??e.caster,`spd`));n.hp>0&&t.roll(e.rng,i)&&t.addControl(e,n,`威圧`,1)"),
+]
+CORE_PATCHES += USER_REPORT_PATCHES
 
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
@@ -1136,8 +1158,8 @@ DEBUG_PATCHES = [
     # 準備ターンの被ダメージ低下は反撃の判定ではないので、判定の数に入れない
     ("case`肥前の熊`:{let n=t.skillLevelEffectMultiplier(e.skill),r=X(e.caster,`lea`);if(e.trigger===`preparationTurn`){",
      "case`肥前の熊`:{let n=t.skillLevelEffectMultiplier(e.skill),r=X(e.caster,`lea`);if(e.trigger===`preparationTurn`){if(riDbg){let q=riDbgRow(e.caster,Fx(e.skill));q.rolls-=1,q.probSum-=1}"),
-    ("a=.3*n*i;if(!t.roll(e.rng,a))return Q(e.logs,e,`肥前の熊: 不発",
-     "a=.3*n*i;riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=a-1);if(!t.roll(e.rng,a))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),Q(e.logs,e,`肥前の熊: 不発"),
+    ("a=Math.min(1,.3*n+Lm([r])/100)*i;if(!t.roll(e.rng,a))return Q(e.logs,e,`肥前の熊: 不発",
+     "a=Math.min(1,.3*n+Lm([r])/100)*i;riDbg&&(riDbgRow(e.caster,Fx(e.skill)).probSum+=a-1);if(!t.roll(e.rng,a))return riDbg&&(riDbgRow(e.caster,Fx(e.skill)).fails+=1),Q(e.logs,e,`肥前の熊: 不発"),
     ("var qS=(e,t,n)=>{let r=Qy(", DEBUG_HELPERS + "var qS=(e,t,n)=>{riDbgDetail=n.debugDetail&&n.collectLogs!==!1?[]:null;let r=Qy("),
     ("u=n.collectLogs!==!1,d=u?[]:$,", "u=n.collectLogs!==!1,d=u?riDbgLogs():$,"),
     ("var eC=(e,t,n)=>{let r=Math.max(1,", "var eC=(e,t,n)=>{riDbg=n.debugStats?{rows:{},heroes:{}}:null;let r=Math.max(1,"),
