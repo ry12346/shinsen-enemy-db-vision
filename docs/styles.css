@@ -5309,6 +5309,13 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-skill-lv { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) 5.6rem; align-items: end; }
 .sim-skill-lv input, .sim-skill-lv select { width: 100%; min-width: 0; }
 .sim-unique-name { min-height: 44px; display: flex; align-items: center; font-size: .9rem; overflow-wrap: anywhere; }
+/* 模擬戦の「武将の兵種Lv」（3人の特性で決まり、変えられない）。読み取り専用の入力欄なので大きさはほかの欄と同じ。背景なし・枠は点線 */
+.sim-team input.sim-fixed-value[readonly] { background: transparent; border-style: dashed; border-color: rgba(47, 63, 71, 0.22); cursor: default; }
+.sim-team input.sim-fixed-value[readonly]:focus { border-color: rgba(47, 63, 71, 0.22); box-shadow: none; }
+@media (max-width: 520px) {
+  .sim-team .sim-troop-row > :first-child { grid-column: 1 / -1; }
+}
+.sim-team .sim-buff-row { margin-top: 8px; }
 .sim-lv-fixed { min-height: 44px; display: flex; align-items: center; font-size: .85rem; opacity: .85; }
 .sim-land-team > div small + small { margin-top: 1px; }
 .sim-check { display: flex; gap: 8px; align-items: center; }

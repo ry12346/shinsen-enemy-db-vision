@@ -13,14 +13,14 @@
 //              相手ごとの表で、5割以上負けた相手に「苦手」の印を付ける（COUNTER_LOSS。2.10.32 から。表の上の一覧は 2.10.39 でやめた）
 //              測定する編成は、Tier測定のタブで読み込むと、どの編成でも武将Lv50にする（applyTierLevel。2.10.39 から）
 //              武将・戦法・兵種が測る編成と同じテンプレとは戦わせない（リーグ戦と同じく自分とは戦わない。2.10.32 から）
-//              兵種Lvは両軍とも3人の特性＋5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
+//              兵種Lvは両軍とも武将の兵種Lv（3人の特性）＋施設の兵種Lv5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
 //              両軍のダメージの兵力の部分に、攻撃を受ける武将とのLv差で決まる倍率（LAND_TROOP_DAMAGE）を掛ける。
 //              ゲームの実測に合わせた補正。ダメージの最低値には掛けない。画面には出さない
 //              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
-//              マイ編成に兵種Lvがなければ、兵種Lvは「なし」（模擬対戦ではLv10）
+//              マイ編成に兵種Lvがなければ、施設の兵種Lvは0（模擬対戦では5）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
 //              自軍の勢力・家門属性バフは模擬対戦とは別に持つ（スタダが多いので初期値はなし）
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
@@ -56,17 +56,22 @@
 //              1戦（options.debugDetail）：ダメージの行の下に計算の内訳（ダメージ率・能力・兵力・乱数・増減・会心・兵種相性・凸の差）を出す。
 //              一般の利用者には出さない（計算の中のことは利用者に関係しないため）
 //   1戦の結果 … 先攻で動いた武将の見出しに「先攻」、兵力が0になった行に「撤退」、勝敗は「戦闘終了」の欄（大将の撤退で終わったときは、まだ行動していない武将も）
-//   兵種Lv    … 入力は部隊の兵種Lv（なし、Lv1〜10。兵種大将の特性がある武将がいれば11）。計算部分へは「兵種Lv−特性」を兵舎Lvとして渡す
+//   兵種Lv    … 部隊の兵種Lv＝武将の兵種Lv（3人の特性。兵種大将など）＋施設の兵種Lv（0〜5）。上限10、兵種大将の特性があれば11（計算部分の Gl・ql）。
+//              画面は武将の兵種Lv（変えられない）と施設の兵種Lv（0〜5を選ぶ）を分けて出す（2.10.40 から。それまでは部隊の兵種Lvを1つ選んでいた）。
+//              計算部分へは施設の兵種Lvを兵舎Lvとして渡す。以前の保存・マイ編成・敵部隊の観測の「部隊の兵種Lv」は、武将の兵種Lvを引いて施設の兵種Lvにする（settleTroop）。
+//              土地守備軍（NPC）の登録は、施設がないので今までどおり部隊の兵種Lvを入れる
 //   能力値    … 武将のLvの能力値（Lv1の値＋成長値×(Lv−1)）＋振れるポイント（Lv10ごとに10＋凸数×10。Lv9までは凸数×10だけ）。
 //              読み込んだ能力値（「読み込んだ値のまま」）は、Lvを変えるとそのLvの値に直す（計算部分の Hs）
 //   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.39";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.39";
+import * as RI from "./ri/ri-core.js?v=2.10.40";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.40";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
+// 施設の兵種Lvの上限（0〜5）
+const FACILITY_MAX = 5;
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
 const TROOP_ALIAS = { 兵器: "器械", 馬: "騎兵", 弓: "弓兵" };
 const ROLES = ["main", "vice1", "vice2"];
@@ -128,7 +133,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.39", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.40", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -342,7 +347,7 @@ function cleanLandDraft(raw) {
 }
 
 export function blankTeam(name = "") {
-  return { name, troopType: "騎兵", troopLv: 10, factionLv: 10, clan: 3, members: [blankMember(), blankMember(), blankMember()] };
+  return { name, troopType: "騎兵", troopLv: null, barracks: FACILITY_MAX, factionLv: 10, clan: 3, members: [blankMember(), blankMember(), blankMember()] };
 }
 
 function cloneTeam(team) {
@@ -364,9 +369,10 @@ function cloneTeam(team) {
   delete t.faction;
   t.factionLv = num(t.factionLv, 0, 10, 10);
   t.clan = num(t.clan, 0, 3, 3);
-  // 兵種Lv（0 は「なし」＝特性の分だけ）。未設定（以前の保存・土地守備軍）は兵舎Lv＋特性から計算する（武将の特性が要るので画面側で）
+  // barracks：施設の兵種Lv（0〜5）。troopLv：以前の保存などの部隊の兵種Lv（0 は「なし」）。
+  // 部隊の兵種Lvから施設の兵種Lvへは、武将の特性が要るので画面側で直す（settleTroop）
   t.troopLv = num(t.troopLv, 0, 11, null);
-  t.barracks = num(t.barracks, 0, 10, null);
+  t.barracks = num(t.barracks, 0, FACILITY_MAX, null);
   return t;
 }
 
@@ -534,7 +540,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.39`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.40`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -677,10 +683,7 @@ export function createSimulator(deps) {
   //   凸ボーナス（全能力+凸数×2。土地模擬はなし）→ 兵種Lv（全能力+Lv×2%）→ 勢力・家門属性バフ（3人そろったとき）→ 兵学
   // mode：mock＝模擬対戦、land＝土地模擬の自軍、tier＝Tier測定・テンプレや守備軍の保存（兵種Lvは特性＋5、属性バフはLv10・Lv3）
   function battleTerms(team, mode) {
-    const lite = { troopType: team.troopType };
-    team.members.forEach((m, i) => {
-      lite[ROLES[i]] = { hero: heroOf(m.hero), breakthrough: Math.max(0, Math.min(5, Number(m.bt) || 0)) };
-    });
+    const lite = troopLite(team);
     const troopLevel = mode === "tier" ? RI.ql(lite, [], RI.IG().barracksLevel) : troopInfo(team, lite).level;
     const buffs = teamBuffs(team, mode);
     const match = linkMatch(lite);
@@ -808,17 +811,37 @@ export function createSimulator(deps) {
     return lineup;
   }
 
-  // 兵種Lv：3人の特性（兵種大将など）の分が下限。上限は10、兵種大将の特性（上限+1）があれば11（計算部分の Gl）
+  // 兵種Lvの計算に要る分だけの編成（武将・凸・兵種）
+  function troopLite(team) {
+    const lite = { troopType: team.troopType };
+    team.members.forEach((m, i) => {
+      lite[ROLES[i]] = { hero: heroOf(m.hero), breakthrough: Math.max(0, Math.min(5, Number(m.bt) || 0)) };
+    });
+    return lite;
+  }
+
+  // 兵種Lv＝武将の兵種Lv（traits：3人の特性。兵種大将など）＋施設の兵種Lv（facility：0〜5）。
+  // 上限は10、兵種大将の特性（上限+1）があれば11（計算部分の Gl・ql）。計算部分へは施設の兵種Lvを兵舎Lvとして渡す。
+  // 以前の保存などの部隊の兵種Lv（troopLv）があれば、武将の兵種Lvを引いた分を施設の兵種Lvにする
   function troopInfo(team, lineup) {
     const g = lineup.troopType ? RI.Gl(lineup)[lineup.troopType] : null;
     const traits = g ? g.level : 0;
     const cap = g ? Math.min(11, g.cap) : 10;
-    const want = team.troopLv ?? Math.min(traits + (team.barracks ?? 5), cap);
-    const level = Math.max(traits, Math.min(want, cap));
-    return { traits, cap, want, level, barracks: Math.max(0, level - traits) };
+    const facility = Math.max(0, Math.min(FACILITY_MAX, team.troopLv != null ? team.troopLv - traits : team.barracks ?? FACILITY_MAX));
+    const level = Math.min(traits + facility, cap);
+    return { traits, cap, facility, level, barracks: facility };
   }
 
-  // Tier測定の兵種Lv（3人の特性＋5。上限10、兵種大将の特性があれば11）の内訳。
+  // 部隊の兵種Lv（以前の保存・マイ編成・敵部隊の観測）を施設の兵種Lvに直す。武将を変える前に呼ぶ（武将の兵種Lvが変わるため）
+  function settleTroop(team) {
+    if (team.troopLv != null || team.barracks == null) {
+      team.barracks = troopInfo(team, troopLite(team)).facility;
+      team.troopLv = null;
+    }
+    return team;
+  }
+
+  // Tier測定の兵種Lv（武将の兵種Lv＋施設の兵種Lv5。上限10、兵種大将の特性があれば11）の内訳。
   // 兵種大将の特性を持つ武将がいるのに上限が上がっていないとき（兵種が違う・凸が足りない）は、変えたときの兵種Lvも出す
   function tierTroopNote(team, lineup) {
     const type = lineup.troopType;
@@ -826,7 +849,7 @@ export function createSimulator(deps) {
     if (!g) return "";
     const plus = RI.IG().barracksLevel;
     const level = RI.ql(lineup, [], plus);
-    const lines = [`この編成の兵種Lvは${level}です（特性の分Lv${g.level}＋${plus}${g.level + plus > g.cap ? `、上限${g.cap}` : ""}）。`];
+    const lines = [`この編成の兵種Lvは${level}です（武将の兵種Lv${g.level}＋施設の兵種Lv${plus}${g.level + plus > g.cap ? `、上限${g.cap}` : ""}）。`];
     ROLES.forEach((role, i) => {
       const slot = lineup[role];
       (slot?.hero?.traits ?? []).forEach((trait, k) => {
@@ -844,7 +867,7 @@ export function createSimulator(deps) {
         });
       });
     });
-    if (g.cap > 10 && level < g.cap) lines.push(`上限はLv${g.cap}ですが、Lv${g.cap}には特性の分がLv${g.cap - plus}以上必要です。`);
+    if (g.cap > 10 && level < g.cap) lines.push(`上限はLv${g.cap}ですが、Lv${g.cap}には武将の兵種Lvが${g.cap - plus}以上必要です。`);
     return [...new Set(lines)].join("");
   }
 
@@ -1450,14 +1473,17 @@ export function createSimulator(deps) {
     return `<div class="card sim-team">
       <div class="card-header"><div><h2>${escapeHtml(title)}</h2><small>${escapeHtml(team.members.map((m) => m.hero || "未設定").join("・"))}</small></div></div>
       ${sources}
-      <div class="sim-row4">
+      <div class="${tier ? "sim-row4" : "sim-row3 sim-troop-row"}">
         <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOPS.map((t) => `<option value="${t}" ${team.troopType === t ? "selected" : ""}>${troopLabel(t)}</option>`).join("")}</select></label>
-        ${tier ? "" : `<label class="field"><span class="field-label">兵種Lv</span><select data-sim-field="${side}.team.troopLv">${Array.from({ length: troop.cap + 1 }, (_, n) => n).map((n) => `<option value="${n}" ${Math.min(troop.want, troop.cap) === n ? "selected" : ""}>${n ? `Lv${n}` : "なし"}</option>`).join("")}</select></label>
+        ${tier ? "" : `<label class="field"><span class="field-label">武将の兵種Lv</span><input class="sim-fixed-value" value="Lv${troop.traits}" readonly tabindex="-1" aria-readonly="true" data-sim-troop-traits /></label>
+        <label class="field"><span class="field-label">施設の兵種Lv</span><select data-sim-field="${side}.team.barracks">${Array.from({ length: FACILITY_MAX + 1 }, (_, n) => n).map((n) => `<option value="${n}" ${troop.facility === n ? "selected" : ""}>Lv${n}</option>`).join("")}</select></label>`}
+      </div>
+      ${tier ? "" : `<div class="sim-row2 sim-buff-row">
         <label class="field"><span class="field-label">勢力属性バフLv</span><select data-sim-field="${buffField}.factionLv">${FACTION_BUFF.map((v, n) => `<option value="${n}" ${buffs.factionLv === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v)}` : "なし"}</option>`).join("")}</select></label>
         <label class="field"><span class="field-label">家門属性バフLv</span><select data-sim-field="${buffField}.clan">${CLAN_BUFF.map((v, n) => `<option value="${n}" ${buffs.clan === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v, 0)}` : "なし"}</option>`).join("")}</select></label>`}
       </div>
-      ${tier ? `<p class="muted sim-troop-note">Tier測定では、両軍とも兵種Lvを「3人の特性＋5」（上限10、兵種大将の特性があれば11）、勢力属性バフをLv10（${pctText(FACTION_BUFF[10])}）、家門属性バフをLv3（${pctText(CLAN_BUFF[3], 0)}）にして測ります。${hasHero ? escapeHtml(tierTroopNote(team, lineup)) : ""}</p>` : ""}
-      ${hasHero && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}${troop.want < troop.traits ? `・3人の特性だけでLv${troop.traits}になります` : ""}${troop.want > troop.cap ? `・Lv${troop.want}には兵種大将の特性（兵種と凸の条件）が必要なので、Lv${troop.cap}で計算します` : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[buffs.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[buffs.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}${mode === "land" ? "<br /><small>土地模擬の勢力・家門属性バフは、模擬対戦とは別に設定します（初めはなし）。自軍の戦法は、すべて戦法Lv10で計算します。</small>" : ""}</p>` : ""}
+      ${tier ? `<p class="muted sim-troop-note">Tier測定では、両軍とも兵種Lvを「武将の兵種Lv＋施設の兵種Lv5」（上限10、兵種大将の特性があれば11）、勢力属性バフをLv10（${pctText(FACTION_BUFF[10])}）、家門属性バフをLv3（${pctText(CLAN_BUFF[3], 0)}）にして測ります。${hasHero ? escapeHtml(tierTroopNote(team, lineup)) : ""}</p>` : ""}
+      ${hasHero && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（武将${troop.traits}＋施設${troop.facility}${troop.traits + troop.facility > troop.cap ? `、上限${troop.cap}` : ""}。戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[buffs.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[buffs.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}${mode === "land" ? "<br /><small>土地模擬の勢力・家門属性バフは、模擬対戦とは別に設定します（初めはなし）。自軍の戦法は、すべて戦法Lv10で計算します。</small>" : ""}</p>` : ""}
       ${orderLine}
       ${notes}
       <div class="sim-slots">${team.members.map(slot).join("")}</div>
@@ -1525,12 +1551,13 @@ export function createSimulator(deps) {
     ];
   }
 
-  // land：土地模擬で読み込むとき。編成に兵種Lvがなければ「なし」（模擬対戦ではLv10）
+  // land：土地模擬で読み込むとき。編成に兵種Lvがなければ施設の兵種Lvは0（模擬対戦では5）。
+  // 編成の兵種Lvは部隊の兵種Lv（ゲームの表示）なので、読み込んだあとで施設の兵種Lvに直す（loadSource の settleTroop）
   function formationToTeam(f, { land = false } = {}) {
     const team = blankTeam(f.name || "");
     team.troopType = TROOP_FROM_APP[f.troopType] || "騎兵";
     if (Number(f.troopLevel) >= 1) team.troopLv = Number(f.troopLevel);
-    else if (land) team.troopLv = 0;
+    else if (land) team.barracks = 0;
     [1, 2, 3].forEach((slot, i) => {
       const m = (f.members ?? []).find((x) => Number(x.slot) === slot) ?? {};
       // 凸は所持武将の凸数（マイ編成の dupeCount）
@@ -1579,7 +1606,7 @@ export function createSimulator(deps) {
       if (t) team = fromLineup(builtinToLineup(t));
     }
     if (!team) return;
-    sim.teams[side] = team;
+    sim.teams[side] = settleTroop(team);
     if (side === "A" && sim.tab === "land") applyLandAllyDefaults();
     if (side === "A" && sim.tab === "tier") applyTierLevel();
     sim.result = null;
@@ -2296,9 +2323,11 @@ export function createSimulator(deps) {
     const [side, index, key] = path.split(".");
     const team = sim.teams[side];
     if (!team) return false;
+    // 以前の保存の部隊の兵種Lvは、武将・兵種を変える前に施設の兵種Lvに直す
+    settleTroop(team);
     if (index === "team") {
       if (key === "troopType") team.troopType = target.value;
-      else if (["troopLv", "factionLv", "clan"].includes(key)) team[key] = Number(target.value) || 0;
+      else if (["barracks", "factionLv", "clan"].includes(key)) team[key] = Number(target.value) || 0;
       Object.assign(team, cloneTeam(team));
     } else {
       const m = team.members[Number(index)];
@@ -2420,7 +2449,7 @@ export function createSimulator(deps) {
     }
     if (target.dataset.simField) {
       handleField(target);
-      if (/\.(hero|skill0|skill1|level|bt|focus|speedOrder|troopType|troopLv|factionLv|clan)$/.test(target.dataset.simField)) {
+      if (/\.(hero|skill0|skill1|level|bt|focus|speedOrder|troopType|barracks|factionLv|clan)$/.test(target.dataset.simField)) {
         renderWhenReleased(target, () => {
           const y = window.scrollY;
           renderBody();
@@ -2999,7 +3028,7 @@ export function createSimulator(deps) {
         skills: [row.tactic_1 ?? "", row.tactic_2 ?? ""],
       };
     });
-    sim.teams.B = cloneTeam(team);
+    sim.teams.B = settleTroop(cloneTeam(team));
     sim.tab = "mock";
     sim.result = null;
     sim.many = null;
