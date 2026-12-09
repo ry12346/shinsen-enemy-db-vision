@@ -733,6 +733,17 @@ STAT_SCALING_PATCHES = [
 ]
 CORE_PATCHES += STAT_SCALING_PATCHES
 
+# 如水の記録の奇策率（2.10.38）。
+# 奇策率は戦法ごとの分（specialState の josuiStrategyCriticalChance・seventyTwoStrategyCriticalChance など）を
+# strategyCriticalChance に足し合わせていて、計算では七十二の計の50%も入っている。
+# ところが如水の記録は如水の分（5%ずつ・最大40%）だけを「奇策率○%」と出していたので、七十二の計と一緒に付けると
+# 「奇策率5%」のように見えて、七十二の計が効いていないように読めた。如水の分と、ダメージの判定に使う合計（戦法の分＋一時的な増減）を出す。
+KISAKU_LOG_PATCHES = [
+    ("Q(e.logs,e,`如水: ${n}で奇策を獲得（奇策率${a*5}%）`)",
+     "Q(e.logs,e,`如水: ${n}で奇策を獲得（如水の分${a*5}%・奇策率${+(Math.max(0,e.caster.specialState.strategyCriticalChance??0)+Math.max(0,e.caster.buffs.strategyCriticalChance??0)).toFixed(2)}%）`)"),
+]
+CORE_PATCHES += KISAKU_LOG_PATCHES
+
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
 # 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
