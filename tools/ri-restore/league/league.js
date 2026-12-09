@@ -5,6 +5,8 @@
 // 兵種相性は計算部分の Gy、計算はサイトの計算係（docs/sim-worker.js）を端末のCPUの数だけ動かす。
 // 乱数の種は組み合わせごとに決めてあるので、同じ計算部分・データなら何度やっても同じ結果になる。
 // 途中経過はブラウザ（localStorage）に残すので、途中で閉じても、同じ key なら続きから計算する。
+// ?bt=3 を付けると、両軍とも全員をその凸（0〜4）にして戦わせ、ri-league-bt3.json の形で保存する（3凸のリーグ戦。2.10.41）。
+// 凸で変わるのは、能力の振り分けの点・凸の条件がある特性（兵種大将など）・凸のボーナス。戦法・振り方・兵学はテンプレのまま。
 import * as RI from "../../../docs/ri/ri-core.js";
 
 const RUNS_PER_SIDE = 100;
@@ -13,6 +15,8 @@ const WORKER_URL = new URL("../../../docs/sim-worker.js", import.meta.url);
 const SAVE_EVERY = 25; // この組数が終わるごとに途中経過を残す
 const params = new URLSearchParams(location.search);
 const LIMIT = Number(params.get("limit")) || 0; // 試しに最初の何編成だけで回す（保存しない）
+const BT = /^[0-4]$/.test(params.get("bt") ?? "") ? Number(params.get("bt")) : null; // 全員の凸（なければテンプレのまま＝5凸）
+const SUFFIX = BT === null ? "" : `-bt${BT}`;
 
 const $ = (id) => document.getElementById(id);
 let heroMap;
@@ -66,7 +70,7 @@ function dedupeSkills(lineup) {
 function builtinToLineup(t) {
   const members = t.members ?? [];
   const heroes = members.map((m) => heroOf(m.commander_id));
-  const bt = (m) => (Number.isFinite(Number(m.breakthrough)) ? Math.max(0, Math.min(5, Number(m.breakthrough))) : 5);
+  const bt = (m) => BT ?? (Number.isFinite(Number(m.breakthrough)) ? Math.max(0, Math.min(5, Number(m.breakthrough))) : 5);
   const stats = RI.co(members.map((m, i) => ({ hero: heroes[i], focus: m.stat_focus, breakthrough: bt(m) })), t.comment, 5);
   const lineup = { name: t.name, troopType: RI.za(t.troop_types?.[0] ?? "") };
   ROLES.forEach((role, i) => {
@@ -150,12 +154,12 @@ async function main() {
   const templates = LIMIT ? all.templates.slice(0, LIMIT) : all.templates;
   const lineups = templates.map(builtinToLineup);
   const n = templates.length;
-  const storeKey = `shinsen-league-${all.key}`;
+  const storeKey = `shinsen-league-${all.key}${SUFFIX}`;
   const saved = LIMIT ? {} : JSON.parse(localStorage.getItem(storeKey) || "{}");
   const pairs = new Map(Object.entries(saved)); // "i-j" → [陣営1, 陣営2]
   const total = (n * (n - 1)) / 2;
   const size = Math.max(1, (Number(navigator.hardwareConcurrency) || 2) - 1);
-  $("info").textContent = `標準テンプレ ${n}編成・${total.toLocaleString()}組（1組 ${RUNS_PER_SIDE * 2}戦）・計算係 ${size}個・key ${all.key}${pairs.size ? `・前回の続き（${pairs.size}組終わっています）` : ""}${LIMIT ? "・試し（保存しません）" : ""}`;
+  $("info").textContent = `${BT === null ? "" : `全員${BT}凸・`}標準テンプレ ${n}編成・${total.toLocaleString()}組（1組 ${RUNS_PER_SIDE * 2}戦）・計算係 ${size}個・key ${all.key}${pairs.size ? `・前回の続き（${pairs.size}組終わっています）` : ""}${LIMIT ? "・試し（保存しません）" : ""}`;
 
   const half = new Map();
   const jobs = [];
@@ -215,6 +219,7 @@ async function main() {
     const out = {
       key: all.key,
       runs_per_side: RUNS_PER_SIDE,
+      ...(BT === null ? {} : { breakthrough: BT }),
       made: new Date().toISOString().slice(0, 10),
       templates: templates.map((t) => t.id),
       pairs: [...pairs.entries()]
@@ -229,7 +234,7 @@ async function main() {
       return;
     }
     $("save").textContent = "";
-    $("save").append(download("ri-league.json", text), " を tools/ri-restore/source/ に置いて、build_ri_data.py を動かしてください。");
+    $("save").append(download(`ri-league${SUFFIX}.json`, text), " を tools/ri-restore/source/ に置いて、build_ri_data.py を動かしてください。");
   };
 }
 

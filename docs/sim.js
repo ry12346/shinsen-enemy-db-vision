@@ -15,6 +15,11 @@
 //              武将・戦法・兵種が測る編成と同じテンプレとは戦わせない（リーグ戦と同じく自分とは戦わない。2.10.32 から）
 //              兵種Lvは両軍とも武将の兵種Lv（3人の特性）＋施設の兵種Lv5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
+//              「5凸同士」「3凸同士」を切り替えられる（sim.tierBt。2.10.41 から。選んだほうを端末に残す）。3凸同士では、相手を
+//              3凸環境テンプレ（134編成の武将を両軍とも全員3凸にしたリーグ戦で Tier0・Tier0.5 になった編成。ri/ri-templates-bt3.json）、
+//              Tier の境目を ZS3 にする。追加テンプレ（管理者が登録したもの）とは戦わせず、テンプレ候補も送らない（候補は5凸のテンプレとして登録するため）
+//              測る編成は、切り替えたとき・Tier測定のタブで読み込んだときに全員をその凸にする（applyTierBt。凸はあとから変えられる）。
+//              組み込みテンプレはその凸で能力を振り直し、ほかの「読み込んだ値のまま」の能力値は、振ったポイントを同じ割合で増減する（rebtKept）
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
 //              両軍のダメージの兵力の部分に、攻撃を受ける武将とのLv差で決まる倍率（LAND_TROOP_DAMAGE）を掛ける。
@@ -25,6 +30,13 @@
 //              自軍の勢力・家門属性バフは模擬対戦とは別に持つ（スタダが多いので初期値はなし）
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
 //              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
+//   凸のテンプレ … テンプレのプルダウンを5凸と3凸で分ける（2.10.41 から）：5凸標準テンプレ・3凸標準テンプレ（標準テンプレの全員を3凸にして
+//              能力を振り直したもの。名前の頭の Tier は元のまま）・5凸環境テンプレ（追加テンプレもここ）・3凸環境テンプレ・マイ編成
+//   共存編成  … 共存編成の提案（2.10.41 から）。134編成を3凸のリーグ戦の順位の順（ri/ri-templates-rank-bt3.json。開いたときに読む）に見て、
+//              組める編成を選ぶ。選んだ編成の武将と伝授戦法は、次の編成には使わない（奮戦は2つまで。編成の画面の共存編成と同じ）。
+//              戦法は、リーグ戦で使ったもの（兵種が合わない兵種戦法・同じ種類で重なる戦法を外した後）。固有戦法は武将に付いているので数えない。
+//              「所持武将・戦法のみ」は、3人の武将と戦法をすべて持っている編成だけ（同期した所持情報 state.myInventory）。
+//              「未所持を含む」は全部から組み、所持情報があれば、持っていない武将・戦法に印を付ける
 //   模擬対戦  … 敵軍はテンプレ・マイ編成から読み込む（土地守備軍は土地模擬で使うので出さない。2.10.17 から）
 //              入力欄は土地模擬と同じく、敵軍が先・自軍が後
 //   最適化    … 戦法の最適化は模擬対戦（相手は敵軍）と土地模擬（相手は守備軍）の両方にある。条件はそれぞれの1戦・500戦と同じ。
@@ -66,8 +78,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.40";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.40";
+import * as RI from "./ri/ri-core.js?v=2.10.41";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.41";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -86,6 +98,12 @@ const TIER_LABEL = { tier0: "Tier0", tier05: "Tier0.5", tier1: "Tier1", tier15: 
 const TIER_RUNS = 300; // 1テンプレあたり
 const TIER_CHUNK = 100;
 const TIER_TEMPLATE_TIERS = new Set(["tier0", "tier05"]);
+// Tier測定の凸（5凸同士・3凸同士）。選んだほうを端末に残す
+const TIER_BTS = [5, 3];
+const TIER_BT_KEY = "shinsen-sim-tier-bt-v1";
+// 共存編成の提案：同じ戦法を入れられる編成の数（編成の画面の FORMATION_TACTIC_COPY_LIMITS と同じ）・組む数の選択肢
+const COEXIST_TACTIC_COPIES = { 奮戦: 2 };
+const COEXIST_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const COUNTER_LOSS = 0.5; // Tier測定で、負けがこの割合以上の相手を「苦手」として出す（リーグ戦の苦手と同じ。build_ri_data.py の LEAGUE_COUNTER_LOSS）
 const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
 const LAND_DRAFT_KEY = "shinsen-sim-land-draft-v1";
@@ -133,7 +151,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.40", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.41", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -424,6 +442,8 @@ export function createSimulator(deps) {
     skillMap: null,
     standardTemplates: [], // 標準テンプレ（ri-templates-standard.json）
     envTemplates: [], // 環境テンプレ（ri-templates.json。Tier測定の相手）
+    envTemplates3: [], // 3凸環境テンプレ（ri-templates-bt3.json。3凸同士の Tier測定の相手）
+    rankTemplates3: null, // 134編成を3凸のリーグ戦の順に（ri-templates-rank-bt3.json。共存編成のタブを開いたときに読む）
     rename: (s) => String(s ?? ""),
     templates: [],
     lands: [],
@@ -440,6 +460,9 @@ export function createSimulator(deps) {
     landEditorOpen: null,
     tier: null,
     tierSubmit: true,
+    tierBt: 5,
+    // 共存編成の提案：owned（所持武将・戦法のみ。null は所持情報があれば所持のみ）・count（組む数）
+    coexist: { owned: null, count: 5, error: "" },
     busy: false,
     progress: "",
     // showUnowned：候補の一覧に未所持の戦法も出す（初期値は所持戦法だけ）
@@ -470,6 +493,11 @@ export function createSimulator(deps) {
     if (saved?.B) sim.teams.B = cloneTeam(saved.B);
   } catch {
     // 保存がなくても動く
+  }
+  try {
+    if (window.localStorage.getItem(TIER_BT_KEY) === "3") sim.tierBt = 3;
+  } catch {
+    // 保存がなければ5凸同士
   }
   try {
     sim.landAlly = cleanLandAlly(JSON.parse(window.localStorage.getItem(LAND_ALLY_KEY) || "null"));
@@ -540,11 +568,13 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.40`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.41`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
-    const [heroes, envTemplates, standardTemplates] = await Promise.all([loadRiHeroes(), get("ri-templates.json"), get("ri-templates-standard.json")]);
+    const [heroes, envTemplates, standardTemplates, envTemplates3] = await Promise.all([
+      loadRiHeroes(), get("ri-templates.json"), get("ri-templates-standard.json"), get("ri-templates-bt3.json"),
+    ]);
     sim.heroes = heroes;
     sim.heroMap = RI.fo(heroes);
     sim.skillMap = RI.fo(sim.skills);
@@ -560,6 +590,7 @@ export function createSimulator(deps) {
     };
     sim.envTemplates = labelled(envTemplates);
     sim.standardTemplates = labelled(standardTemplates);
+    sim.envTemplates3 = labelled(envTemplates3);
     sim.rename = makeRenamer([...heroes, ...sim.skills]);
     sim.ready = true;
   }
@@ -952,10 +983,11 @@ export function createSimulator(deps) {
   }
 
   // 組み込みテンプレ（commander_id・skill1_id は計算部分の sim_id）→ 計算部分の編成（Tier測定の Xe と同じ手順）
-  function builtinToLineup(t) {
+  // forceBt：全員をその凸にする（3凸標準テンプレ・Tier測定。能力もその凸で振る）
+  function builtinToLineup(t, forceBt = null) {
     const members = t.members ?? [];
     const heroes = members.map((m) => heroOf(m.commander_id));
-    const bt = (m) => (Number.isFinite(Number(m.breakthrough)) ? Math.max(0, Math.min(5, Number(m.breakthrough))) : 5);
+    const bt = (m) => forceBt ?? (Number.isFinite(Number(m.breakthrough)) ? Math.max(0, Math.min(5, Number(m.breakthrough))) : 5);
     const stats = RI.co(members.map((m, i) => ({ hero: heroes[i], focus: m.stat_focus, breakthrough: bt(m) })), t.comment, 5);
     const lineup = { name: t.name, troopType: RI.za(t.troop_types?.[0] ?? "") };
     ROLES.forEach((role, i) => {
@@ -992,13 +1024,17 @@ export function createSimulator(deps) {
     }
   }
 
-  // Tier測定の相手：環境テンプレ（組み込み。tier0・tier05）＋追加テンプレ。標準テンプレは相手にしない
+  // Tier測定の相手：環境テンプレ（組み込み。tier0・tier05）＋追加テンプレ。標準テンプレは相手にしない。
+  // 3凸同士では3凸環境テンプレだけ（追加テンプレは5凸のテンプレなので相手にしない）
   function tierTemplates() {
     const list = [];
-    for (const t of sim.envTemplates) {
+    const three = sim.tierBt === 3;
+    const pool = three ? sim.envTemplates3 : sim.envTemplates;
+    for (const t of pool) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
-      list.push({ id: `env:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: "環境", foci: (t.members ?? []).map((m) => m.stat_focus ?? ""), league: t.league, lineup: () => builtinToLineup(t) });
+      list.push({ id: `${three ? "env3" : "env"}:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: three ? "3凸環境" : "環境", pool, foci: (t.members ?? []).map((m) => m.stat_focus ?? ""), league: t.league, lineup: () => builtinToLineup(t) });
     }
+    if (three) return list;
     for (const t of sim.templates) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
       list.push({
@@ -1207,8 +1243,8 @@ export function createSimulator(deps) {
     if (active) document.querySelector(`[data-sim-land="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
   }
 
-  // 計算部分の Ft：テンプレごとの結果を、戦闘回数で重みを付けてまとめ直す
-  function mergeResults(list) {
+  // 計算部分の Ft：テンプレごとの結果を、戦闘回数で重みを付けてまとめ直す。zs：Tier の境目（3凸同士の Tier測定は ZS3）
+  function mergeResults(list, zs = RI.ZS) {
     if (!list.length) return null;
     const runs = list.reduce((s, r) => s + r.runs, 0);
     const avg = (f) => list.reduce((s, r) => s + f(r) * r.runs, 0) / Math.max(1, runs);
@@ -1261,7 +1297,7 @@ export function createSimulator(deps) {
       exchangeRatio: exchange,
       metrics,
       scoreValue,
-      scoreTier: RI.ZS(scoreValue),
+      scoreTier: zs(scoreValue),
       skillStats,
       debugStats: mergeDebug(list),
     };
@@ -1347,7 +1383,7 @@ export function createSimulator(deps) {
   }
 
   function tabsHtml() {
-    const tabs = [["mock", "模擬対戦"], ["land", "土地模擬"], ["tier", "Tier測定"], ...(isAdmin() ? [["admin", "テンプレ候補登録"]] : [])];
+    const tabs = [["mock", "模擬対戦"], ["land", "土地模擬"], ["tier", "Tier測定"], ["coexist", "共存編成"], ...(isAdmin() ? [["admin", "テンプレ候補登録"]] : [])];
     return `<div class="segmented sim-tabs" role="tablist">${tabs
       .map(([id, text]) => `<button type="button" role="tab" aria-selected="${sim.tab === id}" class="${sim.tab === id ? "active" : ""}" data-action="sim-tab" data-tab="${id}">${text}</button>`)
       .join("")}</div>`;
@@ -1386,7 +1422,7 @@ export function createSimulator(deps) {
         <button type="button" class="primary-button" data-action="sim-retry">再読み込み</button>`;
       return;
     }
-    const body = sim.tab === "land" ? landHtml() : sim.tab === "tier" ? tierHtml() : sim.tab === "admin" && isAdmin() ? adminHtml() : mockHtml();
+    const body = sim.tab === "land" ? landHtml() : sim.tab === "tier" ? tierHtml() : sim.tab === "coexist" ? coexistHtml() : sim.tab === "admin" && isAdmin() ? adminHtml() : mockHtml();
     content.innerHTML = `
       ${tabsHtml()}
       ${datalistsHtml()}
@@ -1506,12 +1542,15 @@ export function createSimulator(deps) {
       </select></label>`;
   }
 
-  // 模擬対戦・Tier測定の読み込む元：標準テンプレ・環境テンプレ・マイ編成を別々のプルダウンで出す（2.10.34 から）
+  // 模擬対戦・Tier測定の読み込む元：標準テンプレ・環境テンプレ・マイ編成を別々のプルダウンで出す（2.10.34 から）。
+  // テンプレは5凸と3凸を分ける（2.10.41 から）
   function sourceSelectsHtml(side) {
     const formationEmpty = sim.formationError || "マイ編成に編成がありません";
     return `<div class="sim-sources">
-      ${sourceSelectHtml(side, standardOptions(), "標準テンプレ", "標準テンプレがありません")}
-      ${sourceSelectHtml(side, envOptions(), "環境テンプレ", "環境テンプレがありません")}
+      ${sourceSelectHtml(side, standardOptions(5), "5凸標準テンプレ", "標準テンプレがありません")}
+      ${sourceSelectHtml(side, standardOptions(3), "3凸標準テンプレ", "標準テンプレがありません")}
+      ${sourceSelectHtml(side, envOptions(5), "5凸環境テンプレ", "環境テンプレがありません")}
+      ${sourceSelectHtml(side, envOptions(3), "3凸環境テンプレ", "3凸環境テンプレがありません")}
       ${sourceSelectHtml(side, myFormationOptions({ grouped: true }), "マイ編成", formationEmpty)}
     </div>`;
   }
@@ -1536,13 +1575,14 @@ export function createSimulator(deps) {
     return [...list.filter((x) => !x.free), ...list.filter((x) => x.free)].map(({ f, free }) => ({ value: `my:${f.id}`, label: nameOf(f), group: free ? "自由編成" : "共存編成" }));
   }
 
-  // 標準テンプレ（元の計算に入っていた105編成）
-  function standardOptions() {
-    return sim.standardTemplates.map((t) => ({ value: `std:${t.id}`, label: t.label ?? t.name }));
+  // 標準テンプレ（元の計算に入っていた105編成）。3凸は全員を3凸にして読み込む（std3:）
+  function standardOptions(bt = 5) {
+    return sim.standardTemplates.map((t) => ({ value: `${bt === 3 ? "std3" : "std"}:${t.id}`, label: t.label ?? t.name }));
   }
 
-  // 環境テンプレ。管理者が登録した追加テンプレがあれば、まとまりを分けて後ろに出す
-  function envOptions() {
+  // 環境テンプレ。5凸は、管理者が登録した追加テンプレがあれば、まとまりを分けて後ろに出す。3凸は3凸環境テンプレ（env3:）
+  function envOptions(bt = 5) {
+    if (bt === 3) return sim.envTemplates3.map((t) => ({ value: `env3:${t.id}`, label: t.label ?? t.name }));
     const env = sim.envTemplates.map((t) => ({ value: `env:${t.id}`, label: t.label ?? t.name }));
     if (!sim.templates.length) return env;
     return [
@@ -1590,6 +1630,37 @@ export function createSimulator(deps) {
     });
   }
 
+  // Tier測定：切り替えたとき・読み込んだときは、測る編成の全員を選んでいる凸（5凸か3凸）にする（相手と同じ条件。あとから変えられる）
+  function applyTierBt() {
+    sim.teams.A.members.forEach((m) => {
+      const hero = heroOf(m.hero);
+      if (hero && m.stats && Number(m.bt) !== sim.tierBt) rebtKept(m, hero, sim.tierBt);
+      m.bt = sim.tierBt;
+    });
+  }
+
+  // 「読み込んだ値のまま」の能力値の凸を変える：振ったポイントを、凸で増減する振れるポイントと同じ割合で増減する
+  // （割り切れない分は端数の大きい能力へ。計算部分の Hs がLvで振れるポイントが減ったときにするのと同じ配り方）
+  function rebtKept(m, hero, bt) {
+    const lv = Math.max(1, Math.min(50, Number(m.statsLv) || Number(m.level) || 50));
+    const base = RI.Qa(hero, lv);
+    const keys = Object.keys(base).filter((k) => k in m.stats);
+    const before = RI.Ka(hero, Math.max(0, Math.min(5, Number(m.bt) || 0)), lv);
+    const after = RI.Ka(hero, bt, lv);
+    const points = keys.map((k) => Math.max(0, Math.round(Number(m.stats[k]) - base[k])));
+    const used = points.reduce((s, p) => s + p, 0);
+    if (!used || !before || before === after) return;
+    const total = Math.min(after, Math.round((used * after) / before));
+    const exact = points.map((p) => (p * total) / used);
+    const next = exact.map(Math.floor);
+    const order = exact.map((v, i) => ({ i, f: v - Math.floor(v) })).sort((a, b) => b.f - a.f || a.i - b.i);
+    for (let k = 0; k < total - next.reduce((s, p) => s + p, 0); k += 1) next[order[k].i] += 1;
+    keys.forEach((k, i) => {
+      m.stats[k] = Number((base[k] + next[i]).toFixed(2));
+    });
+    m.statsLv = lv;
+  }
+
   function loadSource(side, value) {
     if (!value) return;
     const kind = value.slice(0, value.indexOf(":"));
@@ -1601,14 +1672,20 @@ export function createSimulator(deps) {
     } else if (kind === "db") {
       const t = sim.templates.find((x) => String(x.id) === id);
       if (t) team = fromBlob(t.team, { name: t.name });
-    } else if (kind === "env" || kind === "std") {
-      const t = (kind === "env" ? sim.envTemplates : sim.standardTemplates).find((x) => String(x.id) === id);
-      if (t) team = fromLineup(builtinToLineup(t));
+    } else if (["env", "std", "env3", "std3"].includes(kind)) {
+      const list = kind === "env" ? sim.envTemplates : kind === "env3" ? sim.envTemplates3 : sim.standardTemplates;
+      const t = list.find((x) => String(x.id) === id);
+      // Tier測定のタブでは、選んでいる凸で能力を振る
+      const bt = side === "A" && sim.tab === "tier" ? sim.tierBt : kind === "std3" ? 3 : null;
+      if (t) team = fromLineup(builtinToLineup(t, bt));
     }
     if (!team) return;
     sim.teams[side] = settleTroop(team);
     if (side === "A" && sim.tab === "land") applyLandAllyDefaults();
-    if (side === "A" && sim.tab === "tier") applyTierLevel();
+    if (side === "A" && sim.tab === "tier") {
+      applyTierLevel();
+      applyTierBt();
+    }
     sim.result = null;
     sim.many = null;
     // 模擬対戦の最適化の結果は、その時の敵軍に対するもの
@@ -2135,17 +2212,25 @@ export function createSimulator(deps) {
   function tierHtml() {
     const templates = tierTemplates();
     const tier = sim.tier;
+    const three = sim.tierBt === 3;
+    const size = leagueSize();
+    const btSwitch = `<div class="segmented sim-tier-bt" role="group" aria-label="凸">${TIER_BTS.map((bt) =>
+      `<button type="button" class="${sim.tierBt === bt ? "active" : ""}" aria-pressed="${sim.tierBt === bt}" data-action="sim-tier-bt" data-bt="${bt}" ${sim.busy ? "disabled" : ""}>${bt}凸同士</button>`).join("")}</div>`;
+    const about = three
+      ? `相手は3凸環境テンプレです。3凸環境テンプレの Tier は、テンプレ記事の${size}編成の武将を全員3凸にして、総当たりで戦わせた順位で決めています（上位5%が Tier0、20%までが Tier0.5）。測る編成も全員3凸にします。`
+      : `相手は環境テンプレです。環境テンプレの Tier は、テンプレ記事の${size}編成を総当たりで戦わせた順位で決めています（上位5%が Tier0、20%までが Tier0.5）。測る編成も全員5凸にします。`;
     return workspaceHtml(
       teamEditorHtml("A", "測定する編成", sourceSelectsHtml("A"), { mode: "tier" }),
       `<div class="card">
-        <div class="card-header"><div><h2>Tier測定</h2><small>Tier0・Tier0.5の完凸テンプレ${templates.length}編成と、それぞれ${TIER_RUNS}戦。勝敗・戦功（撃破した兵力）・連戦（残った兵力）で採点</small></div></div>
-        ${leagueSize() ? `<p class="muted" style="margin:0 0 8px">相手は環境テンプレです。環境テンプレの Tier は、テンプレ記事の${leagueSize()}編成を総当たりで戦わせた順位で決めています（上位5%が Tier0、20%までが Tier0.5）。</p>` : ""}
+        <div class="card-header"><div><h2>Tier測定</h2><small>Tier0・Tier0.5の${three ? "3凸" : "完凸"}テンプレ${templates.length}編成と、それぞれ${TIER_RUNS}戦。勝敗・戦功（撃破した兵力）・連戦（残った兵力）で採点</small></div></div>
+        ${btSwitch}
+        ${size ? `<p class="muted" style="margin:0 0 8px">${about}</p>` : ""}
         ${templates.length ? `<details class="sim-tier-templates"><summary>相手のテンプレ${templates.length}編成の中身（凸・振り先・戦法・兵学・苦手）</summary>${templates.map(tierTemplateHtml).join("")}</details>` : ""}
-        <label class="field sim-check"><input type="checkbox" data-sim-field="tierSubmit" ${sim.tierSubmit ? "checked" : ""} /> <span>T0・T0.5、または勝率70%以上なら「テンプレ候補」として管理者に送る</span></label>
+        ${three ? "" : `<label class="field sim-check"><input type="checkbox" data-sim-field="tierSubmit" ${sim.tierSubmit ? "checked" : ""} /> <span>T0・T0.5、または勝率70%以上なら「テンプレ候補」として管理者に送る</span></label>`}
         <button type="button" class="primary-button" style="width:100%" data-action="sim-tier-run" ${sim.busy || !templates.length ? "disabled" : ""}>${sim.busy ? escapeHtml(sim.progress || "測定中...") : "測定する"}</button>
       </div>
       ${tier ? `<div class="card sim-result">
-        <div class="card-header"><div><h2>結果 <span class="badge ${["T0", "T0.5"].includes(tier.scoreTier) ? "success" : tier.scoreTier === "T1" ? "info" : "warning"}">${escapeHtml(tier.scoreTier)}</span> ${tier.scoreValue}点</h2><small>${escapeHtml(tier.label)}・${tier.runs.toLocaleString()}戦</small></div></div>
+        <div class="card-header"><div><h2>結果 <span class="badge ${["T0", "T0.5"].includes(tier.scoreTier) ? "success" : tier.scoreTier === "T1" ? "info" : "warning"}">${escapeHtml(tier.scoreTier)}</span> ${tier.scoreValue}点</h2><small>${escapeHtml(tier.label)}・${tier.bt ?? 5}凸同士・${tier.runs.toLocaleString()}戦</small></div></div>
         ${tier.submitted ? `<div class="notice success">${escapeHtml(tier.submitted)}</div>` : ""}
         ${outcomeStatsHtml(tier)}
         ${tier.skipped?.length ? `<p class="muted" style="margin:0 0 8px">同じ武将・戦法のテンプレ（${escapeHtml(tier.skipped.join("、"))}）とは戦わせていません。</p>` : ""}
@@ -2157,12 +2242,13 @@ export function createSimulator(deps) {
     );
   }
 
-  // リーグ戦の編成数（環境テンプレの league.of）
-  const leagueSize = () => sim.envTemplates.find((t) => t.league)?.league.of ?? 0;
+  // リーグ戦の編成数（環境テンプレの league.of。3凸同士は3凸環境テンプレ）
+  const leagueSize = () => (sim.tierBt === 3 ? sim.envTemplates3 : sim.envTemplates).find((t) => t.league)?.league.of ?? 0;
 
-  // 環境テンプレの武将の並びとリーグ戦の順位（苦手の相手の名前。同じ3人で戦法違いの編成があるので順位を付ける）
-  function builtinHeroes(id) {
-    const t = sim.envTemplates.find((x) => x.id === id);
+  // 環境テンプレの武将の並びとリーグ戦の順位（苦手の相手の名前。同じ3人で戦法違いの編成があるので順位を付ける）。
+  // pool：その相手のリーグ戦の環境テンプレ（5凸か3凸）
+  function builtinHeroes(id, pool = sim.envTemplates) {
+    const t = pool.find((x) => x.id === id);
     if (!t) return id;
     const heroes = (t.members ?? []).map((m) => label(heroOf(m.commander_id)) || "?").join("・");
     return t.league ? `${heroes}（${t.league.rank}位）` : heroes;
@@ -2170,10 +2256,10 @@ export function createSimulator(deps) {
 
   const COUNTER_SHOW = 5; // 相手のテンプレの中身に出す苦手の数（負けの多い順。残りは「ほか○編成」）
 
-  function counterList(ids) {
+  function counterList(ids, pool) {
     if (!ids.length) return "なし";
     const more = ids.length > COUNTER_SHOW ? `、ほか${ids.length - COUNTER_SHOW}編成` : "";
-    return escapeHtml(ids.slice(0, COUNTER_SHOW).map(builtinHeroes).join("、") + more);
+    return escapeHtml(ids.slice(0, COUNTER_SHOW).map((id) => builtinHeroes(id, pool)).join("、") + more);
   }
 
   // Tier測定の相手1編成ぶん：武将・凸・振り先・戦法・兵学、リーグ戦の順位と苦手
@@ -2194,9 +2280,117 @@ export function createSimulator(deps) {
     const tier = TIER_LABEL[t.tier] ?? t.tier ?? "";
     const name = tier && !String(t.name).startsWith(tier) ? `${tier} ${t.name}` : t.name;
     const league = t.league
-      ? `<div class="muted">リーグ戦 ${t.league.rank}位（${t.league.of}編成中）・苦手（5割以上負ける相手）：${counterList(t.league.counters ?? [])}</div>`
+      ? `<div class="muted">${t.pool === sim.envTemplates3 ? "3凸の" : ""}リーグ戦 ${t.league.rank}位（${t.league.of}編成中）・苦手（5割以上負ける相手）：${counterList(t.league.counters ?? [], t.pool)}</div>`
       : "";
     return `<div class="sim-candidate"><div><strong>${escapeHtml(name)}</strong> <small class="muted">${escapeHtml(t.source)}・${escapeHtml(troopLabel(lineup.troopType))}</small></div>${members}${league}</div>`;
+  }
+
+  // ------------------------------------------------------------ 共存編成の提案（2.10.41）
+  async function loadRankTemplates() {
+    if (sim.rankTemplates3) return;
+    try {
+      const r = await fetch(new URL("./ri/ri-templates-rank-bt3.json?v=2.10.41", import.meta.url));
+      if (!r.ok) throw new Error(`ri-templates-rank-bt3.json ${r.status}`);
+      const list = await r.json();
+      // 編成（リーグ戦と同じく、兵種が合わない兵種戦法・重なる戦法を外したもの）は一度だけ作る
+      sim.rankTemplates3 = list.map((t) => ({ t, lineup: playable(builtinToLineup(t)) }));
+      sim.coexist.error = "";
+    } catch (error) {
+      sim.coexist.error = `共存編成のデータを読み込めませんでした（${error.message}）`;
+    }
+  }
+
+  // 所持情報（武将の名前 → 凸、戦法の名前。模擬戦の名前にそろえる）。所持情報がなければ null
+  function coexistOwned() {
+    const generals = state.myInventory?.generals ?? [];
+    const tactics = optOwned();
+    if (!generals.length && !tactics) return null;
+    const heroes = new Map();
+    for (const g of generals) {
+      const raw = String(g?.name ?? "").trim();
+      const name = label(heroOf(raw)) || raw;
+      if (!name) continue;
+      const bt = g.dupeCount == null ? null : Math.max(0, Math.min(5, Math.trunc(Number(g.dupeCount) || 0)));
+      heroes.set(name, Math.max(heroes.get(name) ?? -1, bt ?? -1));
+    }
+    return { heroes, tactics: tactics ?? new Set() };
+  }
+
+  // 3凸のリーグ戦の順に、武将と伝授戦法が重ならない編成を count 個まで選ぶ
+  function coexistPlan(ownedOnly, count, owned) {
+    const usedHeroes = new Set();
+    const usedSkills = new Map();
+    const picks = [];
+    for (const { t, lineup } of sim.rankTemplates3 ?? []) {
+      if (picks.length >= count) break;
+      const members = ROLES.map((role) => lineup[role]).filter((m) => m?.hero);
+      const heroes = members.map((m) => label(m.hero));
+      const skills = members.flatMap((m) => [m.skill1, m.skill2].filter(Boolean).map(label));
+      if (heroes.some((h) => usedHeroes.has(h))) continue;
+      const need = new Map();
+      skills.forEach((s) => need.set(s, (need.get(s) ?? 0) + 1));
+      if ([...need].some(([s, n]) => (usedSkills.get(s) ?? 0) + n > (COEXIST_TACTIC_COPIES[s] ?? 1))) continue;
+      const missingHeroes = owned ? heroes.filter((h) => !owned.heroes.has(h)) : [];
+      const missingSkills = owned ? skills.filter((s) => !owned.tactics.has(s)) : [];
+      if (ownedOnly && (missingHeroes.length || missingSkills.length)) continue;
+      heroes.forEach((h) => usedHeroes.add(h));
+      need.forEach((n, s) => usedSkills.set(s, (usedSkills.get(s) ?? 0) + n));
+      picks.push({ t, lineup, missingHeroes: new Set(missingHeroes), missingSkills: new Set(missingSkills) });
+    }
+    return picks;
+  }
+
+  function coexistHtml() {
+    if (sim.coexist.error) return `<div class="notice danger">${escapeHtml(sim.coexist.error)}</div>`;
+    if (!sim.rankTemplates3) {
+      loadRankTemplates().then(renderBody);
+      return `<div class="card"><p class="muted" style="margin:0">データを読み込み中...</p></div>`;
+    }
+    const owned = coexistOwned();
+    const ownedOnly = Boolean(owned) && sim.coexist.owned !== false;
+    const count = sim.coexist.count;
+    const picks = coexistPlan(ownedOnly, count, owned);
+    const size = sim.rankTemplates3.length;
+    const modeButton = (value, text) =>
+      `<button type="button" class="${ownedOnly === value ? "active" : ""}" aria-pressed="${ownedOnly === value}" data-action="sim-coexist-owned" data-owned="${value ? 1 : 0}" ${value && !owned ? "disabled" : ""}>${text}</button>`;
+    const ownedNote = owned
+      ? `所持武将${owned.heroes.size}人・所持戦法${owned.tactics.size}個から組みます。`
+      : `所持情報がないので「所持武将・戦法のみ」は選べません。 <button type="button" class="inline-link-button" data-action="navigate" data-view="inventory">所持情報を登録する</button>`;
+    const shortNote = picks.length && picks.length < count
+      ? `<p class="muted" style="margin:0 0 8px">${ownedOnly ? "所持している武将・戦法では" : "武将・戦法が重なるので"}、これ以上は組めません。</p>`
+      : "";
+    return `
+      <div class="card">
+        <div class="card-header"><div><h2>共存編成の提案</h2><small>武将と戦法が重ならない編成を、強い順に組みます</small></div></div>
+        <p class="muted" style="margin:0 0 8px">テンプレ記事の${size}編成を、武将を全員3凸にして総当たりで戦わせた順位の高い順に見ていき、組める編成を選びます。選んだ編成で使った武将と戦法は、次の編成には使いません（固有戦法は武将に付いているので数えません）。</p>
+        <div class="segmented sim-coexist-mode" role="group" aria-label="使う武将・戦法">${modeButton(true, "所持武将・戦法のみ")}${modeButton(false, "未所持を含む")}</div>
+        <p class="muted sim-troop-note">${ownedNote}</p>
+        <label class="field"><span class="field-label">組む数</span><select data-action-change="sim-coexist-count">${COEXIST_COUNTS.map((n) => `<option value="${n}" ${n === count ? "selected" : ""}>${n}部隊</option>`).join("")}</select></label>
+      </div>
+      <div class="card sim-result sim-coexist-result">
+        <div class="card-header"><div><h2>提案 ${picks.length}部隊</h2><small>${ownedOnly ? "所持武将・戦法のみ" : "未所持を含む"}・3凸同士の順位の高い順</small></div></div>
+        ${shortNote}
+        ${picks.map((p, k) => coexistCardHtml(p, k, owned)).join("") || `<div class="empty-state"><span>組める編成がありません。</span></div>`}
+      </div>`;
+  }
+
+  function coexistCardHtml({ t, lineup, missingHeroes, missingSkills }, k, owned) {
+    const lack = `<span class="badge warning">未所持</span>`;
+    const members = ROLES.map((role) => {
+      const m = lineup[role];
+      if (!m?.hero) return "";
+      const name = label(m.hero);
+      const bt = owned?.heroes.get(name);
+      const heroNote = missingHeroes.has(name) ? ` ${lack}` : owned && bt != null && bt >= 0 ? ` <small class="muted">（所持 ${bt}凸）</small>` : "";
+      const skills = [m.skill1, m.skill2].filter(Boolean).map((s) => `${escapeHtml(label(s))}${missingSkills.has(label(s)) ? ` ${lack}` : ""}`).join("・") || "戦法なし";
+      return `<div class="sim-team-line"><strong>${ROLE_LABEL[role]}</strong> ${escapeHtml(name)}${heroNote}　${skills}</div>`;
+    }).join("");
+    const heroes = ROLES.map((role) => lineup[role]?.hero).filter(Boolean).map(label).join("・");
+    return `<div class="sim-candidate sim-coexist-card">
+      <div><strong>${k + 1}. ${escapeHtml(TIER_LABEL[t.tier] ?? "")} ${escapeHtml(heroes)}</strong> <small class="muted">${escapeHtml(troopLabel(lineup.troopType))}・3凸同士 ${t.league?.rank ?? "-"}位</small></div>
+      ${members}
+      <button type="button" class="secondary-button compact-button" data-action="sim-coexist-load" data-id="${escapeAttr(t.id)}">模擬対戦の自軍に読み込む（3凸）</button>
+    </div>`;
   }
 
   function adminHtml() {
@@ -2287,10 +2481,10 @@ export function createSimulator(deps) {
       parts.push(m);
       rows.push({ name: t.name, source: t.source, winRate: m.allyWinRate, lossRate: m.enemyWinRate, exchange: m.exchangeRatio });
     });
-    const total = mergeResults(parts);
+    const total = mergeResults(parts, sim.tierBt === 3 ? RI.ZS3 : RI.ZS);
     if (!total) throw new Error("測定できるテンプレがありません。");
-    sim.tier = { ...total, label: team.members.map((m) => m.hero).join("・"), rows: rows.sort((a, b) => b.lossRate - a.lossRate || a.winRate - b.winRate || a.exchange - b.exchange), skipped, submitted: "" };
-    if (sim.tierSubmit && (["T0", "T0.5"].includes(total.scoreTier) || total.allyWinRate >= 0.7)) {
+    sim.tier = { ...total, bt: sim.tierBt, label: team.members.map((m) => m.hero).join("・"), rows: rows.sort((a, b) => b.lossRate - a.lossRate || a.winRate - b.winRate || a.exchange - b.exchange), skipped, submitted: "" };
+    if (sim.tierBt === 5 && sim.tierSubmit && (["T0", "T0.5"].includes(total.scoreTier) || total.allyWinRate >= 0.7)) {
       try {
         await apiRequest("sim_candidate_submit", {
           team: toBlob(team),
@@ -2364,6 +2558,11 @@ export function createSimulator(deps) {
   async function handleChange(target) {
     if (target.dataset.actionChange === "sim-load") {
       loadSource(target.dataset.side, target.value);
+      return true;
+    }
+    if (target.dataset.actionChange === "sim-coexist-count") {
+      sim.coexist.count = COEXIST_COUNTS.includes(Number(target.value)) ? Number(target.value) : 5;
+      renderBody();
       return true;
     }
     if (target.dataset.simOpt === "target") {
@@ -2812,6 +3011,7 @@ export function createSimulator(deps) {
         deps.beforePageChange?.();
         sim.tab = button.dataset.tab;
         if (sim.tab === "admin") await loadServer({ force: true });
+        if (sim.tab === "coexist") await loadRankTemplates();
         renderBody();
         deps.onPageChange?.();
       } else if (action === "sim-retry") {
@@ -2894,6 +3094,36 @@ export function createSimulator(deps) {
         }
         renderBody();
         revealResult();
+      } else if (action === "sim-tier-bt") {
+        const bt = Number(button.dataset.bt) === 3 ? 3 : 5;
+        if (sim.busy || bt === sim.tierBt) return true;
+        sim.tierBt = bt;
+        try {
+          window.localStorage.setItem(TIER_BT_KEY, String(bt));
+        } catch {
+          // 残せなくても切り替えはできる
+        }
+        applyTierBt();
+        sim.tier = null;
+        persist();
+        renderBody();
+      } else if (action === "sim-coexist-owned") {
+        sim.coexist.owned = button.dataset.owned === "1";
+        renderBody();
+      } else if (action === "sim-coexist-load") {
+        const row = (sim.rankTemplates3 ?? []).find((x) => x.t.id === button.dataset.id);
+        if (!row) return true;
+        sim.teams.A = fromLineup(builtinToLineup(row.t));
+        sim.result = null;
+        sim.many = null;
+        sim.optResults.mock = null;
+        persist();
+        deps.beforePageChange?.();
+        sim.tab = "mock";
+        renderBody();
+        deps.onPageChange?.();
+        window.scrollTo({ top: 0 });
+        showToast(`自軍に「${sim.teams.A.members.map((m) => m.hero).filter(Boolean).join("・")}」（3凸）を読み込みました。`, "success");
       } else if (action === "sim-tier-run") {
         await runWithProgress(runTier);
         renderBody();

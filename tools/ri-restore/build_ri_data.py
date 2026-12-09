@@ -1320,18 +1320,10 @@ core_text = debug_patch(core_text)
 league_dir = Path(__file__).resolve().parent / "league"
 (league_dir / "ri-templates-all.json").write_text(json.dumps({"key": league_key, "templates": ri_templates}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
-league_path = src / "ri-league.json"
-league_report = None
-if not league_path.exists():
-    print("リーグ戦の結果（source/ri-league.json）がないので、標準テンプレをすべて出し、Tier の境目は元のままにします。")
-else:
-    league = json.loads(league_path.read_text(encoding="utf-8"))
-    if league["key"] != league_key:
-        print(f"（注意）リーグ戦の結果は、いまと違う計算部分・武将データ・標準テンプレのものです（結果 {league['key']}・いま {league_key}）。"
-              "league/league.html で作り直してください。今回は前の結果で Tier を決めます。")
-    by_id = {t["id"]: t for t in ri_templates}
+# リーグ戦の結果から順位・Tier・境目を出す（5凸の ri-league.json と、3凸の ri-league-bt3.json で同じ手順）
+def rank_league(league, by_id):
     ids = [i for i in league["templates"] if i in by_id]
-    missing = [t["id"] for t in ri_templates if t["id"] not in league["templates"]]
+    missing = [i for i in by_id if i not in league["templates"]]
     assert not missing, f"リーグ戦の結果にない標準テンプレ: {missing}"
     n = len(ids)
     # pairs: [i, j, 陣営1, 陣営2]（i, j は templates の番号）。陣営1は i が自軍、陣営2は j が自軍。各陣営は
@@ -1394,40 +1386,109 @@ else:
     thresholds.append(("T2", min(math.floor(min(measured.values())), thresholds[-1][1] - 1)))
     zs_of = lambda v: next((name for name, t in thresholds if v >= t), "T3")
     agree = sum(1 for i in ids if zs_of(round(measured[i])) == ZS_TEXT[tier_of[i]])
-    zs = "var ZS=e=>" + "".join(f"e>={v}?`{name}`:" for name, v in thresholds) + "`T3`;"
-    assert len(re.findall(r"^var ZS=.*$", core_text, flags=re.M)) == 1
-    core_text = re.sub(r"^var ZS=.*$", zs, core_text, flags=re.M)
-
-    site = []
-    for rank, i in enumerate(ranked):
-        if tier_of[i] not in ("tier0", "tier05"):
-            continue
-        t = dict(by_id[i])
-        t["article_tier"] = t["tier"]
-        t["tier"] = tier_of[i]
-        t["name"] = re.sub(r"^Tier[0-9.]+ ", TIER_TEXT[tier_of[i]] + " ", t["name"])
-        counters = sorted((j for j in ranked if tier_of[j] in ("tier0", "tier05") and j != i and res[(i, j)]["loss"] >= LEAGUE_COUNTER_LOSS),
-                          key=lambda j: -res[(i, j)]["loss"])
-        t["league"] = {"rank": rank + 1, "of": n, "counters": counters}
-        site.append(t)
-    ri_templates = site
-    league_report = {
+    report = {
         "templates": n, "top": k, "rounds": rounds, "cycle": len(cycle),
         "partial": {j: weight[j] for j in ranked if 0 < weight[j] < 1},
         "thresholds": dict(thresholds), "measuredSameTier": agree,
         "tiers": {TIER_TEXT[tier]: sum(1 for i in ids if tier_of[i] == tier) for tier, _ in LEAGUE_TIERS},
     }
-    print(json.dumps({"league": league_report}, ensure_ascii=False))
-    for rank, i in enumerate(ranked):
+    return {"n": n, "res": res, "ranked": ranked, "tier_of": tier_of, "sc": sc, "measured": measured,
+            "thresholds": thresholds, "zs_of": zs_of, "report": report}
+
+
+def zs_function(name, thresholds):
+    return f"var {name}=e=>" + "".join(f"e>={v}?`{label}`:" for label, v in thresholds) + "`T3`;"
+
+
+def league_templates(L, by_id, bt=None):
+    """リーグ戦の順に、Tier・名前の頭の Tier・順位・苦手を入れたテンプレ（bt があれば全員をその凸にする）。
+    苦手（上位の編成のうち、5割以上負ける相手）は Tier0・Tier0.5 の編成だけに入れる"""
+    out = []
+    for rank, i in enumerate(L["ranked"]):
+        tier = L["tier_of"][i]
+        t = json.loads(json.dumps(by_id[i], ensure_ascii=False))
+        if bt is not None:
+            for m in t["members"]:
+                m["breakthrough"] = str(bt)
+        t["article_tier"] = t["tier"]
+        t["tier"] = tier
+        t["name"] = re.sub(r"^Tier[0-9.]+ ", TIER_TEXT[tier] + " ", t["name"])
+        t["league"] = {"rank": rank + 1, "of": L["n"]}
+        if tier in ("tier0", "tier05"):
+            t["league"]["counters"] = sorted(
+                (j for j in L["ranked"] if L["tier_of"][j] in ("tier0", "tier05") and j != i and L["res"][(i, j)]["loss"] >= LEAGUE_COUNTER_LOSS),
+                key=lambda j: -L["res"][(i, j)]["loss"])
+        out.append(t)
+    return out
+
+
+def print_league(L, by_id, head=""):
+    print(json.dumps({f"league{head}": L["report"]}, ensure_ascii=False))
+    for rank, i in enumerate(L["ranked"]):
         t = by_id[i]
-        print(f"{rank + 1:3d} {TIER_TEXT[tier_of[i]]:7s} {sc[i]:5.1f} 測定{measured[i]:5.1f} {zs_of(round(measured[i])):4s} 記事{TIER_TEXT.get(t['tier'], t['tier']):7s} {i} {re.sub(r'^Tier[0-9.]+ ', '', t['name'])}")
+        m = L["measured"][i]
+        print(f"{head}{rank + 1:3d} {TIER_TEXT[L['tier_of'][i]]:7s} {L['sc'][i]:5.1f} 測定{m:5.1f} {L['zs_of'](round(m)):4s} 記事{TIER_TEXT.get(t['tier'], t['tier']):7s} {i} {re.sub(r'^Tier[0-9.]+ ', '', t['name'])}")
+
+
+def load_league(path, bt=None):
+    league = json.loads(path.read_text(encoding="utf-8"))
+    assert league.get("breakthrough") == bt, f"{path.name} の凸が違う: {league.get('breakthrough')}（{bt} のはず）"
+    if league["key"] != league_key:
+        print(f"（注意）{path.name} は、いまと違う計算部分・武将データ・標準テンプレのものです（結果 {league['key']}・いま {league_key}）。"
+              f"league/league.html{'' if bt is None else f'?bt={bt}'} で作り直してください。今回は前の結果で Tier を決めます。")
+    return league
+
+
+all_by_id = {t["id"]: t for t in ri_templates}
+league_path = src / "ri-league.json"
+league_report = None
+if not league_path.exists():
+    print("リーグ戦の結果（source/ri-league.json）がないので、標準テンプレをすべて出し、Tier の境目は元のままにします。")
+else:
+    L5 = rank_league(load_league(league_path), all_by_id)
+    assert len(re.findall(r"^var ZS=.*$", core_text, flags=re.M)) == 1
+    core_text = re.sub(r"^var ZS=.*$", zs_function("ZS", L5["thresholds"]), core_text, flags=re.M)
+    # サイトの環境テンプレは Tier0・Tier0.5 の編成だけ
+    ri_templates = [t for t in league_templates(L5, all_by_id) if t["tier"] in ("tier0", "tier05")]
+    league_report = L5["report"]
+    print_league(L5, all_by_id)
+
+# ------------------------------------------------------------ 3凸のリーグ戦（2.10.41）
+# league/league.html?bt=3 で、標準テンプレ（134編成）の武将を両軍とも全員3凸にして同じ総当たりをし、source/ri-league-bt3.json に保存する。
+# ここでは 5凸と同じ手順で順位・Tier・境目を出し、次を作る。
+# - ri-templates-bt3.json：3凸の環境テンプレ（Tier0・Tier0.5。全員3凸。Tier測定の3凸の相手と、模擬対戦の「3凸環境テンプレ」）
+# - ri-templates-rank-bt3.json：134編成すべてを3凸の順位の順に（全員3凸。共存編成の提案で、強い順に組むのに使う）
+# - 計算部分の ZS3：3凸の Tier の境目（Tier測定を3凸で測るとき）。結果がなければ ZS と同じ
+# ZS3 はリーグ戦の key を作った後に足すので、key は変わらない。
+league3_path = src / "ri-league-bt3.json"
+league3_report = None
+templates_bt3 = []
+rank_bt3 = []
+zs3 = "var ZS3=ZS;"
+if not league3_path.exists():
+    print("3凸のリーグ戦の結果（source/ri-league-bt3.json）がないので、3凸の環境テンプレは空、3凸の Tier の境目は5凸と同じにします。")
+else:
+    L3 = rank_league(load_league(league3_path, 3), all_by_id)
+    zs3 = zs_function("ZS3", L3["thresholds"])
+    rank_bt3 = league_templates(L3, all_by_id, 3)
+    templates_bt3 = [t for t in rank_bt3 if t["tier"] in ("tier0", "tier05")]
+    league3_report = L3["report"]
+    print_league(L3, all_by_id, "3凸")
+zs_line = re.search(r"^var ZS=.*$", core_text, flags=re.M)
+assert zs_line and "var ZS3=" not in core_text
+core_text = core_text[:zs_line.end()] + "\n" + zs3 + core_text[zs_line.end():]
+assert core_text.count(" ZS, QS,") == 1
+core_text = core_text.replace(" ZS, QS,", " ZS, ZS3, QS,")
 
 (out / "ri-core.js").write_text(core_text, encoding="utf-8")
 (out / "ri-heroes.json").write_text(heroes_text, encoding="utf-8")
 (out / "ri-templates.json").write_text(json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 (out / "ri-templates-standard.json").write_text(json.dumps(std_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+(out / "ri-templates-bt3.json").write_text(json.dumps(templates_bt3, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+(out / "ri-templates-rank-bt3.json").write_text(json.dumps(rank_bt3, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 report = {
     "league": league_report,
+    "leagueBt3": league3_report,
     "heroes": {"ri": len(ri_heroes) - len(added_h), "matched": matched_h, "added": added_h},
     "skills": {"ri": len(ri_skills) - len(added_s), "matched": matched_s, "added": added_s},
     "databookHeroesWithoutStats": [d["name"] for d in db_heroes if not d.get("stats") and not ri_hero_by.get(norm(d["name"]))],
