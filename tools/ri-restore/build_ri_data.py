@@ -838,6 +838,28 @@ MIKAWA_PATCHES = [
 ]
 CORE_PATCHES += MIKAWA_PATCHES
 
+# 文武両道（ダメージを与えるたびに武勇／知略+30、各5回まで）：回避・鉄壁などでダメージが0でも重ねる（利用者の確認、2026-12）。
+# 元の計算は、与ダメージ時の処理（lv）をダメージが入ったときだけ呼ぶので、0のときは重ならなかった。
+# ダメージ0のときは文武両道の分だけを足す（伊達の粋・回数付きの与ダメージ上昇の消費など、ほかの与ダメージ時の処理は今までどおり）。
+# 戦法ダメージ（3か所）・持続ダメージ・通常攻撃の5か所すべて。
+BUNBU_PATCHES = [
+    ("var lv=(e,t,n,r,i=!1)=>{",
+     "var riBunbu0=(e,t,n,r)=>{if(!e||bm(e))return;let a=e.skills.find(e=>ov.has(e.name_jp||e.name));"
+     "a&&hm({sourceActorId:e.id,sourceSkill:a.name_jp||a.name,sourceSkillType:A_(a)},()=>cv(e,t,n,r))};"
+     "var lv=(e,t,n,r,i=!1)=>{"),
+    ("dx(e.caster,Fx(e.skill),e.turn,e.logs,u),f>0){",
+     "dx(e.caster,Fx(e.skill),e.turn,e.logs,u),f>0||(riBunbu0(e.caster,r,e.turn,e.logs),!1)){"),
+    ("dx(c,f,n,r,b),S>0){let u=m.filter(e=>e.side===c.side)",
+     "dx(c,f,n,r,b),S>0||(riBunbu0(c,d,n,r),!1)){let u=m.filter(e=>e.side===c.side)"),
+    ("dx(e,v,o,s,b),S>0){Eg(xS(e,n,r,o,s,c,l,u,d),t,y,x);",
+     "dx(e,v,o,s,b),S>0||(riBunbu0(e,y,o,s),!1)){Eg(xS(e,n,r,o,s,c,l,u,d),t,y,x);"),
+    ("dx(u,l.name,t,n,_),y>0){let c=l.dotType??`physical`",
+     "dx(u,l.name,t,n,_),y>0||(riBunbu0(u,l.dotType??`physical`,t,n),!1)){let c=l.dotType??`physical`"),
+    ("if(S>0&&(n.specialState.satsumaStrategyNormalNextTurn=e+2),C>0){let t=D,a=O;",
+     "if(S>0&&(n.specialState.satsumaStrategyNormalNextTurn=e+2),C>0||(riBunbu0(n,g,e,d),!1)){let t=D,a=O;"),
+]
+CORE_PATCHES += BUNBU_PATCHES
+
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
 # 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
