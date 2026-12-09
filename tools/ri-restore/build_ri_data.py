@@ -838,27 +838,38 @@ MIKAWA_PATCHES = [
 ]
 CORE_PATCHES += MIKAWA_PATCHES
 
-# 文武両道（ダメージを与えるたびに武勇／知略+30、各5回まで）：回避・鉄壁などでダメージが0でも重ねる（利用者の確認、2026-12）。
-# 元の計算は、与ダメージ時の処理（lv）をダメージが入ったときだけ呼ぶので、0のときは重ならなかった。
-# ダメージ0のときは文武両道の分だけを足す（伊達の粋・回数付きの与ダメージ上昇の消費など、ほかの与ダメージ時の処理は今までどおり）。
-# 戦法ダメージ（3か所）・持続ダメージ・通常攻撃の5か所すべて。
-BUNBU_PATCHES = [
-    ("var lv=(e,t,n,r,i=!1)=>{",
-     "var riBunbu0=(e,t,n,r)=>{if(!e||bm(e))return;let a=e.skills.find(e=>ov.has(e.name_jp||e.name));"
-     "a&&hm({sourceActorId:e.id,sourceSkill:a.name_jp||a.name,sourceSkillType:A_(a)},()=>cv(e,t,n,r))};"
-     "var lv=(e,t,n,r,i=!1)=>{"),
+# ダメージ0でも「ダメージを与えた」扱いにする（利用者の確認、2026-12：回避・鉄壁でダメージが0でも、0のダメージを与えている）。
+# 元の計算は、与ダメージ時の処理をダメージが入ったときだけ呼んでいた。ダメージ0のときも、与えた側の処理を呼ぶ。
+# - Eg（特性：方円の器・一番槍・猪武者・坂東太郎・姫家督/姫城督、Tg の無形之位）。量0で呼べるよう、入口の「0以下なら戻る」を「0未満なら戻る」にする
+#   （ほかの呼び出しはすべてダメージが入ったときだけなので、変わらない）。
+# - lv（伊達の粋・文武両道の重ねがけ、七本槍筆頭の兵刃ダメージの回数、回数付きの与ダメージ上昇の消費。会心が条件のものは、0では会心が出ないので動かない）。
+# - _S（三州総大将：味方がダメージを与えた後の回復判定）。
+# 吸収（離反・心攻）は与えたダメージの割合なので0のまま。会心・奇策の回数（赤備え隊・七十二の計）も0では数えない。
+# 受けた側の処理（被ダメージ時の戦法・特性）は今までどおりダメージが入ったときだけ。
+# 戦法ダメージ（2か所）・兵学などのダメージ・持続ダメージ・通常攻撃の5か所すべて。
+ZERO_DEALT_PATCHES = [
+    ("var Eg=(e,t,n,r)=>{if(r<=0)return;", "var Eg=(e,t,n,r)=>{if(r<0)return;"),
+    ("var Tg=(e,t,n)=>{if(n<=0)return;", "var Tg=(e,t,n)=>{if(n<0)return;"),
     ("dx(e.caster,Fx(e.skill),e.turn,e.logs,u),f>0){",
-     "dx(e.caster,Fx(e.skill),e.turn,e.logs,u),f>0||(riBunbu0(e.caster,r,e.turn,e.logs),!1)){"),
+     "dx(e.caster,Fx(e.skill),e.turn,e.logs,u),f>0||(Eg(xS(e.caster,e.allies,e.enemies,e.turn,e.logs,e.rng,e.stats,e.turnStat,e.controlStats),t,r,0),"
+     "lv(e.caster,r,e.turn,e.logs,!1),_S(e.caster,e),!1)){"),
     ("dx(c,f,n,r,b),S>0){let u=m.filter(e=>e.side===c.side)",
-     "dx(c,f,n,r,b),S>0||(riBunbu0(c,d,n,r),!1)){let u=m.filter(e=>e.side===c.side)"),
+     "dx(c,f,n,r,b),S>0||(((u,f)=>{Tg(xS(c,u,f,n,r,i,a,o,s),l,0),lv(c,d,n,r,!1),"
+     "_S(c,{caster:c,target:l,allies:u,enemies:f,skill:p,trigger:`beforeAction`,turn:n,logs:r,rng:i,stats:a,turnStat:o,controlStats:s})})"
+     "(m.filter(e=>e.side===c.side),m.filter(e=>e.side!==c.side)),!1)){let u=m.filter(e=>e.side===c.side)"),
     ("dx(e,v,o,s,b),S>0){Eg(xS(e,n,r,o,s,c,l,u,d),t,y,x);",
-     "dx(e,v,o,s,b),S>0||(riBunbu0(e,y,o,s),!1)){Eg(xS(e,n,r,o,s,c,l,u,d),t,y,x);"),
+     "dx(e,v,o,s,b),S>0||(Eg(xS(e,n,r,o,s,c,l,u,d),t,y,0),lv(e,y,o,s,!1),"
+     "_S(e,{caster:e,target:t,allies:n,enemies:r,skill:i,trigger:a,turn:o,logs:s,rng:c,stats:l,turnStat:u,controlStats:d,eventSubject:f}),!1)){"
+     "Eg(xS(e,n,r,o,s,c,l,u,d),t,y,x);"),
     ("dx(u,l.name,t,n,_),y>0){let c=l.dotType??`physical`",
-     "dx(u,l.name,t,n,_),y>0||(riBunbu0(u,l.dotType??`physical`,t,n),!1)){let c=l.dotType??`physical`"),
+     "dx(u,l.name,t,n,_),y>0||(((c,d,p)=>{Eg(xS(u,d,p,t,n,r,i,o,s),e,c,0),lv(u,c,t,n,!1),"
+     "_S(u,{caster:u,target:e,allies:d,enemies:p,skill:f,trigger:`beforeAction`,turn:t,logs:n,rng:r,stats:i,turnStat:o,controlStats:s})})"
+     "(l.dotType??`physical`,a.filter(e=>e.side===u.side),a.filter(e=>e.side!==u.side)),!1)){let c=l.dotType??`physical`"),
     ("if(S>0&&(n.specialState.satsumaStrategyNormalNextTurn=e+2),C>0){let t=D,a=O;",
-     "if(S>0&&(n.specialState.satsumaStrategyNormalNextTurn=e+2),C>0||(riBunbu0(n,g,e,d),!1)){let t=D,a=O;"),
+     "if(S>0&&(n.specialState.satsumaStrategyNormalNextTurn=e+2),C>0||(Eg(xS(n,s,c,e,d,r,f,i,m),l,g,0),lv(n,g,e,d,!1),"
+     "_S(n,{caster:n,target:l,allies:s,enemies:c,skill:_??{id:`normal-attack`,name:`通常攻撃`},trigger:`afterNormalAttack`,turn:e,logs:d,rng:r,stats:f,turnStat:i,controlStats:m}),!1)){let t=D,a=O;"),
 ]
-CORE_PATCHES += BUNBU_PATCHES
+CORE_PATCHES += ZERO_DEALT_PATCHES
 
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
