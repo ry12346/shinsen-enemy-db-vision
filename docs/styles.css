@@ -5267,8 +5267,12 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-row3 { display: grid; gap: 8px; grid-template-columns: 1fr 1fr 1fr; align-items: end; }
 .sim-row4 { display: grid; gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; }
 .sim-row4 input, .sim-row4 select { width: 100%; min-width: 0; }
-.sim-sources { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; }
+/* テンプレは5凸・3凸を2列に並べ、マイ編成は1段に（2.10.41） */
+.sim-sources { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
 .sim-sources select { width: 100%; min-width: 0; }
+.sim-sources > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+/* Tier測定の5凸同士・3凸同士 */
+.sim-tier-bt { margin-bottom: 8px; }
 /* 武将ごとの Lv・凸・兵力：狭い幅でも「10000」「5凸」が欠けないように */
 .sim-slot .sim-row3 { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1.4fr); }
 .sim-slot .sim-row3 input, .sim-slot .sim-row3 select { padding-left: 9px; padding-right: 6px; }
@@ -5309,6 +5313,13 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-skill-lv { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) 5.6rem; align-items: end; }
 .sim-skill-lv input, .sim-skill-lv select { width: 100%; min-width: 0; }
 .sim-unique-name { min-height: 44px; display: flex; align-items: center; font-size: .9rem; overflow-wrap: anywhere; }
+/* 模擬戦の「武将の兵種Lv」（3人の特性で決まり、変えられない）。読み取り専用の入力欄なので大きさはほかの欄と同じ。背景なし・枠は点線 */
+.sim-team input.sim-fixed-value[readonly] { background: transparent; border-style: dashed; border-color: rgba(47, 63, 71, 0.22); cursor: default; }
+.sim-team input.sim-fixed-value[readonly]:focus { border-color: rgba(47, 63, 71, 0.22); box-shadow: none; }
+@media (max-width: 520px) {
+  .sim-team .sim-troop-row > :first-child { grid-column: 1 / -1; }
+}
+.sim-team .sim-buff-row { margin-top: 8px; }
 .sim-lv-fixed { min-height: 44px; display: flex; align-items: center; font-size: .85rem; opacity: .85; }
 .sim-land-team > div small + small { margin-top: 1px; }
 .sim-check { display: flex; gap: 8px; align-items: center; }
@@ -5341,7 +5352,6 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .battle-ally summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 @media (max-width: 520px) {
   .sim-row3 { grid-template-columns: 1fr 1fr; }
-  .sim-sources { grid-template-columns: 1fr; }
   .sim-row4 { grid-template-columns: 1fr 1fr; }
   .sim-actions .primary-button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .sim-stats { grid-template-columns: repeat(2, 1fr); }

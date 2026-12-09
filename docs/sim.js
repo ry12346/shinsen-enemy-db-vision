@@ -13,18 +13,25 @@
 //              相手ごとの表で、5割以上負けた相手に「苦手」の印を付ける（COUNTER_LOSS。2.10.32 から。表の上の一覧は 2.10.39 でやめた）
 //              測定する編成は、Tier測定のタブで読み込むと、どの編成でも武将Lv50にする（applyTierLevel。2.10.39 から）
 //              武将・戦法・兵種が測る編成と同じテンプレとは戦わせない（リーグ戦と同じく自分とは戦わない。2.10.32 から）
-//              兵種Lvは両軍とも3人の特性＋5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
+//              兵種Lvは両軍とも武将の兵種Lv（3人の特性）＋施設の兵種Lv5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
+//              「5凸同士」「3凸同士」を切り替えられる（sim.tierBt。2.10.41 から。選んだほうを端末に残す）。3凸同士では、相手を
+//              3凸環境テンプレ（134編成の武将を両軍とも全員3凸にしたリーグ戦で Tier0・Tier0.5 になった編成。ri/ri-templates-bt3.json）、
+//              Tier の境目を ZS3 にする。追加テンプレ（管理者が登録したもの）とは戦わせず、テンプレ候補も送らない（候補は5凸のテンプレとして登録するため）
+//              測る編成は、切り替えたとき・Tier測定のタブで読み込んだときに全員をその凸にする（applyTierBt。凸はあとから変えられる）。
+//              組み込みテンプレはその凸で能力を振り直し、ほかの「読み込んだ値のまま」の能力値は、振ったポイントを同じ割合で増減する（rebtKept）
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
 //              両軍のダメージの兵力の部分に、攻撃を受ける武将とのLv差で決まる倍率（LAND_TROOP_DAMAGE）を掛ける。
 //              ゲームの実測に合わせた補正。ダメージの最低値には掛けない。画面には出さない
 //              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
-//              マイ編成に兵種Lvがなければ、兵種Lvは「なし」（模擬対戦ではLv10）
+//              マイ編成に兵種Lvがなければ、施設の兵種Lvは0（模擬対戦では5）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
 //              自軍の勢力・家門属性バフは模擬対戦とは別に持つ（スタダが多いので初期値はなし）
 //              守備軍（NPC）は管理者が武将・戦法・戦法Lvを1人ずつ入れて登録する（NPC専用の武将・戦法も選べる）
 //              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
+//   凸のテンプレ … テンプレのプルダウンを5凸と3凸で分ける（2.10.41 から）：5凸標準テンプレ・3凸標準テンプレ（標準テンプレの全員を3凸にして
+//              能力を振り直したもの。名前の頭の Tier は元のまま）・5凸環境テンプレ（追加テンプレもここ）・3凸環境テンプレ・マイ編成
 //   模擬対戦  … 敵軍はテンプレ・マイ編成から読み込む（土地守備軍は土地模擬で使うので出さない。2.10.17 から）
 //              入力欄は土地模擬と同じく、敵軍が先・自軍が後
 //   最適化    … 戦法の最適化は模擬対戦（相手は敵軍）と土地模擬（相手は守備軍）の両方にある。条件はそれぞれの1戦・500戦と同じ。
@@ -49,24 +56,23 @@
 //   引き分け  … 500戦・Tier測定の結果は、引き分けを優勢と劣勢に分けて出す（2.10.37 から）。計算部分の outcomeCounts
 //              （両軍の残った兵力の割合を比べる。tools/ri-restore の SCORE_PATCHES）を足し合わせる。割合が同じ（互角）が1%以上のときだけ、下に別に出す
 //   500戦     … 結果に Tier は出さない（相手が1編成だけなので、どの相手かで Tier の意味が変わるため。2.10.33 から）。Tier は Tier測定だけ
-//   調査用    … 管理者が500戦・1戦を動かしたときだけ、計算部分に記録を頼む（2.10.33 から。tools/ri-restore の DEBUG_PATCHES）。
-//              500戦（options.debugStats）：戦法・特性ごとの発動判定と不発・状態異常を付けた回数と防がれた理由・相手が動けなかった回数・
-//              ダメージの回数と会心・無効化された回数、武将ごとの行動・動けなかった回数・攻撃を受けた回数・無効化した回数を、
-//              結果の下の「調査用（管理者だけ）」に1戦あたりで出す。
-//              1戦（options.debugDetail）：ダメージの行の下に計算の内訳（ダメージ率・能力・兵力・乱数・増減・会心・兵種相性・凸の差）を出す。
-//              一般の利用者には出さない（計算の中のことは利用者に関係しないため）
 //   1戦の結果 … 先攻で動いた武将の見出しに「先攻」、兵力が0になった行に「撤退」、勝敗は「戦闘終了」の欄（大将の撤退で終わったときは、まだ行動していない武将も）
-//   兵種Lv    … 入力は部隊の兵種Lv（なし、Lv1〜10。兵種大将の特性がある武将がいれば11）。計算部分へは「兵種Lv−特性」を兵舎Lvとして渡す
+//   兵種Lv    … 部隊の兵種Lv＝武将の兵種Lv（3人の特性。兵種大将など）＋施設の兵種Lv（0〜5）。上限10、兵種大将の特性があれば11（計算部分の Gl・ql）。
+//              画面は武将の兵種Lv（変えられない）と施設の兵種Lv（0〜5を選ぶ）を分けて出す（2.10.40 から。それまでは部隊の兵種Lvを1つ選んでいた）。
+//              計算部分へは施設の兵種Lvを兵舎Lvとして渡す。以前の保存・マイ編成・敵部隊の観測の「部隊の兵種Lv」は、武将の兵種Lvを引いて施設の兵種Lvにする（settleTroop）。
+//              土地守備軍（NPC）の登録は、施設がないので今までどおり部隊の兵種Lvを入れる
 //   能力値    … 武将のLvの能力値（Lv1の値＋成長値×(Lv−1)）＋振れるポイント（Lv10ごとに10＋凸数×10。Lv9までは凸数×10だけ）。
 //              読み込んだ能力値（「読み込んだ値のまま」）は、Lvを変えるとそのLvの値に直す（計算部分の Hs）
 //   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.39";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.39";
+import * as RI from "./ri/ri-core.js?v=2.10.42";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.42";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
+// 施設の兵種Lvの上限（0〜5）
+const FACILITY_MAX = 5;
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
 const TROOP_ALIAS = { 兵器: "器械", 馬: "騎兵", 弓: "弓兵" };
 const ROLES = ["main", "vice1", "vice2"];
@@ -81,6 +87,9 @@ const TIER_LABEL = { tier0: "Tier0", tier05: "Tier0.5", tier1: "Tier1", tier15: 
 const TIER_RUNS = 300; // 1テンプレあたり
 const TIER_CHUNK = 100;
 const TIER_TEMPLATE_TIERS = new Set(["tier0", "tier05"]);
+// Tier測定の凸（5凸同士・3凸同士）。選んだほうを端末に残す
+const TIER_BTS = [5, 3];
+const TIER_BT_KEY = "shinsen-sim-tier-bt-v1";
 const COUNTER_LOSS = 0.5; // Tier測定で、負けがこの割合以上の相手を「苦手」として出す（リーグ戦の苦手と同じ。build_ri_data.py の LEAGUE_COUNTER_LOSS）
 const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
 const LAND_DRAFT_KEY = "shinsen-sim-land-draft-v1";
@@ -128,7 +137,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.39", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.42", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -342,7 +351,7 @@ function cleanLandDraft(raw) {
 }
 
 export function blankTeam(name = "") {
-  return { name, troopType: "騎兵", troopLv: 10, factionLv: 10, clan: 3, members: [blankMember(), blankMember(), blankMember()] };
+  return { name, troopType: "騎兵", troopLv: null, barracks: FACILITY_MAX, factionLv: 10, clan: 3, members: [blankMember(), blankMember(), blankMember()] };
 }
 
 function cloneTeam(team) {
@@ -364,9 +373,10 @@ function cloneTeam(team) {
   delete t.faction;
   t.factionLv = num(t.factionLv, 0, 10, 10);
   t.clan = num(t.clan, 0, 3, 3);
-  // 兵種Lv（0 は「なし」＝特性の分だけ）。未設定（以前の保存・土地守備軍）は兵舎Lv＋特性から計算する（武将の特性が要るので画面側で）
+  // barracks：施設の兵種Lv（0〜5）。troopLv：以前の保存などの部隊の兵種Lv（0 は「なし」）。
+  // 部隊の兵種Lvから施設の兵種Lvへは、武将の特性が要るので画面側で直す（settleTroop）
   t.troopLv = num(t.troopLv, 0, 11, null);
-  t.barracks = num(t.barracks, 0, 10, null);
+  t.barracks = num(t.barracks, 0, FACILITY_MAX, null);
   return t;
 }
 
@@ -418,6 +428,7 @@ export function createSimulator(deps) {
     skillMap: null,
     standardTemplates: [], // 標準テンプレ（ri-templates-standard.json）
     envTemplates: [], // 環境テンプレ（ri-templates.json。Tier測定の相手）
+    envTemplates3: [], // 3凸環境テンプレ（ri-templates-bt3.json。3凸同士の Tier測定の相手）
     rename: (s) => String(s ?? ""),
     templates: [],
     lands: [],
@@ -434,6 +445,7 @@ export function createSimulator(deps) {
     landEditorOpen: null,
     tier: null,
     tierSubmit: true,
+    tierBt: 5,
     busy: false,
     progress: "",
     // showUnowned：候補の一覧に未所持の戦法も出す（初期値は所持戦法だけ）
@@ -464,6 +476,11 @@ export function createSimulator(deps) {
     if (saved?.B) sim.teams.B = cloneTeam(saved.B);
   } catch {
     // 保存がなくても動く
+  }
+  try {
+    if (window.localStorage.getItem(TIER_BT_KEY) === "3") sim.tierBt = 3;
+  } catch {
+    // 保存がなければ5凸同士
   }
   try {
     sim.landAlly = cleanLandAlly(JSON.parse(window.localStorage.getItem(LAND_ALLY_KEY) || "null"));
@@ -534,11 +551,13 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.39`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.42`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
-    const [heroes, envTemplates, standardTemplates] = await Promise.all([loadRiHeroes(), get("ri-templates.json"), get("ri-templates-standard.json")]);
+    const [heroes, envTemplates, standardTemplates, envTemplates3] = await Promise.all([
+      loadRiHeroes(), get("ri-templates.json"), get("ri-templates-standard.json"), get("ri-templates-bt3.json"),
+    ]);
     sim.heroes = heroes;
     sim.heroMap = RI.fo(heroes);
     sim.skillMap = RI.fo(sim.skills);
@@ -554,6 +573,7 @@ export function createSimulator(deps) {
     };
     sim.envTemplates = labelled(envTemplates);
     sim.standardTemplates = labelled(standardTemplates);
+    sim.envTemplates3 = labelled(envTemplates3);
     sim.rename = makeRenamer([...heroes, ...sim.skills]);
     sim.ready = true;
   }
@@ -677,10 +697,7 @@ export function createSimulator(deps) {
   //   凸ボーナス（全能力+凸数×2。土地模擬はなし）→ 兵種Lv（全能力+Lv×2%）→ 勢力・家門属性バフ（3人そろったとき）→ 兵学
   // mode：mock＝模擬対戦、land＝土地模擬の自軍、tier＝Tier測定・テンプレや守備軍の保存（兵種Lvは特性＋5、属性バフはLv10・Lv3）
   function battleTerms(team, mode) {
-    const lite = { troopType: team.troopType };
-    team.members.forEach((m, i) => {
-      lite[ROLES[i]] = { hero: heroOf(m.hero), breakthrough: Math.max(0, Math.min(5, Number(m.bt) || 0)) };
-    });
+    const lite = troopLite(team);
     const troopLevel = mode === "tier" ? RI.ql(lite, [], RI.IG().barracksLevel) : troopInfo(team, lite).level;
     const buffs = teamBuffs(team, mode);
     const match = linkMatch(lite);
@@ -808,17 +825,37 @@ export function createSimulator(deps) {
     return lineup;
   }
 
-  // 兵種Lv：3人の特性（兵種大将など）の分が下限。上限は10、兵種大将の特性（上限+1）があれば11（計算部分の Gl）
+  // 兵種Lvの計算に要る分だけの編成（武将・凸・兵種）
+  function troopLite(team) {
+    const lite = { troopType: team.troopType };
+    team.members.forEach((m, i) => {
+      lite[ROLES[i]] = { hero: heroOf(m.hero), breakthrough: Math.max(0, Math.min(5, Number(m.bt) || 0)) };
+    });
+    return lite;
+  }
+
+  // 兵種Lv＝武将の兵種Lv（traits：3人の特性。兵種大将など）＋施設の兵種Lv（facility：0〜5）。
+  // 上限は10、兵種大将の特性（上限+1）があれば11（計算部分の Gl・ql）。計算部分へは施設の兵種Lvを兵舎Lvとして渡す。
+  // 以前の保存などの部隊の兵種Lv（troopLv）があれば、武将の兵種Lvを引いた分を施設の兵種Lvにする
   function troopInfo(team, lineup) {
     const g = lineup.troopType ? RI.Gl(lineup)[lineup.troopType] : null;
     const traits = g ? g.level : 0;
     const cap = g ? Math.min(11, g.cap) : 10;
-    const want = team.troopLv ?? Math.min(traits + (team.barracks ?? 5), cap);
-    const level = Math.max(traits, Math.min(want, cap));
-    return { traits, cap, want, level, barracks: Math.max(0, level - traits) };
+    const facility = Math.max(0, Math.min(FACILITY_MAX, team.troopLv != null ? team.troopLv - traits : team.barracks ?? FACILITY_MAX));
+    const level = Math.min(traits + facility, cap);
+    return { traits, cap, facility, level, barracks: facility };
   }
 
-  // Tier測定の兵種Lv（3人の特性＋5。上限10、兵種大将の特性があれば11）の内訳。
+  // 部隊の兵種Lv（以前の保存・マイ編成・敵部隊の観測）を施設の兵種Lvに直す。武将を変える前に呼ぶ（武将の兵種Lvが変わるため）
+  function settleTroop(team) {
+    if (team.troopLv != null || team.barracks == null) {
+      team.barracks = troopInfo(team, troopLite(team)).facility;
+      team.troopLv = null;
+    }
+    return team;
+  }
+
+  // Tier測定の兵種Lv（武将の兵種Lv＋施設の兵種Lv5。上限10、兵種大将の特性があれば11）の内訳。
   // 兵種大将の特性を持つ武将がいるのに上限が上がっていないとき（兵種が違う・凸が足りない）は、変えたときの兵種Lvも出す
   function tierTroopNote(team, lineup) {
     const type = lineup.troopType;
@@ -826,7 +863,7 @@ export function createSimulator(deps) {
     if (!g) return "";
     const plus = RI.IG().barracksLevel;
     const level = RI.ql(lineup, [], plus);
-    const lines = [`この編成の兵種Lvは${level}です（特性の分Lv${g.level}＋${plus}${g.level + plus > g.cap ? `、上限${g.cap}` : ""}）。`];
+    const lines = [`この編成の兵種Lvは${level}です（武将の兵種Lv${g.level}＋施設の兵種Lv${plus}${g.level + plus > g.cap ? `、上限${g.cap}` : ""}）。`];
     ROLES.forEach((role, i) => {
       const slot = lineup[role];
       (slot?.hero?.traits ?? []).forEach((trait, k) => {
@@ -844,7 +881,7 @@ export function createSimulator(deps) {
         });
       });
     });
-    if (g.cap > 10 && level < g.cap) lines.push(`上限はLv${g.cap}ですが、Lv${g.cap}には特性の分がLv${g.cap - plus}以上必要です。`);
+    if (g.cap > 10 && level < g.cap) lines.push(`上限はLv${g.cap}ですが、Lv${g.cap}には武将の兵種Lvが${g.cap - plus}以上必要です。`);
     return [...new Set(lines)].join("");
   }
 
@@ -929,10 +966,11 @@ export function createSimulator(deps) {
   }
 
   // 組み込みテンプレ（commander_id・skill1_id は計算部分の sim_id）→ 計算部分の編成（Tier測定の Xe と同じ手順）
-  function builtinToLineup(t) {
+  // forceBt：全員をその凸にする（3凸標準テンプレ・Tier測定。能力もその凸で振る）
+  function builtinToLineup(t, forceBt = null) {
     const members = t.members ?? [];
     const heroes = members.map((m) => heroOf(m.commander_id));
-    const bt = (m) => (Number.isFinite(Number(m.breakthrough)) ? Math.max(0, Math.min(5, Number(m.breakthrough))) : 5);
+    const bt = (m) => forceBt ?? (Number.isFinite(Number(m.breakthrough)) ? Math.max(0, Math.min(5, Number(m.breakthrough))) : 5);
     const stats = RI.co(members.map((m, i) => ({ hero: heroes[i], focus: m.stat_focus, breakthrough: bt(m) })), t.comment, 5);
     const lineup = { name: t.name, troopType: RI.za(t.troop_types?.[0] ?? "") };
     ROLES.forEach((role, i) => {
@@ -969,13 +1007,17 @@ export function createSimulator(deps) {
     }
   }
 
-  // Tier測定の相手：環境テンプレ（組み込み。tier0・tier05）＋追加テンプレ。標準テンプレは相手にしない
+  // Tier測定の相手：環境テンプレ（組み込み。tier0・tier05）＋追加テンプレ。標準テンプレは相手にしない。
+  // 3凸同士では3凸環境テンプレだけ（追加テンプレは5凸のテンプレなので相手にしない）
   function tierTemplates() {
     const list = [];
-    for (const t of sim.envTemplates) {
+    const three = sim.tierBt === 3;
+    const pool = three ? sim.envTemplates3 : sim.envTemplates;
+    for (const t of pool) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
-      list.push({ id: `env:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: "環境", foci: (t.members ?? []).map((m) => m.stat_focus ?? ""), league: t.league, lineup: () => builtinToLineup(t) });
+      list.push({ id: `${three ? "env3" : "env"}:${t.id}`, name: t.label ?? t.name, tier: t.tier, source: three ? "3凸環境" : "環境", pool, foci: (t.members ?? []).map((m) => m.stat_focus ?? ""), league: t.league, lineup: () => builtinToLineup(t) });
     }
+    if (three) return list;
     for (const t of sim.templates) {
       if (!TIER_TEMPLATE_TIERS.has(t.tier ?? "")) continue;
       list.push({
@@ -1184,8 +1226,8 @@ export function createSimulator(deps) {
     if (active) document.querySelector(`[data-sim-land="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
   }
 
-  // 計算部分の Ft：テンプレごとの結果を、戦闘回数で重みを付けてまとめ直す
-  function mergeResults(list) {
+  // 計算部分の Ft：テンプレごとの結果を、戦闘回数で重みを付けてまとめ直す。zs：Tier の境目（3凸同士の Tier測定は ZS3）
+  function mergeResults(list, zs = RI.ZS) {
     if (!list.length) return null;
     const runs = list.reduce((s, r) => s + r.runs, 0);
     const avg = (f) => list.reduce((s, r) => s + f(r) * r.runs, 0) / Math.max(1, runs);
@@ -1238,30 +1280,9 @@ export function createSimulator(deps) {
       exchangeRatio: exchange,
       metrics,
       scoreValue,
-      scoreTier: RI.ZS(scoreValue),
+      scoreTier: zs(scoreValue),
       skillStats,
-      debugStats: mergeDebug(list),
     };
-  }
-
-  // 管理者だけの調査用の記録（計算部分の eC の debugStats）を、塊ごとに足し合わせる。数は足し、名前などは最初のものを使う
-  function mergeDebug(list) {
-    const parts = list.map((r) => r.debugStats).filter(Boolean);
-    if (!parts.length) return null;
-    const add = (into, from) => {
-      for (const [k, v] of Object.entries(from ?? {})) {
-        if (typeof v === "number") into[k] = (into[k] ?? 0) + v;
-        else if (v && typeof v === "object") add((into[k] ??= {}), v);
-        else if (into[k] === undefined || into[k] === "") into[k] = v;
-      }
-      return into;
-    };
-    const out = { rows: {}, heroes: {} };
-    for (const part of parts) {
-      for (const [k, v] of Object.entries(part.rows ?? {})) out.rows[k] = add(out.rows[k] ?? {}, v);
-      for (const [k, v] of Object.entries(part.heroes ?? {})) out.heroes[k] = add(out.heroes[k] ?? {}, v);
-    }
-    return out;
   }
 
   // total 戦を100戦ずつの塊にして計算係へ配り、終わったらまとめる。塊ごとの乱数の種は「種-何戦目から」。
@@ -1450,14 +1471,17 @@ export function createSimulator(deps) {
     return `<div class="card sim-team">
       <div class="card-header"><div><h2>${escapeHtml(title)}</h2><small>${escapeHtml(team.members.map((m) => m.hero || "未設定").join("・"))}</small></div></div>
       ${sources}
-      <div class="sim-row4">
+      <div class="${tier ? "sim-row4" : "sim-row3 sim-troop-row"}">
         <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOPS.map((t) => `<option value="${t}" ${team.troopType === t ? "selected" : ""}>${troopLabel(t)}</option>`).join("")}</select></label>
-        ${tier ? "" : `<label class="field"><span class="field-label">兵種Lv</span><select data-sim-field="${side}.team.troopLv">${Array.from({ length: troop.cap + 1 }, (_, n) => n).map((n) => `<option value="${n}" ${Math.min(troop.want, troop.cap) === n ? "selected" : ""}>${n ? `Lv${n}` : "なし"}</option>`).join("")}</select></label>
+        ${tier ? "" : `<label class="field"><span class="field-label">武将の兵種Lv</span><input class="sim-fixed-value" value="Lv${troop.traits}" readonly tabindex="-1" aria-readonly="true" data-sim-troop-traits /></label>
+        <label class="field"><span class="field-label">施設の兵種Lv</span><select data-sim-field="${side}.team.barracks">${Array.from({ length: FACILITY_MAX + 1 }, (_, n) => n).map((n) => `<option value="${n}" ${troop.facility === n ? "selected" : ""}>Lv${n}</option>`).join("")}</select></label>`}
+      </div>
+      ${tier ? "" : `<div class="sim-row2 sim-buff-row">
         <label class="field"><span class="field-label">勢力属性バフLv</span><select data-sim-field="${buffField}.factionLv">${FACTION_BUFF.map((v, n) => `<option value="${n}" ${buffs.factionLv === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v)}` : "なし"}</option>`).join("")}</select></label>
         <label class="field"><span class="field-label">家門属性バフLv</span><select data-sim-field="${buffField}.clan">${CLAN_BUFF.map((v, n) => `<option value="${n}" ${buffs.clan === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v, 0)}` : "なし"}</option>`).join("")}</select></label>`}
       </div>
-      ${tier ? `<p class="muted sim-troop-note">Tier測定では、両軍とも兵種Lvを「3人の特性＋5」（上限10、兵種大将の特性があれば11）、勢力属性バフをLv10（${pctText(FACTION_BUFF[10])}）、家門属性バフをLv3（${pctText(CLAN_BUFF[3], 0)}）にして測ります。${hasHero ? escapeHtml(tierTroopNote(team, lineup)) : ""}</p>` : ""}
-      ${hasHero && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}${troop.want < troop.traits ? `・3人の特性だけでLv${troop.traits}になります` : ""}${troop.want > troop.cap ? `・Lv${troop.want}には兵種大将の特性（兵種と凸の条件）が必要なので、Lv${troop.cap}で計算します` : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[buffs.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[buffs.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}${mode === "land" ? "<br /><small>土地模擬の勢力・家門属性バフは、模擬対戦とは別に設定します（初めはなし）。自軍の戦法は、すべて戦法Lv10で計算します。</small>" : ""}</p>` : ""}
+      ${tier ? `<p class="muted sim-troop-note">Tier測定では、両軍とも兵種Lvを「武将の兵種Lv＋施設の兵種Lv5」（上限10、兵種大将の特性があれば11）、勢力属性バフをLv10（${pctText(FACTION_BUFF[10])}）、家門属性バフをLv3（${pctText(CLAN_BUFF[3], 0)}）にして測ります。${hasHero ? escapeHtml(tierTroopNote(team, lineup)) : ""}</p>` : ""}
+      ${hasHero && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（武将${troop.traits}＋施設${troop.facility}${troop.traits + troop.facility > troop.cap ? `、上限${troop.cap}` : ""}。戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[buffs.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[buffs.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}${mode === "land" ? "<br /><small>土地模擬の勢力・家門属性バフは、模擬対戦とは別に設定します（初めはなし）。自軍の戦法は、すべて戦法Lv10で計算します。</small>" : ""}</p>` : ""}
       ${orderLine}
       ${notes}
       <div class="sim-slots">${team.members.map(slot).join("")}</div>
@@ -1480,12 +1504,15 @@ export function createSimulator(deps) {
       </select></label>`;
   }
 
-  // 模擬対戦・Tier測定の読み込む元：標準テンプレ・環境テンプレ・マイ編成を別々のプルダウンで出す（2.10.34 から）
+  // 模擬対戦・Tier測定の読み込む元：標準テンプレ・環境テンプレ・マイ編成を別々のプルダウンで出す（2.10.34 から）。
+  // テンプレは5凸と3凸を分ける（2.10.41 から）
   function sourceSelectsHtml(side) {
     const formationEmpty = sim.formationError || "マイ編成に編成がありません";
     return `<div class="sim-sources">
-      ${sourceSelectHtml(side, standardOptions(), "標準テンプレ", "標準テンプレがありません")}
-      ${sourceSelectHtml(side, envOptions(), "環境テンプレ", "環境テンプレがありません")}
+      ${sourceSelectHtml(side, standardOptions(5), "5凸標準テンプレ", "標準テンプレがありません")}
+      ${sourceSelectHtml(side, standardOptions(3), "3凸標準テンプレ", "標準テンプレがありません")}
+      ${sourceSelectHtml(side, envOptions(5), "5凸環境テンプレ", "環境テンプレがありません")}
+      ${sourceSelectHtml(side, envOptions(3), "3凸環境テンプレ", "3凸環境テンプレがありません")}
       ${sourceSelectHtml(side, myFormationOptions({ grouped: true }), "マイ編成", formationEmpty)}
     </div>`;
   }
@@ -1510,13 +1537,14 @@ export function createSimulator(deps) {
     return [...list.filter((x) => !x.free), ...list.filter((x) => x.free)].map(({ f, free }) => ({ value: `my:${f.id}`, label: nameOf(f), group: free ? "自由編成" : "共存編成" }));
   }
 
-  // 標準テンプレ（元の計算に入っていた105編成）
-  function standardOptions() {
-    return sim.standardTemplates.map((t) => ({ value: `std:${t.id}`, label: t.label ?? t.name }));
+  // 標準テンプレ（元の計算に入っていた105編成）。3凸は全員を3凸にして読み込む（std3:）
+  function standardOptions(bt = 5) {
+    return sim.standardTemplates.map((t) => ({ value: `${bt === 3 ? "std3" : "std"}:${t.id}`, label: t.label ?? t.name }));
   }
 
-  // 環境テンプレ。管理者が登録した追加テンプレがあれば、まとまりを分けて後ろに出す
-  function envOptions() {
+  // 環境テンプレ。5凸は、管理者が登録した追加テンプレがあれば、まとまりを分けて後ろに出す。3凸は3凸環境テンプレ（env3:）
+  function envOptions(bt = 5) {
+    if (bt === 3) return sim.envTemplates3.map((t) => ({ value: `env3:${t.id}`, label: t.label ?? t.name }));
     const env = sim.envTemplates.map((t) => ({ value: `env:${t.id}`, label: t.label ?? t.name }));
     if (!sim.templates.length) return env;
     return [
@@ -1525,12 +1553,13 @@ export function createSimulator(deps) {
     ];
   }
 
-  // land：土地模擬で読み込むとき。編成に兵種Lvがなければ「なし」（模擬対戦ではLv10）
+  // land：土地模擬で読み込むとき。編成に兵種Lvがなければ施設の兵種Lvは0（模擬対戦では5）。
+  // 編成の兵種Lvは部隊の兵種Lv（ゲームの表示）なので、読み込んだあとで施設の兵種Lvに直す（loadSource の settleTroop）
   function formationToTeam(f, { land = false } = {}) {
     const team = blankTeam(f.name || "");
     team.troopType = TROOP_FROM_APP[f.troopType] || "騎兵";
     if (Number(f.troopLevel) >= 1) team.troopLv = Number(f.troopLevel);
-    else if (land) team.troopLv = 0;
+    else if (land) team.barracks = 0;
     [1, 2, 3].forEach((slot, i) => {
       const m = (f.members ?? []).find((x) => Number(x.slot) === slot) ?? {};
       // 凸は所持武将の凸数（マイ編成の dupeCount）
@@ -1563,6 +1592,37 @@ export function createSimulator(deps) {
     });
   }
 
+  // Tier測定：切り替えたとき・読み込んだときは、測る編成の全員を選んでいる凸（5凸か3凸）にする（相手と同じ条件。あとから変えられる）
+  function applyTierBt() {
+    sim.teams.A.members.forEach((m) => {
+      const hero = heroOf(m.hero);
+      if (hero && m.stats && Number(m.bt) !== sim.tierBt) rebtKept(m, hero, sim.tierBt);
+      m.bt = sim.tierBt;
+    });
+  }
+
+  // 「読み込んだ値のまま」の能力値の凸を変える：振ったポイントを、凸で増減する振れるポイントと同じ割合で増減する
+  // （割り切れない分は端数の大きい能力へ。計算部分の Hs がLvで振れるポイントが減ったときにするのと同じ配り方）
+  function rebtKept(m, hero, bt) {
+    const lv = Math.max(1, Math.min(50, Number(m.statsLv) || Number(m.level) || 50));
+    const base = RI.Qa(hero, lv);
+    const keys = Object.keys(base).filter((k) => k in m.stats);
+    const before = RI.Ka(hero, Math.max(0, Math.min(5, Number(m.bt) || 0)), lv);
+    const after = RI.Ka(hero, bt, lv);
+    const points = keys.map((k) => Math.max(0, Math.round(Number(m.stats[k]) - base[k])));
+    const used = points.reduce((s, p) => s + p, 0);
+    if (!used || !before || before === after) return;
+    const total = Math.min(after, Math.round((used * after) / before));
+    const exact = points.map((p) => (p * total) / used);
+    const next = exact.map(Math.floor);
+    const order = exact.map((v, i) => ({ i, f: v - Math.floor(v) })).sort((a, b) => b.f - a.f || a.i - b.i);
+    for (let k = 0; k < total - next.reduce((s, p) => s + p, 0); k += 1) next[order[k].i] += 1;
+    keys.forEach((k, i) => {
+      m.stats[k] = Number((base[k] + next[i]).toFixed(2));
+    });
+    m.statsLv = lv;
+  }
+
   function loadSource(side, value) {
     if (!value) return;
     const kind = value.slice(0, value.indexOf(":"));
@@ -1574,14 +1634,20 @@ export function createSimulator(deps) {
     } else if (kind === "db") {
       const t = sim.templates.find((x) => String(x.id) === id);
       if (t) team = fromBlob(t.team, { name: t.name });
-    } else if (kind === "env" || kind === "std") {
-      const t = (kind === "env" ? sim.envTemplates : sim.standardTemplates).find((x) => String(x.id) === id);
-      if (t) team = fromLineup(builtinToLineup(t));
+    } else if (["env", "std", "env3", "std3"].includes(kind)) {
+      const list = kind === "env" ? sim.envTemplates : kind === "env3" ? sim.envTemplates3 : sim.standardTemplates;
+      const t = list.find((x) => String(x.id) === id);
+      // Tier測定のタブでは、選んでいる凸で能力を振る
+      const bt = side === "A" && sim.tab === "tier" ? sim.tierBt : kind === "std3" ? 3 : null;
+      if (t) team = fromLineup(builtinToLineup(t, bt));
     }
     if (!team) return;
-    sim.teams[side] = team;
+    sim.teams[side] = settleTroop(team);
     if (side === "A" && sim.tab === "land") applyLandAllyDefaults();
-    if (side === "A" && sim.tab === "tier") applyTierLevel();
+    if (side === "A" && sim.tab === "tier") {
+      applyTierLevel();
+      applyTierBt();
+    }
     sim.result = null;
     sim.many = null;
     // 模擬対戦の最適化の結果は、その時の敵軍に対するもの
@@ -1631,119 +1697,7 @@ export function createSimulator(deps) {
       ${top.length ? `<details><summary>戦法ごとの平均（1戦あたり）</summary><div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>戦法</th><th>発動</th><th>ダメージ</th><th>回復</th></tr></thead><tbody>${top
         .map((s) => `<tr class="${s.side === "ally" ? "sim-a" : "sim-b"}"><td>${s.side === "ally" ? labels[0] : labels[1]}</td><td>${escapeHtml(sim.rename(s.actorName))}</td><td>${escapeHtml(sim.rename(s.skillName))}</td><td>${s.avgActivations.toFixed(1)}</td><td>${Math.round(s.avgDamage).toLocaleString()}</td><td>${Math.round(s.avgHealing).toLocaleString()}</td></tr>`)
         .join("")}</tbody></table></div></details>` : ""}
-      ${debugStatsHtml(many, labels)}
     </div>`;
-  }
-
-  // ------------------------------------------------------------ 調査用（管理者だけ）
-  // 500戦の結果の下に、戦法・特性ごとと武将ごとの記録を1戦あたりで出す（計算部分の debugStats）
-  const ROLE_ORDER = { main: 0, vice1: 1, vice2: 2 };
-  const perRun = (v, runs) => (v ?? 0) / Math.max(1, runs);
-  const dnum = (v) => (v >= 100 ? Math.round(v).toLocaleString() : v >= 10 ? v.toFixed(1) : v.toFixed(2));
-  // { 麻痺: 12, 威圧: 3 } → 「麻痺 0.24・威圧 0.06」（1戦あたり）
-  const countText = (obj, runs) =>
-    Object.entries(obj ?? {})
-      .filter(([, v]) => v > 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([k, v]) => `${k} ${dnum(perRun(v, runs))}`)
-      .join("・");
-  // 防がれた理由 { "麻痺:すでに": 3, "麻痺:耐性": 1 } → 「麻痺 0.08（すでに 0.06・耐性 0.02）」
-  const blockedText = (obj, runs) => {
-    const by = new Map();
-    for (const [key, v] of Object.entries(obj ?? {})) {
-      const [status, why] = key.split(":");
-      const e = by.get(status) ?? { total: 0, why: {} };
-      e.total += v;
-      e.why[why] = (e.why[why] ?? 0) + v;
-      by.set(status, e);
-    }
-    return [...by.entries()]
-      .sort((a, b) => b[1].total - a[1].total)
-      .map(([status, e]) => `${status} ${dnum(perRun(e.total, runs))}（${countText(e.why, runs)}）`)
-      .join("・");
-  };
-
-  function debugStatsHtml(many, labels) {
-    const dbg = many?.debugStats;
-    if (!dbg || !isAdmin()) return "";
-    const runs = many.runs;
-    const sideLabel = (side) => (side === "ally" ? labels[0] : labels[1]);
-    const rows = new Map();
-    const keyOf = (side, actor, source) => `${side}|${actor}|${source}`;
-    for (const r of Object.values(dbg.rows ?? {})) rows.set(keyOf(r.side, r.actor, r.source), { ...r });
-    for (const s of many.skillStats ?? []) {
-      const k = keyOf(s.side, s.actorName, s.skillName);
-      const r = rows.get(k) ?? { side: s.side, role: s.role, actor: s.actorName, source: s.skillName };
-      r.role ||= s.role;
-      r.stat = s;
-      rows.set(k, r);
-    }
-    const sorted = [...rows.values()].sort(
-      (a, b) =>
-        (a.side === b.side ? 0 : a.side === "ally" ? -1 : 1) ||
-        (ROLE_ORDER[a.role] ?? 3) - (ROLE_ORDER[b.role] ?? 3) ||
-        a.actor.localeCompare(b.actor) ||
-        (b.calcDamage ?? 0) + (b.stat?.avgHealing ?? 0) * runs - ((a.calcDamage ?? 0) + (a.stat?.avgHealing ?? 0) * runs),
-    );
-    const rate = (r) => {
-      if (!r.rolls) return "—";
-      const real = 1 - r.fails / r.rolls;
-      return `${pct(real)}（設定 ${pct(r.probSum / r.rolls)}・判定 ${dnum(perRun(r.rolls, runs))}）`;
-    };
-    const dmgCell = (r) => {
-      if (!r.hits) return "—";
-      const dmg = perRun(r.calcDamage, runs);
-      const hits = perRun(r.hits, runs);
-      return `${Math.round(dmg).toLocaleString()}<br><small>${dnum(hits)}回・1回 ${Math.round(dmg / hits).toLocaleString()}${r.crits ? `・会心 ${pct(r.crits / r.hits)}` : ""}</small>`;
-    };
-    const statusCell = (r) =>
-      [
-        countText(r.applied, runs) ? `付与 ${countText(r.applied, runs)}` : "",
-        blockedText(r.blocked, runs) ? `防がれた ${blockedText(r.blocked, runs)}` : "",
-        countText(r.lost, runs) ? `動けなくした ${countText(r.lost, runs)}` : "",
-      ]
-        .filter(Boolean)
-        .join("<br>") || "—";
-    const heroes = Object.values(dbg.heroes ?? {}).sort(
-      (a, b) => (a.side === b.side ? 0 : a.side === "ally" ? -1 : 1) || (ROLE_ORDER[a.role] ?? 3) - (ROLE_ORDER[b.role] ?? 3),
-    );
-    return `<details class="sim-debug"><summary>調査用（管理者だけ）</summary>
-      <p class="muted" style="margin:6px 0">数字は1戦あたり。発動と回復は戦法の持ち主の行（「戦法ごとの平均」と同じ）。発動率は、発動の判定をしたときの実際の割合（設定は判定に使った発動率の平均）。ダメージは実際に攻撃した武将の行で、兵力の残りで頭打ちになる前の計算の値（竜騎兵などで味方が攻撃した分は、その味方の行）。「回」はダメージを与えた回数。状態異常の「防がれた」は、すでに同じ状態・耐性・洞察・兵学・特性（上下一心など）で付かなかった回数。「動けなくした」は、その戦法の麻痺・威圧で相手が行動できなかった回数。</p>
-      <div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>戦法・特性</th><th>発動</th><th>発動率</th><th>ダメージ</th><th>回復</th><th>状態異常</th><th>無効化された</th></tr></thead><tbody>${sorted
-        .map(
-          (r) => `<tr class="${r.side === "ally" ? "sim-a" : "sim-b"}"><td>${escapeHtml(sideLabel(r.side))}</td><td>${escapeHtml(sim.rename(r.actor))}</td><td>${escapeHtml(sim.rename(r.source))}</td><td>${r.stat?.avgActivations ? dnum(r.stat.avgActivations) : "—"}</td><td>${rate(r)}</td><td>${dmgCell(r)}</td><td>${r.stat?.avgHealing ? Math.round(r.stat.avgHealing).toLocaleString() : "—"}</td><td>${statusCell(r)}</td><td>${escapeHtml(countText(r.nullified, runs)) || "—"}</td></tr>`,
-        )
-        .join("")}</tbody></table></div>
-      <div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>行動</th><th>動けなかった</th><th>攻撃を受けた</th><th>無効化した</th></tr></thead><tbody>${heroes
-        .map(
-          (h) => `<tr class="${h.side === "ally" ? "sim-a" : "sim-b"}"><td>${escapeHtml(sideLabel(h.side))}</td><td>${escapeHtml(sim.rename(h.actor))}</td><td>${dnum(perRun(h.actions, runs))}</td><td>${escapeHtml(countText(h.lost, runs)) || "—"}</td><td>${dnum(perRun(h.hitsTaken, runs))}</td><td>${escapeHtml(countText(h.nullified, runs)) || "—"}</td></tr>`,
-        )
-        .join("")}</tbody></table></div>
-    </details>`;
-  }
-
-  // 1戦の記録のダメージの行に付いた計算の内訳（計算部分の Dx が付けた calc）を1行にする
-  const KIND_STATS = { physical: ["武勇", "統率"], strategy: ["知略", "知略"] };
-  function calcHtml(c) {
-    if (!c || !isAdmin()) return "";
-    const [atkName, defName] = KIND_STATS[c.kind] ?? ["攻撃", "防御"];
-    const x = (v) => `×${Number(v).toFixed(3)}`;
-    const mods = (c.mods ?? []).filter((v) => v).map((v) => `${v > 0 ? "+" : ""}${Number(v).toFixed(1)}%`);
-    const parts = [
-      `${c.src}（${c.kind === "strategy" ? "計略" : "兵刃"}${c.skillType ? `・${c.skillType}` : ""}）`,
-      `ダメージ率 ${Number(c.rate).toFixed(1)}%`,
-      `${atkName} ${Number(c.atk).toFixed(1)} − ${defName} ${Number(c.def).toFixed(1)}${c.pen ? `（貫通 ${pct(c.pen)}）` : ""}`,
-      `兵力 ${intText(c.hp)}`,
-      `基礎 ${Number(c.base).toFixed(1)}`,
-      `乱数 ${x(c.rand)}`,
-      `増減 ${mods.length ? mods.join(" ") : "なし"}（${x(c.modMul)}）`,
-      c.crit !== 1 || c.critBonus !== 1 ? `会心・奇策 ${x(c.crit * c.critBonus)}` : "",
-      c.affinity !== 1 ? `兵種相性 ${x(c.affinity)}` : "",
-      c.bt !== 1 ? `凸の差 ${x(c.bt)}` : "",
-      c.extra !== 1 ? `その他 ${x(c.extra)}` : "",
-    ].filter(Boolean);
-    const floor = c.floor > c.raw ? "（最低値）" : "";
-    return `<br><small class="muted rep-calc">計算：${escapeHtml(parts.join("・"))} → ${intText(c.amount)}${floor}</small>`;
   }
 
   // ------------------------------------------------------------ 1戦の結果
@@ -1965,7 +1919,7 @@ export function createSimulator(deps) {
               const sub = [other ? `<span class="tk-${l.side}">${escapeHtml(e.actor)}</span>${gone ? "（撤退済み）" : ""}` : "", e.kind ? escapeHtml(e.kind) : ""].filter(Boolean).join("・");
               const cls = [l.valueType === "damage" ? "is-damage" : l.valueType === "healing" ? "is-healing" : "", other && l.side !== b.side ? `from-${l.side}` : ""].filter(Boolean).join(" ");
               const retreat = l.valueType === "damage" && l.afterHp === 0 ? ` <b class="tk-dmg">撤退</b>` : "";
-              return `<li${cls ? ` class="${cls}"` : ""}><span class="rep-eff">${sub ? `<small>${sub}</small>` : ""}${escapeHtml(e.eff || "—")}</span><span class="rep-msg">${tokens(e.msg, l)}${retreat}${calcHtml(l.calc)}</span></li>`;
+              return `<li${cls ? ` class="${cls}"` : ""}><span class="rep-eff">${sub ? `<small>${sub}</small>` : ""}${escapeHtml(e.eff || "—")}</span><span class="rep-msg">${tokens(e.msg, l)}${retreat}</span></li>`;
             })
             .join("")}</ol></section>`;
         })
@@ -2108,17 +2062,25 @@ export function createSimulator(deps) {
   function tierHtml() {
     const templates = tierTemplates();
     const tier = sim.tier;
+    const three = sim.tierBt === 3;
+    const size = leagueSize();
+    const btSwitch = `<div class="segmented sim-tier-bt" role="group" aria-label="凸">${TIER_BTS.map((bt) =>
+      `<button type="button" class="${sim.tierBt === bt ? "active" : ""}" aria-pressed="${sim.tierBt === bt}" data-action="sim-tier-bt" data-bt="${bt}" ${sim.busy ? "disabled" : ""}>${bt}凸同士</button>`).join("")}</div>`;
+    const about = three
+      ? `相手は3凸環境テンプレです。3凸環境テンプレの Tier は、テンプレ記事の${size}編成の武将を全員3凸にして、総当たりで戦わせた順位で決めています（上位5%が Tier0、20%までが Tier0.5）。測る編成も全員3凸にします。`
+      : `相手は環境テンプレです。環境テンプレの Tier は、テンプレ記事の${size}編成を総当たりで戦わせた順位で決めています（上位5%が Tier0、20%までが Tier0.5）。測る編成も全員5凸にします。`;
     return workspaceHtml(
       teamEditorHtml("A", "測定する編成", sourceSelectsHtml("A"), { mode: "tier" }),
       `<div class="card">
-        <div class="card-header"><div><h2>Tier測定</h2><small>Tier0・Tier0.5の完凸テンプレ${templates.length}編成と、それぞれ${TIER_RUNS}戦。勝敗・戦功（撃破した兵力）・連戦（残った兵力）で採点</small></div></div>
-        ${leagueSize() ? `<p class="muted" style="margin:0 0 8px">相手は環境テンプレです。環境テンプレの Tier は、テンプレ記事の${leagueSize()}編成を総当たりで戦わせた順位で決めています（上位5%が Tier0、20%までが Tier0.5）。</p>` : ""}
+        <div class="card-header"><div><h2>Tier測定</h2><small>Tier0・Tier0.5の${three ? "3凸" : "完凸"}テンプレ${templates.length}編成と、それぞれ${TIER_RUNS}戦。勝敗・戦功（撃破した兵力）・連戦（残った兵力）で採点</small></div></div>
+        ${btSwitch}
+        ${size ? `<p class="muted" style="margin:0 0 8px">${about}</p>` : ""}
         ${templates.length ? `<details class="sim-tier-templates"><summary>相手のテンプレ${templates.length}編成の中身（凸・振り先・戦法・兵学・苦手）</summary>${templates.map(tierTemplateHtml).join("")}</details>` : ""}
-        <label class="field sim-check"><input type="checkbox" data-sim-field="tierSubmit" ${sim.tierSubmit ? "checked" : ""} /> <span>T0・T0.5、または勝率70%以上なら「テンプレ候補」として管理者に送る</span></label>
+        ${three ? "" : `<label class="field sim-check"><input type="checkbox" data-sim-field="tierSubmit" ${sim.tierSubmit ? "checked" : ""} /> <span>T0・T0.5、または勝率70%以上なら「テンプレ候補」として管理者に送る</span></label>`}
         <button type="button" class="primary-button" style="width:100%" data-action="sim-tier-run" ${sim.busy || !templates.length ? "disabled" : ""}>${sim.busy ? escapeHtml(sim.progress || "測定中...") : "測定する"}</button>
       </div>
       ${tier ? `<div class="card sim-result">
-        <div class="card-header"><div><h2>結果 <span class="badge ${["T0", "T0.5"].includes(tier.scoreTier) ? "success" : tier.scoreTier === "T1" ? "info" : "warning"}">${escapeHtml(tier.scoreTier)}</span> ${tier.scoreValue}点</h2><small>${escapeHtml(tier.label)}・${tier.runs.toLocaleString()}戦</small></div></div>
+        <div class="card-header"><div><h2>結果 <span class="badge ${["T0", "T0.5"].includes(tier.scoreTier) ? "success" : tier.scoreTier === "T1" ? "info" : "warning"}">${escapeHtml(tier.scoreTier)}</span> ${tier.scoreValue}点</h2><small>${escapeHtml(tier.label)}・${tier.bt ?? 5}凸同士・${tier.runs.toLocaleString()}戦</small></div></div>
         ${tier.submitted ? `<div class="notice success">${escapeHtml(tier.submitted)}</div>` : ""}
         ${outcomeStatsHtml(tier)}
         ${tier.skipped?.length ? `<p class="muted" style="margin:0 0 8px">同じ武将・戦法のテンプレ（${escapeHtml(tier.skipped.join("、"))}）とは戦わせていません。</p>` : ""}
@@ -2130,12 +2092,13 @@ export function createSimulator(deps) {
     );
   }
 
-  // リーグ戦の編成数（環境テンプレの league.of）
-  const leagueSize = () => sim.envTemplates.find((t) => t.league)?.league.of ?? 0;
+  // リーグ戦の編成数（環境テンプレの league.of。3凸同士は3凸環境テンプレ）
+  const leagueSize = () => (sim.tierBt === 3 ? sim.envTemplates3 : sim.envTemplates).find((t) => t.league)?.league.of ?? 0;
 
-  // 環境テンプレの武将の並びとリーグ戦の順位（苦手の相手の名前。同じ3人で戦法違いの編成があるので順位を付ける）
-  function builtinHeroes(id) {
-    const t = sim.envTemplates.find((x) => x.id === id);
+  // 環境テンプレの武将の並びとリーグ戦の順位（苦手の相手の名前。同じ3人で戦法違いの編成があるので順位を付ける）。
+  // pool：その相手のリーグ戦の環境テンプレ（5凸か3凸）
+  function builtinHeroes(id, pool = sim.envTemplates) {
+    const t = pool.find((x) => x.id === id);
     if (!t) return id;
     const heroes = (t.members ?? []).map((m) => label(heroOf(m.commander_id)) || "?").join("・");
     return t.league ? `${heroes}（${t.league.rank}位）` : heroes;
@@ -2143,10 +2106,10 @@ export function createSimulator(deps) {
 
   const COUNTER_SHOW = 5; // 相手のテンプレの中身に出す苦手の数（負けの多い順。残りは「ほか○編成」）
 
-  function counterList(ids) {
+  function counterList(ids, pool) {
     if (!ids.length) return "なし";
     const more = ids.length > COUNTER_SHOW ? `、ほか${ids.length - COUNTER_SHOW}編成` : "";
-    return escapeHtml(ids.slice(0, COUNTER_SHOW).map(builtinHeroes).join("、") + more);
+    return escapeHtml(ids.slice(0, COUNTER_SHOW).map((id) => builtinHeroes(id, pool)).join("、") + more);
   }
 
   // Tier測定の相手1編成ぶん：武将・凸・振り先・戦法・兵学、リーグ戦の順位と苦手
@@ -2167,7 +2130,7 @@ export function createSimulator(deps) {
     const tier = TIER_LABEL[t.tier] ?? t.tier ?? "";
     const name = tier && !String(t.name).startsWith(tier) ? `${tier} ${t.name}` : t.name;
     const league = t.league
-      ? `<div class="muted">リーグ戦 ${t.league.rank}位（${t.league.of}編成中）・苦手（5割以上負ける相手）：${counterList(t.league.counters ?? [])}</div>`
+      ? `<div class="muted">${t.pool === sim.envTemplates3 ? "3凸の" : ""}リーグ戦 ${t.league.rank}位（${t.league.of}編成中）・苦手（5割以上負ける相手）：${counterList(t.league.counters ?? [], t.pool)}</div>`
       : "";
     return `<div class="sim-candidate"><div><strong>${escapeHtml(name)}</strong> <small class="muted">${escapeHtml(t.source)}・${escapeHtml(troopLabel(lineup.troopType))}</small></div>${members}${league}</div>`;
   }
@@ -2260,10 +2223,10 @@ export function createSimulator(deps) {
       parts.push(m);
       rows.push({ name: t.name, source: t.source, winRate: m.allyWinRate, lossRate: m.enemyWinRate, exchange: m.exchangeRatio });
     });
-    const total = mergeResults(parts);
+    const total = mergeResults(parts, sim.tierBt === 3 ? RI.ZS3 : RI.ZS);
     if (!total) throw new Error("測定できるテンプレがありません。");
-    sim.tier = { ...total, label: team.members.map((m) => m.hero).join("・"), rows: rows.sort((a, b) => b.lossRate - a.lossRate || a.winRate - b.winRate || a.exchange - b.exchange), skipped, submitted: "" };
-    if (sim.tierSubmit && (["T0", "T0.5"].includes(total.scoreTier) || total.allyWinRate >= 0.7)) {
+    sim.tier = { ...total, bt: sim.tierBt, label: team.members.map((m) => m.hero).join("・"), rows: rows.sort((a, b) => b.lossRate - a.lossRate || a.winRate - b.winRate || a.exchange - b.exchange), skipped, submitted: "" };
+    if (sim.tierBt === 5 && sim.tierSubmit && (["T0", "T0.5"].includes(total.scoreTier) || total.allyWinRate >= 0.7)) {
       try {
         await apiRequest("sim_candidate_submit", {
           team: toBlob(team),
@@ -2296,9 +2259,11 @@ export function createSimulator(deps) {
     const [side, index, key] = path.split(".");
     const team = sim.teams[side];
     if (!team) return false;
+    // 以前の保存の部隊の兵種Lvは、武将・兵種を変える前に施設の兵種Lvに直す
+    settleTroop(team);
     if (index === "team") {
       if (key === "troopType") team.troopType = target.value;
-      else if (["troopLv", "factionLv", "clan"].includes(key)) team[key] = Number(target.value) || 0;
+      else if (["barracks", "factionLv", "clan"].includes(key)) team[key] = Number(target.value) || 0;
       Object.assign(team, cloneTeam(team));
     } else {
       const m = team.members[Number(index)];
@@ -2420,7 +2385,7 @@ export function createSimulator(deps) {
     }
     if (target.dataset.simField) {
       handleField(target);
-      if (/\.(hero|skill0|skill1|level|bt|focus|speedOrder|troopType|troopLv|factionLv|clan)$/.test(target.dataset.simField)) {
+      if (/\.(hero|skill0|skill1|level|bt|focus|speedOrder|troopType|barracks|factionLv|clan)$/.test(target.dataset.simField)) {
         renderWhenReleased(target, () => {
           const y = window.scrollY;
           renderBody();
@@ -2796,10 +2761,10 @@ export function createSimulator(deps) {
         renderBody();
       } else if (action === "sim-run-one" || action === "sim-run-many") {
         const { a, b, options } = mockBattle(sim.teams.A, sim.teams.B);
-        if (action === "sim-run-one") sim.result = RI.qS(playable(a), playable(b), { ...options, seed: seed("mock"), collectLogs: true, debugDetail: isAdmin() });
+        if (action === "sim-run-one") sim.result = RI.qS(playable(a), playable(b), { ...options, seed: seed("mock"), collectLogs: true });
         else {
           await runWithProgress(async () => {
-            sim.many = await runMany(a, b, { ...options, seed: seed("mock"), debugStats: isAdmin() }, 500, (done, total) => {
+            sim.many = await runMany(a, b, { ...options, seed: seed("mock") }, 500, (done, total) => {
               sim.progress = `計算中 ${done}/${total}`;
               const el = document.querySelector('[data-action="sim-run-many"]');
               if (el) el.textContent = sim.progress;
@@ -2853,10 +2818,10 @@ export function createSimulator(deps) {
         const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
         if (!land) return true;
         const { a, b, options } = landBattle(sim.teams.A, land);
-        if (action === "sim-land-one") sim.landResult = RI.qS(playable(a), playable(b), { ...options, seed: seed("land"), collectLogs: true, debugDetail: isAdmin() });
+        if (action === "sim-land-one") sim.landResult = RI.qS(playable(a), playable(b), { ...options, seed: seed("land"), collectLogs: true });
         else {
           await runWithProgress(async () => {
-            sim.landMany = await runMany(a, b, { ...options, seed: seed("land"), debugStats: isAdmin() }, 500, (done, total) => {
+            sim.landMany = await runMany(a, b, { ...options, seed: seed("land") }, 500, (done, total) => {
               sim.progress = `計算中 ${done}/${total}`;
               const el = document.querySelector('[data-action="sim-land-many"]');
               if (el) el.textContent = sim.progress;
@@ -2865,6 +2830,19 @@ export function createSimulator(deps) {
         }
         renderBody();
         revealResult();
+      } else if (action === "sim-tier-bt") {
+        const bt = Number(button.dataset.bt) === 3 ? 3 : 5;
+        if (sim.busy || bt === sim.tierBt) return true;
+        sim.tierBt = bt;
+        try {
+          window.localStorage.setItem(TIER_BT_KEY, String(bt));
+        } catch {
+          // 残せなくても切り替えはできる
+        }
+        applyTierBt();
+        sim.tier = null;
+        persist();
+        renderBody();
       } else if (action === "sim-tier-run") {
         await runWithProgress(runTier);
         renderBody();
@@ -2999,7 +2977,7 @@ export function createSimulator(deps) {
         skills: [row.tactic_1 ?? "", row.tactic_2 ?? ""],
       };
     });
-    sim.teams.B = cloneTeam(team);
+    sim.teams.B = settleTroop(cloneTeam(team));
     sim.tab = "mock";
     sim.result = null;
     sim.many = null;
