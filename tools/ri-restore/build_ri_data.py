@@ -1457,21 +1457,18 @@ else:
 # league/league.html?bt=3 で、標準テンプレ（134編成）の武将を両軍とも全員3凸にして同じ総当たりをし、source/ri-league-bt3.json に保存する。
 # ここでは 5凸と同じ手順で順位・Tier・境目を出し、次を作る。
 # - ri-templates-bt3.json：3凸の環境テンプレ（Tier0・Tier0.5。全員3凸。Tier測定の3凸の相手と、模擬対戦の「3凸環境テンプレ」）
-# - ri-templates-rank-bt3.json：134編成すべてを3凸の順位の順に（全員3凸。共存編成の提案で、強い順に組むのに使う）
 # - 計算部分の ZS3：3凸の Tier の境目（Tier測定を3凸で測るとき）。結果がなければ ZS と同じ
 # ZS3 はリーグ戦の key を作った後に足すので、key は変わらない。
 league3_path = src / "ri-league-bt3.json"
 league3_report = None
 templates_bt3 = []
-rank_bt3 = []
 zs3 = "var ZS3=ZS;"
 if not league3_path.exists():
     print("3凸のリーグ戦の結果（source/ri-league-bt3.json）がないので、3凸の環境テンプレは空、3凸の Tier の境目は5凸と同じにします。")
 else:
     L3 = rank_league(load_league(league3_path, 3), all_by_id)
     zs3 = zs_function("ZS3", L3["thresholds"])
-    rank_bt3 = league_templates(L3, all_by_id, 3)
-    templates_bt3 = [t for t in rank_bt3 if t["tier"] in ("tier0", "tier05")]
+    templates_bt3 = [t for t in league_templates(L3, all_by_id, 3) if t["tier"] in ("tier0", "tier05")]
     league3_report = L3["report"]
     print_league(L3, all_by_id, "3凸")
 zs_line = re.search(r"^var ZS=.*$", core_text, flags=re.M)
@@ -1485,7 +1482,6 @@ core_text = core_text.replace(" ZS, QS,", " ZS, ZS3, QS,")
 (out / "ri-templates.json").write_text(json.dumps(ri_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 (out / "ri-templates-standard.json").write_text(json.dumps(std_templates, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 (out / "ri-templates-bt3.json").write_text(json.dumps(templates_bt3, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-(out / "ri-templates-rank-bt3.json").write_text(json.dumps(rank_bt3, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 report = {
     "league": league_report,
     "leagueBt3": league3_report,

@@ -5271,9 +5271,8 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-sources { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
 .sim-sources select { width: 100%; min-width: 0; }
 .sim-sources > :last-child:nth-child(odd) { grid-column: 1 / -1; }
-/* Tier測定の5凸同士・3凸同士、共存編成の所持のみ・未所持を含む */
-.sim-tier-bt, .sim-coexist-mode { margin-bottom: 8px; }
-.sim-coexist-card .compact-button { justify-self: start; }
+/* Tier測定の5凸同士・3凸同士 */
+.sim-tier-bt { margin-bottom: 8px; }
 /* 武将ごとの Lv・凸・兵力：狭い幅でも「10000」「5凸」が欠けないように */
 .sim-slot .sim-row3 { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1.4fr); }
 .sim-slot .sim-row3 input, .sim-slot .sim-row3 select { padding-left: 9px; padding-right: 6px; }

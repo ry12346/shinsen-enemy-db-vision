@@ -16,7 +16,7 @@
 | `convert_article_templates.py` | テンプレ編成の記事から読み取った編成を、環境テンプレの形に直す |
 | `league/league.html` `league/league.js` | 環境テンプレのリーグ戦（総当たり）を回す（ブラウザで開いて使う） |
 | `source/ri-league.json` | リーグ戦の結果。`build_ri_data.py` がここから環境テンプレの Tier と Tier測定の境目を決める |
-| `source/ri-league-bt3.json` | 3凸のリーグ戦の結果（`league/league.html?bt=3`）。3凸環境テンプレ・3凸の Tier測定の境目・共存編成の提案の順位を決める |
+| `source/ri-league-bt3.json` | 3凸のリーグ戦の結果（`league/league.html?bt=3`）。3凸環境テンプレと3凸の Tier測定の境目を決める |
 
 ## 真戦データ帳が更新されたとき（新しい武将・戦法）
 
@@ -125,7 +125,6 @@ py -3 -X utf8 build_ri_data.py source <真戦データ帳の data フォルダ> 
    - 凸で変わるのは、能力の振り分けの点（1凸ごとに10）・凸の条件がある特性（兵種大将など）・凸のボーナスです。戦法・振り方・兵学はテンプレのままです。
 2. 終わったら `ri-league-bt3.json` をダウンロードして `source/` に置き、`build_ri_data.py` を動かします。5凸と同じ手順で順位・Tier・境目を出し、次を作ります。
    - `docs/ri/ri-templates-bt3.json`：3凸環境テンプレ（Tier0・Tier0.5。全員3凸）。模擬戦の「3凸環境テンプレ」と、Tier測定の「3凸同士」の相手です。
-   - `docs/ri/ri-templates-rank-bt3.json`：134編成すべてを3凸の順位の順に（全員3凸）。模擬戦の「共存編成」の提案で、強い順に組むのに使います。
    - 計算部分の `ZS3`：3凸同士の Tier測定の境目。結果がなければ `ZS` と同じにします。`ZS3` はリーグ戦の `key` を作った後に足すので、`key` は5凸と同じです。
 3. 計算部分・武将データ・環境テンプレが変わったら、5凸と3凸の両方をやり直します。
 

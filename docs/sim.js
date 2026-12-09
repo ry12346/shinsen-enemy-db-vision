@@ -32,11 +32,6 @@
 //              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
 //   凸のテンプレ … テンプレのプルダウンを5凸と3凸で分ける（2.10.41 から）：5凸標準テンプレ・3凸標準テンプレ（標準テンプレの全員を3凸にして
 //              能力を振り直したもの。名前の頭の Tier は元のまま）・5凸環境テンプレ（追加テンプレもここ）・3凸環境テンプレ・マイ編成
-//   共存編成  … 共存編成の提案（2.10.41 から）。134編成を3凸のリーグ戦の順位の順（ri/ri-templates-rank-bt3.json。開いたときに読む）に見て、
-//              組める編成を選ぶ。選んだ編成の武将と伝授戦法は、次の編成には使わない（奮戦は2つまで。編成の画面の共存編成と同じ）。
-//              戦法は、リーグ戦で使ったもの（兵種が合わない兵種戦法・同じ種類で重なる戦法を外した後）。固有戦法は武将に付いているので数えない。
-//              「所持武将・戦法のみ」は、3人の武将と戦法をすべて持っている編成だけ（同期した所持情報 state.myInventory）。
-//              「未所持を含む」は全部から組み、所持情報があれば、持っていない武将・戦法に印を付ける
 //   模擬対戦  … 敵軍はテンプレ・マイ編成から読み込む（土地守備軍は土地模擬で使うので出さない。2.10.17 から）
 //              入力欄は土地模擬と同じく、敵軍が先・自軍が後
 //   最適化    … 戦法の最適化は模擬対戦（相手は敵軍）と土地模擬（相手は守備軍）の両方にある。条件はそれぞれの1戦・500戦と同じ。
@@ -101,9 +96,6 @@ const TIER_TEMPLATE_TIERS = new Set(["tier0", "tier05"]);
 // Tier測定の凸（5凸同士・3凸同士）。選んだほうを端末に残す
 const TIER_BTS = [5, 3];
 const TIER_BT_KEY = "shinsen-sim-tier-bt-v1";
-// 共存編成の提案：同じ戦法を入れられる編成の数（編成の画面の FORMATION_TACTIC_COPY_LIMITS と同じ）・組む数の選択肢
-const COEXIST_TACTIC_COPIES = { 奮戦: 2 };
-const COEXIST_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const COUNTER_LOSS = 0.5; // Tier測定で、負けがこの割合以上の相手を「苦手」として出す（リーグ戦の苦手と同じ。build_ri_data.py の LEAGUE_COUNTER_LOSS）
 const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
 const LAND_DRAFT_KEY = "shinsen-sim-land-draft-v1";
@@ -443,7 +435,6 @@ export function createSimulator(deps) {
     standardTemplates: [], // 標準テンプレ（ri-templates-standard.json）
     envTemplates: [], // 環境テンプレ（ri-templates.json。Tier測定の相手）
     envTemplates3: [], // 3凸環境テンプレ（ri-templates-bt3.json。3凸同士の Tier測定の相手）
-    rankTemplates3: null, // 134編成を3凸のリーグ戦の順に（ri-templates-rank-bt3.json。共存編成のタブを開いたときに読む）
     rename: (s) => String(s ?? ""),
     templates: [],
     lands: [],
@@ -461,8 +452,6 @@ export function createSimulator(deps) {
     tier: null,
     tierSubmit: true,
     tierBt: 5,
-    // 共存編成の提案：owned（所持武将・戦法のみ。null は所持情報があれば所持のみ）・count（組む数）
-    coexist: { owned: null, count: 5, error: "" },
     busy: false,
     progress: "",
     // showUnowned：候補の一覧に未所持の戦法も出す（初期値は所持戦法だけ）
@@ -1383,7 +1372,7 @@ export function createSimulator(deps) {
   }
 
   function tabsHtml() {
-    const tabs = [["mock", "模擬対戦"], ["land", "土地模擬"], ["tier", "Tier測定"], ["coexist", "共存編成"], ...(isAdmin() ? [["admin", "テンプレ候補登録"]] : [])];
+    const tabs = [["mock", "模擬対戦"], ["land", "土地模擬"], ["tier", "Tier測定"], ...(isAdmin() ? [["admin", "テンプレ候補登録"]] : [])];
     return `<div class="segmented sim-tabs" role="tablist">${tabs
       .map(([id, text]) => `<button type="button" role="tab" aria-selected="${sim.tab === id}" class="${sim.tab === id ? "active" : ""}" data-action="sim-tab" data-tab="${id}">${text}</button>`)
       .join("")}</div>`;
@@ -1422,7 +1411,7 @@ export function createSimulator(deps) {
         <button type="button" class="primary-button" data-action="sim-retry">再読み込み</button>`;
       return;
     }
-    const body = sim.tab === "land" ? landHtml() : sim.tab === "tier" ? tierHtml() : sim.tab === "coexist" ? coexistHtml() : sim.tab === "admin" && isAdmin() ? adminHtml() : mockHtml();
+    const body = sim.tab === "land" ? landHtml() : sim.tab === "tier" ? tierHtml() : sim.tab === "admin" && isAdmin() ? adminHtml() : mockHtml();
     content.innerHTML = `
       ${tabsHtml()}
       ${datalistsHtml()}
@@ -2285,114 +2274,6 @@ export function createSimulator(deps) {
     return `<div class="sim-candidate"><div><strong>${escapeHtml(name)}</strong> <small class="muted">${escapeHtml(t.source)}・${escapeHtml(troopLabel(lineup.troopType))}</small></div>${members}${league}</div>`;
   }
 
-  // ------------------------------------------------------------ 共存編成の提案（2.10.41）
-  async function loadRankTemplates() {
-    if (sim.rankTemplates3) return;
-    try {
-      const r = await fetch(new URL("./ri/ri-templates-rank-bt3.json?v=2.10.41", import.meta.url));
-      if (!r.ok) throw new Error(`ri-templates-rank-bt3.json ${r.status}`);
-      const list = await r.json();
-      // 編成（リーグ戦と同じく、兵種が合わない兵種戦法・重なる戦法を外したもの）は一度だけ作る
-      sim.rankTemplates3 = list.map((t) => ({ t, lineup: playable(builtinToLineup(t)) }));
-      sim.coexist.error = "";
-    } catch (error) {
-      sim.coexist.error = `共存編成のデータを読み込めませんでした（${error.message}）`;
-    }
-  }
-
-  // 所持情報（武将の名前 → 凸、戦法の名前。模擬戦の名前にそろえる）。所持情報がなければ null
-  function coexistOwned() {
-    const generals = state.myInventory?.generals ?? [];
-    const tactics = optOwned();
-    if (!generals.length && !tactics) return null;
-    const heroes = new Map();
-    for (const g of generals) {
-      const raw = String(g?.name ?? "").trim();
-      const name = label(heroOf(raw)) || raw;
-      if (!name) continue;
-      const bt = g.dupeCount == null ? null : Math.max(0, Math.min(5, Math.trunc(Number(g.dupeCount) || 0)));
-      heroes.set(name, Math.max(heroes.get(name) ?? -1, bt ?? -1));
-    }
-    return { heroes, tactics: tactics ?? new Set() };
-  }
-
-  // 3凸のリーグ戦の順に、武将と伝授戦法が重ならない編成を count 個まで選ぶ
-  function coexistPlan(ownedOnly, count, owned) {
-    const usedHeroes = new Set();
-    const usedSkills = new Map();
-    const picks = [];
-    for (const { t, lineup } of sim.rankTemplates3 ?? []) {
-      if (picks.length >= count) break;
-      const members = ROLES.map((role) => lineup[role]).filter((m) => m?.hero);
-      const heroes = members.map((m) => label(m.hero));
-      const skills = members.flatMap((m) => [m.skill1, m.skill2].filter(Boolean).map(label));
-      if (heroes.some((h) => usedHeroes.has(h))) continue;
-      const need = new Map();
-      skills.forEach((s) => need.set(s, (need.get(s) ?? 0) + 1));
-      if ([...need].some(([s, n]) => (usedSkills.get(s) ?? 0) + n > (COEXIST_TACTIC_COPIES[s] ?? 1))) continue;
-      const missingHeroes = owned ? heroes.filter((h) => !owned.heroes.has(h)) : [];
-      const missingSkills = owned ? skills.filter((s) => !owned.tactics.has(s)) : [];
-      if (ownedOnly && (missingHeroes.length || missingSkills.length)) continue;
-      heroes.forEach((h) => usedHeroes.add(h));
-      need.forEach((n, s) => usedSkills.set(s, (usedSkills.get(s) ?? 0) + n));
-      picks.push({ t, lineup, missingHeroes: new Set(missingHeroes), missingSkills: new Set(missingSkills) });
-    }
-    return picks;
-  }
-
-  function coexistHtml() {
-    if (sim.coexist.error) return `<div class="notice danger">${escapeHtml(sim.coexist.error)}</div>`;
-    if (!sim.rankTemplates3) {
-      loadRankTemplates().then(renderBody);
-      return `<div class="card"><p class="muted" style="margin:0">データを読み込み中...</p></div>`;
-    }
-    const owned = coexistOwned();
-    const ownedOnly = Boolean(owned) && sim.coexist.owned !== false;
-    const count = sim.coexist.count;
-    const picks = coexistPlan(ownedOnly, count, owned);
-    const size = sim.rankTemplates3.length;
-    const modeButton = (value, text) =>
-      `<button type="button" class="${ownedOnly === value ? "active" : ""}" aria-pressed="${ownedOnly === value}" data-action="sim-coexist-owned" data-owned="${value ? 1 : 0}" ${value && !owned ? "disabled" : ""}>${text}</button>`;
-    const ownedNote = owned
-      ? `所持武将${owned.heroes.size}人・所持戦法${owned.tactics.size}個から組みます。`
-      : `所持情報がないので「所持武将・戦法のみ」は選べません。 <button type="button" class="inline-link-button" data-action="navigate" data-view="inventory">所持情報を登録する</button>`;
-    const shortNote = picks.length && picks.length < count
-      ? `<p class="muted" style="margin:0 0 8px">${ownedOnly ? "所持している武将・戦法では" : "武将・戦法が重なるので"}、これ以上は組めません。</p>`
-      : "";
-    return `
-      <div class="card">
-        <div class="card-header"><div><h2>共存編成の提案</h2><small>武将と戦法が重ならない編成を、強い順に組みます</small></div></div>
-        <p class="muted" style="margin:0 0 8px">テンプレ記事の${size}編成を、武将を全員3凸にして総当たりで戦わせた順位の高い順に見ていき、組める編成を選びます。選んだ編成で使った武将と戦法は、次の編成には使いません（固有戦法は武将に付いているので数えません）。</p>
-        <div class="segmented sim-coexist-mode" role="group" aria-label="使う武将・戦法">${modeButton(true, "所持武将・戦法のみ")}${modeButton(false, "未所持を含む")}</div>
-        <p class="muted sim-troop-note">${ownedNote}</p>
-        <label class="field"><span class="field-label">組む数</span><select data-action-change="sim-coexist-count">${COEXIST_COUNTS.map((n) => `<option value="${n}" ${n === count ? "selected" : ""}>${n}部隊</option>`).join("")}</select></label>
-      </div>
-      <div class="card sim-result sim-coexist-result">
-        <div class="card-header"><div><h2>提案 ${picks.length}部隊</h2><small>${ownedOnly ? "所持武将・戦法のみ" : "未所持を含む"}・3凸同士の順位の高い順</small></div></div>
-        ${shortNote}
-        ${picks.map((p, k) => coexistCardHtml(p, k, owned)).join("") || `<div class="empty-state"><span>組める編成がありません。</span></div>`}
-      </div>`;
-  }
-
-  function coexistCardHtml({ t, lineup, missingHeroes, missingSkills }, k, owned) {
-    const lack = `<span class="badge warning">未所持</span>`;
-    const members = ROLES.map((role) => {
-      const m = lineup[role];
-      if (!m?.hero) return "";
-      const name = label(m.hero);
-      const bt = owned?.heroes.get(name);
-      const heroNote = missingHeroes.has(name) ? ` ${lack}` : owned && bt != null && bt >= 0 ? ` <small class="muted">（所持 ${bt}凸）</small>` : "";
-      const skills = [m.skill1, m.skill2].filter(Boolean).map((s) => `${escapeHtml(label(s))}${missingSkills.has(label(s)) ? ` ${lack}` : ""}`).join("・") || "戦法なし";
-      return `<div class="sim-team-line"><strong>${ROLE_LABEL[role]}</strong> ${escapeHtml(name)}${heroNote}　${skills}</div>`;
-    }).join("");
-    const heroes = ROLES.map((role) => lineup[role]?.hero).filter(Boolean).map(label).join("・");
-    return `<div class="sim-candidate sim-coexist-card">
-      <div><strong>${k + 1}. ${escapeHtml(TIER_LABEL[t.tier] ?? "")} ${escapeHtml(heroes)}</strong> <small class="muted">${escapeHtml(troopLabel(lineup.troopType))}・3凸同士 ${t.league?.rank ?? "-"}位</small></div>
-      ${members}
-      <button type="button" class="secondary-button compact-button" data-action="sim-coexist-load" data-id="${escapeAttr(t.id)}">模擬対戦の自軍に読み込む（3凸）</button>
-    </div>`;
-  }
-
   function adminHtml() {
     const candidates = sim.candidates ?? [];
     const line = (blob) => {
@@ -2558,11 +2439,6 @@ export function createSimulator(deps) {
   async function handleChange(target) {
     if (target.dataset.actionChange === "sim-load") {
       loadSource(target.dataset.side, target.value);
-      return true;
-    }
-    if (target.dataset.actionChange === "sim-coexist-count") {
-      sim.coexist.count = COEXIST_COUNTS.includes(Number(target.value)) ? Number(target.value) : 5;
-      renderBody();
       return true;
     }
     if (target.dataset.simOpt === "target") {
@@ -3011,7 +2887,6 @@ export function createSimulator(deps) {
         deps.beforePageChange?.();
         sim.tab = button.dataset.tab;
         if (sim.tab === "admin") await loadServer({ force: true });
-        if (sim.tab === "coexist") await loadRankTemplates();
         renderBody();
         deps.onPageChange?.();
       } else if (action === "sim-retry") {
@@ -3107,23 +2982,6 @@ export function createSimulator(deps) {
         sim.tier = null;
         persist();
         renderBody();
-      } else if (action === "sim-coexist-owned") {
-        sim.coexist.owned = button.dataset.owned === "1";
-        renderBody();
-      } else if (action === "sim-coexist-load") {
-        const row = (sim.rankTemplates3 ?? []).find((x) => x.t.id === button.dataset.id);
-        if (!row) return true;
-        sim.teams.A = fromLineup(builtinToLineup(row.t));
-        sim.result = null;
-        sim.many = null;
-        sim.optResults.mock = null;
-        persist();
-        deps.beforePageChange?.();
-        sim.tab = "mock";
-        renderBody();
-        deps.onPageChange?.();
-        window.scrollTo({ top: 0 });
-        showToast(`自軍に「${sim.teams.A.members.map((m) => m.hero).filter(Boolean).join("・")}」（3凸）を読み込みました。`, "success");
       } else if (action === "sim-tier-run") {
         await runWithProgress(runTier);
         renderBody();

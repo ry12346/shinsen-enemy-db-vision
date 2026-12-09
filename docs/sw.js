@@ -44,7 +44,7 @@ self.addEventListener("fetch", (event) => {
     url.pathname.endsWith(name),
   );
   const isNavigation = event.request.mode === "navigate";
-  const isVersionedCore = url.searchParams.has("v") && ["app.js", "styles.css", "sim.js", "sim-worker.js", "ri-core.js", "ri-heroes.json", "ri-templates.json", "ri-templates-standard.json", "ri-templates-bt3.json", "ri-templates-rank-bt3.json"].some((name) => url.pathname.endsWith(name));
+  const isVersionedCore = url.searchParams.has("v") && ["app.js", "styles.css", "sim.js", "sim-worker.js", "ri-core.js", "ri-heroes.json", "ri-templates.json", "ri-templates-standard.json", "ri-templates-bt3.json"].some((name) => url.pathname.endsWith(name));
   const isShellAsset = APP_SHELL.some((path) => path !== "./" && new URL(path, self.registration.scope).href === url.href)
     && !isCoreFile;
   const isPinnedModule = url.hostname === "cdn.jsdelivr.net" && /\/npm\/.*@\d+\.\d+\.\d+[^/]*\//.test(url.pathname);
