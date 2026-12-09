@@ -829,6 +829,15 @@ EVADE_RECEIVED_PATCHES = [
 ]
 CORE_PATCHES += EVADE_RECEIVED_PATCHES
 
+# 三河魂の全属性低下（統率依存）：元の計算は 2.5%×(1＋(統率−100)×0.1%)（統率459で3.40%）。利用者の戦報（2026-12）では
+# 家康の統率459で1回4.47%（山本勘助の武勇・統率・知略の低下量から4.471〜4.474%）。2.5%×(1＋(統率−100)÷455)＝4.473%に合わせる。
+# 低下量は毎回、元の能力に対する割合（戦報の2回目の低下でも同じ量）で、今の計算どおり。
+MIKAWA_PATCHES = [
+    ("let a=1+Math.max(0,t.statOf(e.caster,`lea`)-100)*.001,o=t.varNumber(e.skill,`stat_reduction_rate`,.025)*a;",
+     "let a=1+Math.max(0,t.statOf(e.caster,`lea`)-100)/455,o=t.varNumber(e.skill,`stat_reduction_rate`,.025)*a;"),
+]
+CORE_PATCHES += MIKAWA_PATCHES
+
 # 会心・奇策のダメージの上乗せ。
 # 戦報（2026-12）：特性（気勢I）4.5%・兵学（突貫Lv2）5% の山県昌景の会心で「兵刃ダメージが59.50%上昇」＝ 50 ＋ 4.5 ＋ 5。
 # 元の計算は上乗せどうしを 1 −（1 − a）（1 − b）で合わせていた（59.28%）。足し算にする。
