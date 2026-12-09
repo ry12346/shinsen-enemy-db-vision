@@ -10,7 +10,8 @@
 //              環境テンプレ：S5 のテンプレ記事の134編成をリーグ戦で戦わせて Tier0・Tier0.5 になった編成（ri/ri-templates.json）。
 //              2.10.31〜2.10.33 は、これを「標準テンプレ」として出していた。管理者が登録した追加テンプレも、環境テンプレのプルダウンに出す
 //              得点は勝敗40%・戦功（撃破した敵の兵力）30%・連戦（自軍の残り兵力）30%（計算部分の QS）。Tier の境目もリーグ戦から（ZS）。
-//              相手ごとの結果で、5割以上負けた相手を「苦手」として出す（COUNTER_LOSS。2.10.32 から）
+//              相手ごとの表で、5割以上負けた相手に「苦手」の印を付ける（COUNTER_LOSS。2.10.32 から。表の上の一覧は 2.10.39 でやめた）
+//              測定する編成は、Tier測定のタブで読み込むと、どの編成でも武将Lv50にする（applyTierLevel。2.10.39 から）
 //              武将・戦法・兵種が測る編成と同じテンプレとは戦わせない（リーグ戦と同じく自分とは戦わない。2.10.32 から）
 //              兵種Lvは両軍とも3人の特性＋5（上限10、兵種大将の特性があれば11）。勢力属性バフLv10・家門属性バフLv3
 //              T0・T0.5、または勝率70%以上ならテンプレ候補として送る
@@ -62,8 +63,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.38";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.38";
+import * as RI from "./ri/ri-core.js?v=2.10.39";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.39";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 const TROOP_FROM_APP = { infantry: "足軽", cavalry: "騎兵", bow: "弓兵", gun: "鉄砲", siege: "器械" };
@@ -127,7 +128,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.38", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.39", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -533,7 +534,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.38`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.39`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1554,6 +1555,14 @@ export function createSimulator(deps) {
     });
   }
 
+  // Tier測定：どの編成を読み込んでも、武将Lvは50にする（相手の環境テンプレと同じ。マイ編成の所持Lvや追加テンプレのLvは使わない）
+  function applyTierLevel() {
+    sim.teams.A.members.forEach((m) => {
+      if (m.stats && m.statsLv == null) m.statsLv = m.level;
+      m.level = 50;
+    });
+  }
+
   function loadSource(side, value) {
     if (!value) return;
     const kind = value.slice(0, value.indexOf(":"));
@@ -1572,6 +1581,7 @@ export function createSimulator(deps) {
     if (!team) return;
     sim.teams[side] = team;
     if (side === "A" && sim.tab === "land") applyLandAllyDefaults();
+    if (side === "A" && sim.tab === "tier") applyTierLevel();
     sim.result = null;
     sim.many = null;
     // 模擬対戦の最適化の結果は、その時の敵軍に対するもの
@@ -2112,20 +2122,12 @@ export function createSimulator(deps) {
         ${tier.submitted ? `<div class="notice success">${escapeHtml(tier.submitted)}</div>` : ""}
         ${outcomeStatsHtml(tier)}
         ${tier.skipped?.length ? `<p class="muted" style="margin:0 0 8px">同じ武将・戦法のテンプレ（${escapeHtml(tier.skipped.join("、"))}）とは戦わせていません。</p>` : ""}
-        ${counterHtml(tier.rows)}
         <div class="table-scroll"><table class="sim-table"><thead><tr><th>相手</th><th>勝利</th><th>敗北</th><th>損害比</th></tr></thead><tbody>${tier.rows
           .map((r) => `<tr><td>${r.lossRate >= COUNTER_LOSS ? `<span class="badge danger">苦手</span> ` : ""}${escapeHtml(r.name)}<small class="muted">${escapeHtml(r.source)}</small></td><td>${pct(r.winRate)}</td><td>${pct(r.lossRate)}</td><td>${Number(r.exchange).toFixed(2)}</td></tr>`)
           .join("")}</tbody></table></div>
       </div>` : ""}`,
       true,
     );
-  }
-
-  // Tier測定の結果の苦手（負けが COUNTER_LOSS 以上の相手）
-  function counterHtml(rows) {
-    const list = rows.filter((r) => r.lossRate >= COUNTER_LOSS);
-    if (!list.length) return `<p class="muted" style="margin:0 0 8px">5割以上負けた相手はありません。</p>`;
-    return `<div class="notice warning">苦手な相手（5割以上負けた相手）：${list.map((r) => `${escapeHtml(r.name)}（${pct(r.lossRate)}）`).join("、")}</div>`;
   }
 
   // リーグ戦の編成数（環境テンプレの league.of）
