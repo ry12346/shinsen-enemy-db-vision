@@ -19,6 +19,8 @@
 //              3凸環境テンプレ（134編成の武将を両軍とも全員3凸にしたリーグ戦で Tier0・Tier0.5 になった編成。ri/ri-templates-bt3.json）、
 //              Tier の境目を ZS3 にする。追加テンプレ（管理者が登録したもの）とは戦わせず、テンプレ候補も送らない（候補は5凸のテンプレとして登録するため）
 //              測る編成は、切り替えたとき・Tier測定のタブで読み込んだときに全員をその凸にする（applyTierBt。凸はあとから変えられる）。
+//              Tier測定のタブで5凸／3凸のテンプレ（std・env／std3・env3）を読み込んだときは、切り替えもそのテンプレの凸にする（2.10.45 から）。
+//              マイ編成・追加テンプレは凸を持たないので、選んでいる凸のまま
 //              組み込みテンプレはその凸で能力を振り直し、ほかの「読み込んだ値のまま」の能力値は、振ったポイントを同じ割合で増減する（rebtKept）
 //   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
@@ -67,8 +69,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.44";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.44";
+import * as RI from "./ri/ri-core.js?v=2.10.45";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.45";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -137,7 +139,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.44", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.45", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -551,7 +553,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.44`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.45`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1592,6 +1594,18 @@ export function createSimulator(deps) {
     });
   }
 
+  // Tier測定の「5凸同士」「3凸同士」を切り替える（選んだほうを端末に残す。前の結果は凸が違うので消す）
+  function setTierBt(bt) {
+    if (bt === sim.tierBt) return;
+    sim.tierBt = bt;
+    try {
+      window.localStorage.setItem(TIER_BT_KEY, String(bt));
+    } catch {
+      // 残せなくても切り替えはできる
+    }
+    sim.tier = null;
+  }
+
   // Tier測定：切り替えたとき・読み込んだときは、測る編成の全員を選んでいる凸（5凸か3凸）にする（相手と同じ条件。あとから変えられる）
   function applyTierBt() {
     sim.teams.A.members.forEach((m) => {
@@ -1637,7 +1651,8 @@ export function createSimulator(deps) {
     } else if (["env", "std", "env3", "std3"].includes(kind)) {
       const list = kind === "env" ? sim.envTemplates : kind === "env3" ? sim.envTemplates3 : sim.standardTemplates;
       const t = list.find((x) => String(x.id) === id);
-      // Tier測定のタブでは、選んでいる凸で能力を振る
+      // Tier測定のタブでは、テンプレの凸（3凸標準・3凸環境テンプレなら3凸）に切り替えて、その凸で能力を振る
+      if (t && side === "A" && sim.tab === "tier") setTierBt(kind.endsWith("3") ? 3 : 5);
       const bt = side === "A" && sim.tab === "tier" ? sim.tierBt : kind === "std3" ? 3 : null;
       if (t) team = fromLineup(builtinToLineup(t, bt));
     }
@@ -2840,14 +2855,8 @@ export function createSimulator(deps) {
       } else if (action === "sim-tier-bt") {
         const bt = Number(button.dataset.bt) === 3 ? 3 : 5;
         if (sim.busy || bt === sim.tierBt) return true;
-        sim.tierBt = bt;
-        try {
-          window.localStorage.setItem(TIER_BT_KEY, String(bt));
-        } catch {
-          // 残せなくても切り替えはできる
-        }
+        setTierBt(bt);
         applyTierBt();
-        sim.tier = null;
         persist();
         renderBody();
       } else if (action === "sim-tier-run") {
