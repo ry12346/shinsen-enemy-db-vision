@@ -1,11 +1,11 @@
-// 真戦 作戦室：模擬戦（模擬対戦・土地模擬・Tier測定・テンプレ候補登録）
+// 真戦 作戦室：模擬戦（模擬対戦・模擬開拓・Tier測定・テンプレ候補登録）
 // 計算は、ビルド済みのファイルから復元した計算部分 ri/ri-core.js をそのまま使う。
 // 能力値は真戦データ帳を正とし、計算部分のデータにない武将・戦法はデータ帳から同じ形式で追加済み（tools/ri-restore）。
 // 手順も計算部分に合わせる：
 //   Tier測定  … tier0・tier05 のテンプレそれぞれと300戦（100戦ずつ）、兵種相性あり、結果をまとめて T0〜T3
 //              相手は環境テンプレ（環境テンプレどうしのリーグ戦（tools/ri-restore の league）で Tier0・Tier0.5 になった編成。2.10.32 から）と
 //              追加テンプレ（tier0・tier05）。標準テンプレ（元の計算に入っていた105編成）は相手にしない
-//   テンプレ  … 読み込むときは「標準テンプレ」「環境テンプレ」「マイ編成」を別々のプルダウンで出す（2.10.34 から。土地模擬の自軍はマイ編成だけ）
+//   テンプレ  … 読み込むときは「標準テンプレ」「環境テンプレ」「マイ編成」を別々のプルダウンで出す（2.10.34 から。模擬開拓の自軍はマイ編成だけ）
 //              標準テンプレ：元の計算に入っていた105編成（S4 のテンプレ記事。ri/ri-templates-standard.json。名前の頭の Tier も元のまま）
 //              環境テンプレ：S5 のテンプレ記事の134編成をリーグ戦で戦わせて Tier0・Tier0.5 になった編成（ri/ri-templates.json）。
 //              2.10.31〜2.10.33 は、これを「標準テンプレ」として出していた。管理者が登録した追加テンプレも、環境テンプレのプルダウンに出す
@@ -22,7 +22,7 @@
 //              Tier測定のタブで5凸／3凸のテンプレ（std・env／std3・env3）を読み込んだときは、切り替えもそのテンプレの凸にする（2.10.45 から）。
 //              マイ編成・追加テンプレは凸を持たないので、選んでいる凸のまま
 //              組み込みテンプレはその凸で能力を振り直し、ほかの「読み込んだ値のまま」の能力値は、振ったポイントを同じ割合で増減する（rebtKept）
-//   土地模擬  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
+//   模擬開拓  … 守備軍は勢力・家門属性バフなし、兵種Lvは登録した値（未登録なら3人の特性の分だけ）、戦闘中の凸ボーナスなし
 //              兵種相性あり（有利な側の与えるダメージ×1.125、不利な側×0.875。計算部分の Gy・bb。兵器はどの兵種にも不利）
 //              両軍のダメージの兵力の部分に、攻撃を受ける武将とのLv差で決まる倍率（LAND_TROOP_DAMAGE）を掛ける。
 //              ゲームの実測に合わせた補正。ダメージの最低値には掛けない。画面には出さない
@@ -34,9 +34,14 @@
 //              NPC専用の戦法も戦法Lvを選べる（戦法データの固定Lvは、選んだときの初期値。効果量は戦法Lvで換算）
 //   凸のテンプレ … テンプレのプルダウンを5凸と3凸で分ける（2.10.41 から）：5凸標準テンプレ・3凸標準テンプレ（標準テンプレの全員を3凸にして
 //              能力を振り直したもの。名前の頭の Tier は元のまま）・5凸環境テンプレ（追加テンプレもここ）・3凸環境テンプレ・マイ編成
-//   模擬対戦  … 敵軍はテンプレ・マイ編成から読み込む（土地守備軍は土地模擬で使うので出さない。2.10.17 から）
-//              入力欄は土地模擬と同じく、敵軍が先・自軍が後
-//   最適化    … 戦法の最適化は模擬対戦（相手は敵軍）と土地模擬（相手は守備軍）の両方にある。条件はそれぞれの1戦・500戦と同じ。
+//              タブの名前は 2.10.46 から「模擬開拓」（それまでは「土地模擬」）
+//   記録      … 模擬開拓の500戦の結果を、そのときの自軍（武将・戦法・兵学・振り先など）と一緒に守備軍ごとに端末へ残す（2.10.46 から）。
+//              その守備軍の最高点を超えたら自動で残し（最初の1件も）、ほかは結果の「この結果を記録」で残す。守備軍ごとに LAND_RECORDS_MAX 件まで
+//              （超えたら点の低い記録から消す。最高点の記録は消さない）。記録ごとに、時刻順でひとつ前の記録から変えたところと点の差を出す。
+//              「自軍に読み込む」で、その記録の自軍と属性バフに戻せる。並びは点数順か新しい順（選んだほうを残す）
+//   模擬対戦  … 敵軍はテンプレ・マイ編成から読み込む（土地守備軍は模擬開拓で使うので出さない。2.10.17 から）
+//              入力欄は模擬開拓と同じく、敵軍が先・自軍が後
+//   最適化    … 戦法の最適化は模擬対戦（相手は敵軍）と模擬開拓（相手は守備軍）の両方にある。条件はそれぞれの1戦・500戦と同じ。
 //              自軍の1人の第1・第2戦法の1つを、チェックしたS戦法に1つずつ入れ替えて相手と戦わせる。
 //              ほかの武将・戦法は今のまま。得点の高い候補ほど多く戦わせる（2.10.20 から）：
 //                候補が10個より多いときは、全候補を200戦ずつ（ふるい分け）→ 得点の高い10個を500戦×2回 →
@@ -69,8 +74,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.45";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.45";
+import * as RI from "./ri/ri-core.js?v=2.10.46";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.46";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -95,10 +100,14 @@ const TIER_BT_KEY = "shinsen-sim-tier-bt-v1";
 const COUNTER_LOSS = 0.5; // Tier測定で、負けがこの割合以上の相手を「苦手」として出す（リーグ戦の苦手と同じ。build_ri_data.py の LEAGUE_COUNTER_LOSS）
 const STORAGE_KEY = "shinsen-sim-ri-teams-v1";
 const LAND_DRAFT_KEY = "shinsen-sim-land-draft-v1";
-// 土地模擬の自軍の勢力・家門属性バフLv（模擬対戦とは別。初期値はなし）
+// 模擬開拓の自軍の勢力・家門属性バフLv（模擬対戦とは別。初期値はなし）
 const LAND_ALLY_KEY = "shinsen-sim-land-ally-v1";
-// 戦法の最適化（候補にチェックしたS戦法・最適化する戦法の欄）。模擬対戦・土地模擬で同じもの（名前は土地模擬だけだったころのまま）
+// 戦法の最適化（候補にチェックしたS戦法・最適化する戦法の欄）。模擬対戦・模擬開拓で同じもの（名前は模擬開拓だけだったころのまま）
 const LAND_OPT_KEY = "shinsen-sim-land-opt-v1";
+// 模擬開拓の記録（守備軍ごとの500戦の結果と、そのときの自軍。端末に残す。2.10.46 から）
+const LAND_RECORDS_KEY = "shinsen-sim-land-records-v1";
+const LAND_RECORDS_MAX = 50; // 守備軍ごとに残す数。超えたら点の低い記録から消す（最高点の記録は残す）
+const LAND_RECORDS_SHOW = 5; // 最初から見せる数（残りは「ほか○件」を開くと出る）
 const OPT_RUNS = 500; // 1回あたりの戦闘数
 const OPT_ROUNDS = 5; // 最後まで残った候補をくり返す回数
 const OPT_SCREEN_RUNS = 200; // ふるい分けの戦闘数（1回目の最初の200戦。残った候補は1回目の続きに使う）
@@ -121,9 +130,9 @@ const pctText = (v, digits = 1) => `+${Number(v).toFixed(digits)}%`;
 // 1ターン目の速度（小数第1位まで）
 const speedText = (v) => String(Math.round(Number(v) * 10) / 10);
 
-// 土地模擬の自軍の初期値（土地Lvごとの武将Lv・兵力）。守備軍を選んだとき・マイ編成を読み込んだときに入れる（あとから変えられる）
+// 模擬開拓の自軍の初期値（土地Lvごとの武将Lv・兵力）。守備軍を選んだとき・マイ編成を読み込んだときに入れる（あとから変えられる）
 const LAND_ALLY_DEFAULTS = { 4: { level: 8, troops: 800 }, 5: { level: 16, troops: 1600 } };
-// 土地模擬の、ダメージの兵力の部分の倍率（両軍）。ダメージの式は「兵力の部分＋（武勇−統率）×0.9」で、
+// 模擬開拓の、ダメージの兵力の部分の倍率（両軍）。ダメージの式は「兵力の部分＋（武勇−統率）×0.9」で、
 // ゲームの実測では、兵力の部分だけが小さく、攻撃を受ける武将のLvが攻撃する武将より高いほど小さかった。
 // 倍率＝0.82 − 0.012 ×（受ける側のLv − 攻撃する側のLv）、1倍まで。土地Lv4〜Lv6の守備軍の攻撃30件から（ゲーム÷計算は0.87〜1.25）。
 // こちらの攻撃（7件）も同じ倍率でゲーム÷計算が0.80〜1.15（平均0.99）だった（補正なしでは土地Lv6の5件が0.56〜0.75）。
@@ -139,7 +148,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.45", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.46", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -328,6 +337,35 @@ function cleanLandAlly(raw) {
   return { factionLv: clampInt(raw?.factionLv, 0, 10, 0), clan: clampInt(raw?.clan, 0, 3, 0) };
 }
 
+// 模擬開拓の記録 1件。team は自軍（cloneTeam の形）、ally は自軍の属性バフ、result は500戦の結果の要点
+function cleanLandRecord(raw) {
+  if (!raw || typeof raw !== "object" || !raw.team) return null;
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const r = raw.result ?? {};
+  const c = r.counts && typeof r.counts === "object" ? r.counts : null;
+  return {
+    id: String(raw.id || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`),
+    at: n(raw.at) || Date.now(),
+    auto: Boolean(raw.auto),
+    memo: String(raw.memo ?? "").slice(0, 200),
+    team: cloneTeam(raw.team),
+    ally: cleanLandAlly(raw.ally),
+    result: {
+      runs: n(r.runs),
+      score: n(r.score),
+      win: n(r.win),
+      draw: n(r.draw),
+      lose: n(r.lose),
+      counts: c ? { win: n(c.win), advantage: n(c.advantage), draw: n(c.draw), disadvantage: n(c.disadvantage), loss: n(c.loss) } : null,
+      exchange: n(r.exchange),
+      allyHp: n(r.allyHp),
+      allyMaxHp: n(r.allyMaxHp),
+      enemyHp: n(r.enemyHp),
+      enemyMaxHp: n(r.enemyMaxHp),
+    },
+  };
+}
+
 function cleanLandDraft(raw) {
   const d = blankLandDraft();
   if (!raw || typeof raw !== "object") return d;
@@ -445,6 +483,9 @@ export function createSimulator(deps) {
     landDraft: blankLandDraft(),
     landAlly: cleanLandAlly(null),
     landEditorOpen: null,
+    // 模擬開拓の記録：守備軍のid → 記録の配列（時刻順）。landRecordSort：score＝点数順、new＝新しい順
+    landRecords: {},
+    landRecordSort: "score",
     tier: null,
     tierSubmit: true,
     tierBt: 5,
@@ -483,6 +524,16 @@ export function createSimulator(deps) {
     if (window.localStorage.getItem(TIER_BT_KEY) === "3") sim.tierBt = 3;
   } catch {
     // 保存がなければ5凸同士
+  }
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(LAND_RECORDS_KEY) || "null");
+    for (const [id, list] of Object.entries(saved?.byLand ?? {})) {
+      const clean = (Array.isArray(list) ? list : []).map(cleanLandRecord).filter(Boolean).sort((a, b) => a.at - b.at);
+      if (clean.length) sim.landRecords[id] = clean.slice(-LAND_RECORDS_MAX);
+    }
+    if (saved?.sort === "new") sim.landRecordSort = "new";
+  } catch {
+    // 記録がなくても動く
   }
   try {
     sim.landAlly = cleanLandAlly(JSON.parse(window.localStorage.getItem(LAND_ALLY_KEY) || "null"));
@@ -542,6 +593,15 @@ export function createSimulator(deps) {
       // 保存できない環境でも計算は使える
     }
   };
+  // 残せたら true（容量いっぱいなどで残せないときは、画面で知らせる）
+  const persistLandRecords = () => {
+    try {
+      window.localStorage.setItem(LAND_RECORDS_KEY, JSON.stringify({ byLand: sim.landRecords, sort: sim.landRecordSort }));
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const persist = () => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sim.teams));
@@ -553,7 +613,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.45`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.46`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -682,7 +742,7 @@ export function createSimulator(deps) {
     return tmp.stats;
   }
 
-  // 属性バフのLv。土地模擬の自軍は模擬対戦とは別に持つ（初期値はなし）。Tier測定は勢力属性バフLv10・家門属性バフLv3
+  // 属性バフのLv。模擬開拓の自軍は模擬対戦とは別に持つ（初期値はなし）。Tier測定は勢力属性バフLv10・家門属性バフLv3
   function teamBuffs(team, mode) {
     if (mode === "land") return sim.landAlly;
     if (mode === "tier") return { factionLv: 10, clan: 3 };
@@ -696,8 +756,8 @@ export function createSimulator(deps) {
   }
 
   // 1ターン目の速度を、計算部分（mb → KS → Yb）と同じ順に出すための条件（兵種Lvを掛ける前に整数へ丸めない。ゲームと同じ）。
-  //   凸ボーナス（全能力+凸数×2。土地模擬はなし）→ 兵種Lv（全能力+Lv×2%）→ 勢力・家門属性バフ（3人そろったとき）→ 兵学
-  // mode：mock＝模擬対戦、land＝土地模擬の自軍、tier＝Tier測定・テンプレや守備軍の保存（兵種Lvは特性＋5、属性バフはLv10・Lv3）
+  //   凸ボーナス（全能力+凸数×2。模擬開拓はなし）→ 兵種Lv（全能力+Lv×2%）→ 勢力・家門属性バフ（3人そろったとき）→ 兵学
+  // mode：mock＝模擬対戦、land＝模擬開拓の自軍、tier＝Tier測定・テンプレや守備軍の保存（兵種Lvは特性＋5、属性バフはLv10・Lv3）
   function battleTerms(team, mode) {
     const lite = troopLite(team);
     const troopLevel = mode === "tier" ? RI.ql(lite, [], RI.IG().barracksLevel) : troopInfo(team, lite).level;
@@ -1347,7 +1407,7 @@ export function createSimulator(deps) {
   }
 
   function tabsHtml() {
-    const tabs = [["mock", "模擬対戦"], ["land", "土地模擬"], ["tier", "Tier測定"], ...(isAdmin() ? [["admin", "テンプレ候補登録"]] : [])];
+    const tabs = [["mock", "模擬対戦"], ["land", "模擬開拓"], ["tier", "Tier測定"], ...(isAdmin() ? [["admin", "テンプレ候補登録"]] : [])];
     return `<div class="segmented sim-tabs" role="tablist">${tabs
       .map(([id, text]) => `<button type="button" role="tab" aria-selected="${sim.tab === id}" class="${sim.tab === id ? "active" : ""}" data-action="sim-tab" data-tab="${id}">${text}</button>`)
       .join("")}</div>`;
@@ -1424,7 +1484,7 @@ export function createSimulator(deps) {
     </div>`;
   }
 
-  // mode：mock＝模擬対戦、land＝土地模擬の自軍（属性バフは別の値）、tier＝Tier測定
+  // mode：mock＝模擬対戦、land＝模擬開拓の自軍（属性バフは別の値）、tier＝Tier測定
   function teamEditorHtml(side, title, sources, { mode = "mock" } = {}) {
     const tier = mode === "tier";
     const team = sim.teams[side];
@@ -1434,7 +1494,7 @@ export function createSimulator(deps) {
     const hasHero = ROLES.some((r) => lineup[r]?.hero);
     const match = linkMatch(lineup);
     const buffs = teamBuffs(team, mode);
-    // 土地模擬の自軍の属性バフは sim.landAlly（handleField の land.factionLv・land.clan）
+    // 模擬開拓の自軍の属性バフは sim.landAlly（handleField の land.factionLv・land.clan）
     const buffField = mode === "land" ? "land" : `${side}.team`;
     const slot = (m, i) => {
       const hero = heroOf(m.hero);
@@ -1483,7 +1543,7 @@ export function createSimulator(deps) {
         <label class="field"><span class="field-label">家門属性バフLv</span><select data-sim-field="${buffField}.clan">${CLAN_BUFF.map((v, n) => `<option value="${n}" ${buffs.clan === n ? "selected" : ""}>${n ? `Lv${n} ${pctText(v, 0)}` : "なし"}</option>`).join("")}</select></label>
       </div>`}
       ${tier ? `<p class="muted sim-troop-note">Tier測定では、両軍とも兵種Lvを「武将の兵種Lv＋施設の兵種Lv5」（上限10、兵種大将の特性があれば11）、勢力属性バフをLv10（${pctText(FACTION_BUFF[10])}）、家門属性バフをLv3（${pctText(CLAN_BUFF[3], 0)}）にして測ります。${hasHero ? escapeHtml(tierTroopNote(team, lineup)) : ""}</p>` : ""}
-      ${hasHero && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（武将${troop.traits}＋施設${troop.facility}${troop.traits + troop.facility > troop.cap ? `、上限${troop.cap}` : ""}。戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[buffs.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[buffs.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}${mode === "land" ? "<br /><small>土地模擬の勢力・家門属性バフは、模擬対戦とは別に設定します（初めはなし）。自軍の戦法は、すべて戦法Lv10で計算します。</small>" : ""}</p>` : ""}
+      ${hasHero && !tier ? `<p class="muted sim-troop-note">部隊の兵種Lv ${troop.level}（武将${troop.traits}＋施設${troop.facility}${troop.traits + troop.facility > troop.cap ? `、上限${troop.cap}` : ""}。戦闘開始時に全能力+${troop.level * 2}%）${troop.cap > 10 ? "・兵種大将の特性で上限11" : ""}<br />勢力属性バフ ${match.faction ? `${pctText(FACTION_BUFF[buffs.factionLv] ?? 0)}（${escapeHtml(match.faction)}勢力）` : "なし（3人の勢力がそろっていません）"}・家門属性バフ ${match.clan ? `${pctText(CLAN_BUFF[buffs.clan] ?? 0, 0)}（${escapeHtml(match.clan)}家）` : "なし（3人の家門がそろっていません）"}${mode === "land" ? "<br /><small>模擬開拓の勢力・家門属性バフは、模擬対戦とは別に設定します（初めはなし）。自軍の戦法は、すべて戦法Lv10で計算します。</small>" : ""}</p>` : ""}
       ${orderLine}
       ${notes}
       <div class="sim-slots">${team.members.map(slot).join("")}</div>
@@ -1519,7 +1579,7 @@ export function createSimulator(deps) {
     </div>`;
   }
 
-  // 土地模擬の自軍：マイ編成の共存編成・自由編成から選ぶ（テンプレは出さない）
+  // 模擬開拓の自軍：マイ編成の共存編成・自由編成から選ぶ（テンプレは出さない）
   function landAllySourceHtml() {
     const options = myFormationOptions({ grouped: true });
     if (options.length) return sourceSelectHtml("A", options, "マイ編成から読み込む");
@@ -1530,7 +1590,7 @@ export function createSimulator(deps) {
   }
 
   // 自由編成（API 2.9.0 より前は「スタダ」タグの編成）には印を付ける。
-  // grouped：共存編成・自由編成のまとまりに分ける（土地模擬）
+  // grouped：共存編成・自由編成のまとまりに分ける（模擬開拓）
   function myFormationOptions({ grouped = false } = {}) {
     const isFree = (f) => f.kind === "free" || (!f.kind && (f.tags ?? []).includes("スタダ"));
     const nameOf = (f) => f.name || (f.members ?? []).map((m) => m.generalName).join("・");
@@ -1555,7 +1615,7 @@ export function createSimulator(deps) {
     ];
   }
 
-  // land：土地模擬で読み込むとき。編成に兵種Lvがなければ施設の兵種Lvは0（模擬対戦では5）。
+  // land：模擬開拓で読み込むとき。編成に兵種Lvがなければ施設の兵種Lvは0（模擬対戦では5）。
   // 編成の兵種Lvは部隊の兵種Lv（ゲームの表示）なので、読み込んだあとで施設の兵種Lvに直す（loadSource の settleTroop）
   function formationToTeam(f, { land = false } = {}) {
     const team = blankTeam(f.name || "");
@@ -1574,7 +1634,7 @@ export function createSimulator(deps) {
     return cloneTeam(team);
   }
 
-  // 土地模擬：選んだ守備軍の土地Lvに合わせて、自軍の武将Lv・兵力を初期値にする
+  // 模擬開拓：選んだ守備軍の土地Lvに合わせて、自軍の武将Lv・兵力を初期値にする
   function applyLandAllyDefaults() {
     const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
     const d = land ? LAND_ALLY_DEFAULTS[Number(land.land_level)] : null;
@@ -1700,7 +1760,8 @@ export function createSimulator(deps) {
       </div>${share(c.draw) !== "0%" ? `<p class="muted" style="margin:0 0 8px">互角の引き分け ${share(c.draw)}</p>` : ""}`;
   }
 
-  function manyHtml(many, labels) {
+  // extra：結果のカードの下に足すもの（模擬開拓の「この結果を記録」）
+  function manyHtml(many, labels, extra = "") {
     if (!many) return "";
     const top = [...(many.skillStats ?? [])]
       .sort((a, b) => b.avgDamage + b.avgHealing - (a.avgDamage + a.avgHealing))
@@ -1712,6 +1773,7 @@ export function createSimulator(deps) {
       ${top.length ? `<details><summary>戦法ごとの平均（1戦あたり）</summary><div class="table-scroll"><table class="sim-table"><thead><tr><th></th><th>武将</th><th>戦法</th><th>発動</th><th>ダメージ</th><th>回復</th></tr></thead><tbody>${top
         .map((s) => `<tr class="${s.side === "ally" ? "sim-a" : "sim-b"}"><td>${s.side === "ally" ? labels[0] : labels[1]}</td><td>${escapeHtml(sim.rename(s.actorName))}</td><td>${escapeHtml(sim.rename(s.skillName))}</td><td>${s.avgActivations.toFixed(1)}</td><td>${Math.round(s.avgDamage).toLocaleString()}</td><td>${Math.round(s.avgHealing).toLocaleString()}</td></tr>`)
         .join("")}</tbody></table></div></details>` : ""}
+      ${extra}
     </div>`;
   }
 
@@ -1990,7 +2052,7 @@ export function createSimulator(deps) {
     result.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  // 入力欄は土地模擬と同じく、敵軍が先・自軍が後。敵軍に土地守備軍は出さない（土地模擬で使う）
+  // 入力欄は模擬開拓と同じく、敵軍が先・自軍が後。敵軍に土地守備軍は出さない（模擬開拓で使う）
   function mockHtml() {
     return workspaceHtml(
       `${teamEditorHtml("B", "敵軍", sourceSelectsHtml("B"))}
@@ -2073,12 +2135,169 @@ export function createSimulator(deps) {
         <button type="button" class="secondary-button" data-action="sim-land-many" ${land && !sim.busy ? "" : "disabled"}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
         <button type="button" class="primary-button" data-action="sim-land-one" ${land ? "" : "disabled"}>1戦する</button>
       </div>
-      ${sim.landMany ? manyHtml(sim.landMany, ["自軍", "守備軍"]) : ""}
+      ${sim.landMany ? manyHtml(sim.landMany, ["自軍", "守備軍"], landRecordButtonHtml()) : ""}
       ${battleHtml(sim.landResult, ["自軍", "守備軍"])}
       ${optHtml("land")}
-      ${optResultHtml("land")}`,
-      Boolean(sim.optResults.land || sim.landMany || sim.landResult),
+      ${optResultHtml("land")}
+      ${landRecordsHtml(land)}`,
+      Boolean(sim.optResults.land || sim.landMany || sim.landResult || landRecordsOf(land).length),
     );
+  }
+
+  // ------------------------------------------------------------ 模擬開拓の記録
+  // 500戦の結果を、そのときの自軍と一緒に守備軍ごとに残す（端末の中だけ。サーバーには送らない）
+  const recordKey = (land) => String(land?.id ?? "");
+  const landRecordsOf = (land) => (land ? sim.landRecords[recordKey(land)] ?? [] : []);
+  // 点の高いほう（同じ点なら勝利の多いほう）が上
+  const compareRecord = (a, b) => a.result.score - b.result.score || a.result.win - b.result.win;
+  const bestRecord = (list) => list.reduce((best, r) => (!best || compareRecord(r, best) > 0 ? r : best), null);
+  const findRecord = (id) => Object.values(sim.landRecords).flat().find((r) => r.id === id) ?? null;
+  const scoreText = (v) => String(Math.round(Number(v) * 10) / 10);
+
+  function recordFromMany(many) {
+    return cleanLandRecord({
+      at: Date.now(),
+      team: many.snapshot.team,
+      ally: many.snapshot.ally,
+      result: {
+        runs: many.runs,
+        score: many.scoreValue,
+        win: many.allyWinRate,
+        draw: many.drawRate,
+        lose: many.enemyWinRate,
+        counts: many.outcomeCounts,
+        exchange: many.exchangeRatio,
+        allyHp: many.averageAllyHp,
+        allyMaxHp: many.allyMaxHp,
+        enemyHp: many.averageEnemyHp,
+        enemyMaxHp: many.enemyMaxHp,
+      },
+    });
+  }
+
+  // 500戦の結果を記録に足す。auto：その守備軍の最高点を超えたとき（記録がなければ最初の1件）だけ残す。
+  // 戻り値は残した記録（残さなかったときは null）
+  function addLandRecord(many, { auto = false } = {}) {
+    if (!many?.snapshot || many.recordedId) return null;
+    const key = many.snapshot.landId;
+    const list = sim.landRecords[key] ?? [];
+    const rec = recordFromMany(many);
+    const best = bestRecord(list);
+    if (auto && best && compareRecord(rec, best) <= 0) return null;
+    rec.auto = auto;
+    let next = [...list, rec];
+    while (next.length > LAND_RECORDS_MAX) {
+      const top = bestRecord(next);
+      const worst = next.filter((r) => r !== top).reduce((w, r) => (!w || compareRecord(r, w) < 0 || (compareRecord(r, w) === 0 && r.at < w.at) ? r : w), null);
+      next = next.filter((r) => r !== worst);
+    }
+    sim.landRecords[key] = next;
+    many.recordedId = rec.id;
+    if (!persistLandRecords()) showToast("この端末に記録を残せませんでした（ブラウザの保存領域がいっぱいか、保存できない設定です）。", "error");
+    return rec;
+  }
+
+  const focusText = (m) => {
+    const f = focusOf(heroOf(m.hero), m);
+    return f === "keep" ? "読み込んだ値のまま" : FOCUS_LABEL[f] ?? f;
+  };
+
+  // 2つの記録の自軍の違い（prev → cur）。武将を入れ替えた枠は、武将の入れ替えだけを出す
+  function recordChanges(prev, cur) {
+    const out = [];
+    const v = (x) => (x === "" || x == null ? "なし" : String(x));
+    const arrow = (a, b) => `${v(a)}→${v(b)}`;
+    const p = prev.team;
+    const c = cur.team;
+    if (p.troopType !== c.troopType) out.push(`兵種 ${arrow(troopLabel(p.troopType), troopLabel(c.troopType))}`);
+    if ((p.barracks ?? 0) !== (c.barracks ?? 0)) out.push(`施設の兵種Lv ${arrow(p.barracks ?? 0, c.barracks ?? 0)}`);
+    if (prev.ally.factionLv !== cur.ally.factionLv) out.push(`勢力属性バフLv ${arrow(prev.ally.factionLv, cur.ally.factionLv)}`);
+    if (prev.ally.clan !== cur.ally.clan) out.push(`家門属性バフLv ${arrow(prev.ally.clan, cur.ally.clan)}`);
+    ROLES.forEach((role, i) => {
+      const a = p.members[i];
+      const b = c.members[i];
+      const head = ROLE_LABEL[role];
+      if ((a.hero || "") !== (b.hero || "")) {
+        out.push(`${head} ${arrow(a.hero, b.hero)}`);
+        return;
+      }
+      if (!b.hero) return;
+      const who = `${head}の${b.hero}`;
+      [0, 1].forEach((k) => {
+        if ((a.skills[k] || "") !== (b.skills[k] || "")) out.push(`${who}：第${k + 1}戦法 ${arrow(a.skills[k], b.skills[k])}`);
+      });
+      const bx = (m) => bingxueText(m.bingxue) || "なし";
+      if (bx(a) !== bx(b)) out.push(`${who}：兵学 ${arrow(bx(a), bx(b))}`);
+      if (Number(a.level) !== Number(b.level)) out.push(`${who}：Lv ${arrow(a.level, b.level)}`);
+      if (Number(a.bt) !== Number(b.bt)) out.push(`${who}：${arrow(`${a.bt}凸`, `${b.bt}凸`)}`);
+      if (Number(a.troops) !== Number(b.troops)) out.push(`${who}：兵力 ${arrow(a.troops, b.troops)}`);
+      if (focusText(a) !== focusText(b)) out.push(`${who}：振り先 ${arrow(focusText(a), focusText(b))}`);
+      if ((a.speedOrder || "") !== (b.speedOrder || "")) out.push(`${who}：速度順 ${arrow(SPEED_ORDER[a.speedOrder || ""], SPEED_ORDER[b.speedOrder || ""])}`);
+    });
+    return out;
+  }
+
+  // 勝敗（引き分けは優勢・劣勢に分ける。分けられない古い形は引き分けをまとめる）
+  function recordOutcomeText(r) {
+    const c = r.counts;
+    const total = c ? c.win + c.advantage + c.draw + c.disadvantage + c.loss : 0;
+    if (!total) return `勝利${pct(r.win)}・引き分け${pct(r.draw)}・敗北${pct(r.lose)}`;
+    const share = (n) => pct(n / total);
+    return `勝利${share(c.win)}・優勢${share(c.advantage)}・劣勢${share(c.disadvantage)}・敗北${share(c.loss)}`;
+  }
+
+  const dateText = (at) => {
+    const d = new Date(at);
+    const two = (n) => String(n).padStart(2, "0");
+    return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  };
+
+  // 500戦の結果のカードの下：記録するボタン（記録済みならその旨）
+  function landRecordButtonHtml() {
+    const many = sim.landMany;
+    if (!many?.snapshot) return "";
+    if (many.recordedId && findRecord(many.recordedId)) return `<p class="muted sim-record-note">この結果は下の「記録」に残してあります。</p>`;
+    return `<div class="button-row"><button type="button" class="secondary-button compact-button" data-action="sim-land-record">この結果を記録</button></div>`;
+  }
+
+  function landRecordsHtml(land) {
+    const list = landRecordsOf(land);
+    if (!list.length) return "";
+    const byTime = [...list].sort((a, b) => a.at - b.at);
+    const prevOf = new Map(byTime.map((r, i) => [r.id, byTime[i - 1] ?? null]));
+    const best = bestRecord(list);
+    const shown = sim.landRecordSort === "new" ? [...byTime].reverse() : [...list].sort((a, b) => compareRecord(b, a) || b.at - a.at);
+    const sortSwitch = `<div class="segmented sim-record-sort" role="group" aria-label="記録の並び">${[["score", "点数順"], ["new", "新しい順"]].map(([k, v]) =>
+      `<button type="button" class="${sim.landRecordSort === k ? "active" : ""}" aria-pressed="${sim.landRecordSort === k}" data-action="sim-land-record-sort" data-sort="${k}">${v}</button>`).join("")}</div>`;
+    const row = (r) => {
+      const prev = prevOf.get(r.id);
+      const changes = prev ? recordChanges(prev, r) : [];
+      const delta = prev ? Math.round((r.result.score - prev.result.score) * 10) / 10 : 0;
+      const members = ROLES.map((role, i) => {
+        const m = r.team.members[i];
+        if (!m.hero) return "";
+        const bx = bingxueText(m.bingxue);
+        return `<div><strong>${ROLE_LABEL[role]}</strong> ${escapeHtml(m.hero)}（Lv${escapeHtml(m.level)}・${escapeHtml(m.bt)}凸）${escapeHtml(m.skills.filter(Boolean).join("・") || "戦法なし")}${bx ? `<br /><span class="muted">兵学 ${escapeHtml(bx)}</span>` : ""}</div>`;
+      }).join("");
+      const diff = prev
+        ? `<div class="sim-record-diff"><span class="badge ${delta > 0 ? "success" : delta < 0 ? "danger" : "info"}">${delta > 0 ? "+" : ""}${scoreText(delta)}点</span> 前の記録（${escapeHtml(dateText(prev.at))}）から：${changes.length ? escapeHtml(changes.join("、")) : "自軍は同じ（500戦ごとの結果のぶれ）"}</div>`
+        : `<div class="sim-record-diff muted">この守備軍の最初の記録</div>`;
+      return `<div class="sim-record${r === best ? " is-best" : ""}">
+        <div class="sim-record-head"><strong>${scoreText(r.result.score)}点</strong>${r === best ? ` <span class="badge success">最高</span>` : ""}<span>${escapeHtml(recordOutcomeText(r.result))}</span><small class="muted">${escapeHtml(dateText(r.at))}・${escapeHtml(troopLabel(r.team.troopType))}${r.auto ? "・自動で記録" : ""}</small></div>
+        <div class="sim-team-line">${members}</div>
+        ${diff}
+        <label class="field sim-record-memo"><span class="field-label">メモ</span><input data-sim-land-record-memo="${escapeAttr(r.id)}" value="${escapeAttr(r.memo)}" maxlength="200" placeholder="気づいたことなど" /></label>
+        <div class="button-row"><button type="button" class="secondary-button compact-button" data-action="sim-land-record-load" data-id="${escapeAttr(r.id)}">自軍に読み込む</button><button type="button" class="secondary-button compact-button" data-action="sim-land-record-delete" data-id="${escapeAttr(r.id)}">削除</button></div>
+      </div>`;
+    };
+    const head = shown.slice(0, LAND_RECORDS_SHOW).map(row).join("");
+    const rest = shown.slice(LAND_RECORDS_SHOW);
+    return `<div class="card sim-records">
+      <div class="card-header"><div><h2>記録 <small class="muted">${list.length}件</small></h2><small>この守備軍の500戦の結果と、そのときの自軍です。最高点を超えたときは自動で残ります。この端末だけに残ります</small></div></div>
+      ${sortSwitch}
+      ${head}
+      ${rest.length ? `<details class="sim-records-more"><summary>ほか${rest.length}件</summary>${rest.map(row).join("")}</details>` : ""}
+    </div>`;
   }
 
   function tierHtml() {
@@ -2197,7 +2416,7 @@ export function createSimulator(deps) {
             <button type="button" class="secondary-button compact-button" data-action="sim-template-delete" data-id="${escapeAttr(t.id)}">削除</button></div>`).join("") : `<div class="empty-state"><span>まだありません。</span></div>`}
       </div>
 
-      <p class="muted">土地守備軍の登録・編集は「土地模擬」タブに移しました。</p>`;
+      <p class="muted">土地守備軍の登録・編集は「模擬開拓」タブに移しました。</p>`;
   }
 
   // ------------------------------------------------------------ 計算
@@ -2353,6 +2572,14 @@ export function createSimulator(deps) {
       window.scrollTo({ top: y });
       return true;
     }
+    if (target.dataset.simLandRecordMemo) {
+      const rec = findRecord(target.dataset.simLandRecordMemo);
+      if (rec) {
+        rec.memo = target.value.trim().slice(0, 200);
+        if (!persistLandRecords()) showToast("この端末にメモを残せませんでした。", "error");
+      }
+      return true;
+    }
     if (target.dataset.actionChange === "sim-land-select") {
       sim.landId = target.value;
       applyLandAllyDefaults();
@@ -2428,7 +2655,7 @@ export function createSimulator(deps) {
     return { a, b, options: { ...RI.Gy(a.troopType, b.troopType), allySettings: toSettings(team), enemySettings: toSettings(enemy) } };
   }
 
-  // 土地模擬の戦闘の準備（自軍 team と守備軍 land）。1戦・500戦・戦法の最適化で使う
+  // 模擬開拓の戦闘の準備（自軍 team と守備軍 land）。1戦・500戦・戦法の最適化で使う
   function landBattle(team, land) {
     checkTeam(team, "自軍");
     const a = toLineup(team, teamStats(team, "land"));
@@ -2442,11 +2669,11 @@ export function createSimulator(deps) {
     return { a, b, options: { ...RI.Gy(a.troopType, b.troopType), disableBreakthroughBattleBonuses: true, applyEquipmentBonuses: true, allySettings, enemySettings: settings } };
   }
 
-  // ------------------------------------------------------------ 戦法の最適化（模擬対戦・土地模擬）
-  // kind：mock＝模擬対戦（相手は敵軍）、land＝土地模擬（相手は選んだ守備軍）
+  // ------------------------------------------------------------ 戦法の最適化（模擬対戦・模擬開拓）
+  // kind：mock＝模擬対戦（相手は敵軍）、land＝模擬開拓（相手は選んだ守備軍）
   const OPT_FOE = { mock: "敵軍", land: "守備軍" };
   const selectedLand = () => sim.lands.find((l) => String(l.id) === String(sim.landId)) ?? null;
-  // 相手が決まっているか（模擬対戦は敵軍に武将が1人以上、土地模擬は守備軍を選んである）
+  // 相手が決まっているか（模擬対戦は敵軍に武将が1人以上、模擬開拓は守備軍を選んである）
   const optReady = (kind) => (kind === "land" ? Boolean(selectedLand()) : sim.teams.B.members.some((m) => m.hero));
 
   // 候補：S戦法（NPC専用・未実装・伝授できない固有戦法を除く）
@@ -2842,16 +3069,55 @@ export function createSimulator(deps) {
         const { a, b, options } = landBattle(sim.teams.A, land);
         if (action === "sim-land-one") sim.landResult = RI.qS(playable(a), playable(b), { ...options, seed: seed("land"), collectLogs: true });
         else {
+          // 記録には、押したときの自軍を残す（計算中に入力を変えても、結果と自軍がずれない）
+          const snapshot = { landId: recordKey(land), team: cloneTeam(sim.teams.A), ally: { ...sim.landAlly } };
+          let many = null;
           await runWithProgress(async () => {
-            sim.landMany = await runMany(a, b, { ...options, seed: seed("land") }, 500, (done, total) => {
+            many = await runMany(a, b, { ...options, seed: seed("land") }, 500, (done, total) => {
               sim.progress = `計算中 ${done}/${total}`;
               const el = document.querySelector('[data-action="sim-land-many"]');
               if (el) el.textContent = sim.progress;
             });
           });
+          if (many) {
+            many.snapshot = snapshot;
+            sim.landMany = many;
+            const had = (sim.landRecords[snapshot.landId] ?? []).length;
+            const rec = addLandRecord(many, { auto: true });
+            if (rec) showToast(had ? `この守備軍の最高点を更新しました（${scoreText(rec.result.score)}点）。記録に残しました。` : "この守備軍の最初の結果を記録に残しました。", "success");
+          }
         }
         renderBody();
         revealResult();
+      } else if (action === "sim-land-record") {
+        if (addLandRecord(sim.landMany)) showToast("記録に残しました。", "success");
+        renderInPlace();
+      } else if (action === "sim-land-record-load") {
+        const rec = findRecord(button.dataset.id);
+        if (!rec) return true;
+        sim.teams.A = cloneTeam(rec.team);
+        sim.landAlly = cleanLandAlly(rec.ally);
+        persist();
+        persistLandAlly();
+        sim.landResult = null;
+        sim.landMany = null;
+        sim.optResults.land = null;
+        renderInPlace();
+        showToast(`${dateText(rec.at)}の記録（${scoreText(rec.result.score)}点）の自軍を読み込みました。`, "success");
+      } else if (action === "sim-land-record-delete") {
+        const id = button.dataset.id;
+        if (!window.confirm("この記録を削除しますか？元に戻せません。")) return true;
+        for (const key of Object.keys(sim.landRecords)) {
+          sim.landRecords[key] = sim.landRecords[key].filter((r) => r.id !== id);
+          if (!sim.landRecords[key].length) delete sim.landRecords[key];
+        }
+        if (sim.landMany?.recordedId === id) sim.landMany.recordedId = null;
+        persistLandRecords();
+        renderInPlace();
+      } else if (action === "sim-land-record-sort") {
+        sim.landRecordSort = button.dataset.sort === "new" ? "new" : "score";
+        persistLandRecords();
+        renderInPlace();
       } else if (action === "sim-tier-bt") {
         const bt = Number(button.dataset.bt) === 3 ? 3 : 5;
         if (sim.busy || bt === sim.tierBt) return true;
@@ -3001,7 +3267,7 @@ export function createSimulator(deps) {
     persist();
   }
 
-  // 戻るボタン用：今のタブ（模擬対戦・土地模擬・Tier測定）
+  // 戻るボタン用：今のタブ（模擬対戦・模擬開拓・Tier測定）
   const getTab = () => sim.tab;
   const setTab = (tab) => {
     if (["mock", "land", "tier", "admin"].includes(tab)) sim.tab = tab;
