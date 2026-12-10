@@ -37,7 +37,9 @@
 //              タブの名前は 2.10.46 から「模擬開拓」（それまでは「土地模擬」）
 //   記録      … 模擬開拓の500戦の結果を、そのときの自軍（武将・戦法・兵学・振り先など）と一緒に守備軍ごとに端末へ残す（2.10.46 から）。
 //              その守備軍の最高点を超えたら自動で残し（最初の1件も）、ほかは結果の「この結果を記録」で残す。守備軍ごとに LAND_RECORDS_MAX 件まで
-//              （超えたら点の低い記録から消す。最高点の記録は消さない）。記録ごとに、時刻順でひとつ前の記録から変えたところと点の差を出す。
+//              （超えたら点の低い記録から消す。最高点の記録は消さない）。
+//              記録の欄と、記録1件ずつを閉じられる（2.10.53 から。1件ずつは初めは閉じていて、点・勝敗・武将だけ出す）。
+//              2.10.52 までは、ひとつ前の記録から変えたところと点の差も出していた。
 //              「自軍に読み込む」で、その記録の自軍と属性バフに戻せる。並びは点数順か新しい順（選んだほうを残す）
 //              Discord連携していれば、記録をアカウントにも保存する（API sim_land_records / sim_land_records_sync）。
 //              開いたときにアカウントの記録を読み、端末の記録はその写し。この端末で初めて連携したときは、端末の記録をアカウントへ送る。
@@ -77,8 +79,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.52";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.52";
+import * as RI from "./ri/ri-core.js?v=2.10.53";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.53";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -151,7 +153,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.52", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.53", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -489,6 +491,9 @@ export function createSimulator(deps) {
     // 模擬開拓の記録：守備軍のid → 記録の配列（時刻順）。landRecordSort：score＝点数順、new＝新しい順
     landRecords: {},
     landRecordSort: "score",
+    // 記録の欄を開いているか（端末に残す）と、開いている記録のid（画面を開いている間だけ）
+    landRecordsOpen: true,
+    landRecordOpen: new Set(),
     // アカウントへの保存。recordAccount：今つながっている連携アカウントのid（つながっていなければ null）。
     // recordSync：local＝連携していない、linked＝アカウントに保存している、error＝つながらない（端末だけ）、null＝まだ確かめていない
     // recordSyncedAccount：端末の記録が、どのアカウントの写しか。recordDirty・recordDeleted：まだアカウントに送れていない記録のid
@@ -519,6 +524,15 @@ export function createSimulator(deps) {
   // 土地守備軍の入力欄の開閉を覚えておく（toggle は伝わらないので capture で拾う）
   document.addEventListener("toggle", (event) => {
     if (event.target?.matches?.("[data-sim-land-editor]")) sim.landEditorOpen = event.target.open;
+    if (event.target?.matches?.("[data-sim-records-card]") && sim.landRecordsOpen !== event.target.open) {
+      sim.landRecordsOpen = event.target.open;
+      persistLandRecords();
+    }
+    if (event.target?.matches?.("[data-sim-record-id]")) {
+      const id = event.target.dataset.simRecordId;
+      if (event.target.open) sim.landRecordOpen.add(id);
+      else sim.landRecordOpen.delete(id);
+    }
     if (event.target?.matches?.("[data-sim-opt-list]")) sim.opt.listOpen = event.target.open;
     if (event.target?.matches?.("[data-sim-opt-card]") && sim.opt.open !== event.target.open) {
       sim.opt.open = event.target.open;
@@ -544,6 +558,7 @@ export function createSimulator(deps) {
       if (clean.length) sim.landRecords[id] = clean.slice(-LAND_RECORDS_MAX);
     }
     if (saved?.sort === "new") sim.landRecordSort = "new";
+    if (saved?.open === false) sim.landRecordsOpen = false;
     if (typeof saved?.account === "string" && saved.account) {
       sim.recordSyncedAccount = saved.account;
       for (const id of Array.isArray(saved.dirty) ? saved.dirty : []) sim.recordDirty.add(String(id));
@@ -616,6 +631,7 @@ export function createSimulator(deps) {
       window.localStorage.setItem(LAND_RECORDS_KEY, JSON.stringify({
         byLand: sim.landRecords,
         sort: sim.landRecordSort,
+        open: sim.landRecordsOpen,
         account: sim.recordSyncedAccount,
         dirty: [...sim.recordDirty],
         deleted: [...sim.recordDeleted],
@@ -636,7 +652,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.52`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.53`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -2383,46 +2399,6 @@ export function createSimulator(deps) {
     return rec;
   }
 
-  const focusText = (m) => {
-    const f = focusOf(heroOf(m.hero), m);
-    return f === "keep" ? "読み込んだ値のまま" : FOCUS_LABEL[f] ?? f;
-  };
-
-  // 2つの記録の自軍の違い（prev → cur）。武将を入れ替えた枠は、武将の入れ替えだけを出す
-  function recordChanges(prev, cur) {
-    const out = [];
-    const v = (x) => (x === "" || x == null ? "なし" : String(x));
-    const arrow = (a, b) => `${v(a)}→${v(b)}`;
-    const p = prev.team;
-    const c = cur.team;
-    if (p.troopType !== c.troopType) out.push(`兵種 ${arrow(troopLabel(p.troopType), troopLabel(c.troopType))}`);
-    if ((p.barracks ?? 0) !== (c.barracks ?? 0)) out.push(`施設の兵種Lv ${arrow(p.barracks ?? 0, c.barracks ?? 0)}`);
-    if (prev.ally.factionLv !== cur.ally.factionLv) out.push(`勢力属性バフLv ${arrow(prev.ally.factionLv, cur.ally.factionLv)}`);
-    if (prev.ally.clan !== cur.ally.clan) out.push(`家門属性バフLv ${arrow(prev.ally.clan, cur.ally.clan)}`);
-    ROLES.forEach((role, i) => {
-      const a = p.members[i];
-      const b = c.members[i];
-      const head = ROLE_LABEL[role];
-      if ((a.hero || "") !== (b.hero || "")) {
-        out.push(`${head} ${arrow(a.hero, b.hero)}`);
-        return;
-      }
-      if (!b.hero) return;
-      const who = `${head}の${b.hero}`;
-      [0, 1].forEach((k) => {
-        if ((a.skills[k] || "") !== (b.skills[k] || "")) out.push(`${who}：第${k + 1}戦法 ${arrow(a.skills[k], b.skills[k])}`);
-      });
-      const bx = (m) => bingxueText(m.bingxue) || "なし";
-      if (bx(a) !== bx(b)) out.push(`${who}：兵学 ${arrow(bx(a), bx(b))}`);
-      if (Number(a.level) !== Number(b.level)) out.push(`${who}：Lv ${arrow(a.level, b.level)}`);
-      if (Number(a.bt) !== Number(b.bt)) out.push(`${who}：${arrow(`${a.bt}凸`, `${b.bt}凸`)}`);
-      if (Number(a.troops) !== Number(b.troops)) out.push(`${who}：兵力 ${arrow(a.troops, b.troops)}`);
-      if (focusText(a) !== focusText(b)) out.push(`${who}：振り先 ${arrow(focusText(a), focusText(b))}`);
-      if ((a.speedOrder || "") !== (b.speedOrder || "")) out.push(`${who}：速度順 ${arrow(SPEED_ORDER[a.speedOrder || ""], SPEED_ORDER[b.speedOrder || ""])}`);
-    });
-    return out;
-  }
-
   // 勝敗（引き分けは優勢・劣勢に分ける。分けられない古い形は引き分けをまとめる）
   function recordOutcomeText(r) {
     const c = r.counts;
@@ -2449,41 +2425,36 @@ export function createSimulator(deps) {
   function landRecordsHtml(land) {
     const list = landRecordsOf(land);
     if (!list.length) return "";
-    const byTime = [...list].sort((a, b) => a.at - b.at);
-    const prevOf = new Map(byTime.map((r, i) => [r.id, byTime[i - 1] ?? null]));
     const best = bestRecord(list);
-    const shown = sim.landRecordSort === "new" ? [...byTime].reverse() : [...list].sort((a, b) => compareRecord(b, a) || b.at - a.at);
+    const shown = sim.landRecordSort === "new" ? [...list].sort((a, b) => b.at - a.at) : [...list].sort((a, b) => compareRecord(b, a) || b.at - a.at);
     const sortSwitch = `<div class="segmented sim-record-sort" role="group" aria-label="記録の並び">${[["score", "点数順"], ["new", "新しい順"]].map(([k, v]) =>
       `<button type="button" class="${sim.landRecordSort === k ? "active" : ""}" aria-pressed="${sim.landRecordSort === k}" data-action="sim-land-record-sort" data-sort="${k}">${v}</button>`).join("")}</div>`;
     const row = (r) => {
-      const prev = prevOf.get(r.id);
-      const changes = prev ? recordChanges(prev, r) : [];
-      const delta = prev ? Math.round((r.result.score - prev.result.score) * 10) / 10 : 0;
+      const heroes = r.team.members.map((m) => m.hero).filter(Boolean).join("・") || "武将なし";
       const members = ROLES.map((role, i) => {
         const m = r.team.members[i];
         if (!m.hero) return "";
         const bx = bingxueText(m.bingxue);
         return `<div><strong>${ROLE_LABEL[role]}</strong> ${escapeHtml(m.hero)}（Lv${escapeHtml(m.level)}・${escapeHtml(m.bt)}凸）${escapeHtml(m.skills.filter(Boolean).join("・") || "戦法なし")}${bx ? `<br /><span class="muted">兵学 ${escapeHtml(bx)}</span>` : ""}</div>`;
       }).join("");
-      const diff = prev
-        ? `<div class="sim-record-diff"><span class="badge ${delta > 0 ? "success" : delta < 0 ? "danger" : "info"}">${delta > 0 ? "+" : ""}${scoreText(delta)}点</span> 前の記録（${escapeHtml(dateText(prev.at))}）から：${changes.length ? escapeHtml(changes.join("、")) : "自軍は同じ（500戦ごとの結果のぶれ）"}</div>`
-        : `<div class="sim-record-diff muted">この守備軍の最初の記録</div>`;
-      return `<div class="sim-record${r === best ? " is-best" : ""}">
-        <div class="sim-record-head"><strong>${scoreText(r.result.score)}点</strong>${r === best ? ` <span class="badge success">最高</span>` : ""}<span>${escapeHtml(recordOutcomeText(r.result))}</span><small class="muted">${escapeHtml(dateText(r.at))}・${escapeHtml(troopLabel(r.team.troopType))}${r.auto ? "・自動で記録" : ""}</small></div>
-        <div class="sim-team-line">${members}</div>
-        ${diff}
-        <label class="field sim-record-memo"><span class="field-label">メモ</span><input data-sim-land-record-memo="${escapeAttr(r.id)}" value="${escapeAttr(r.memo)}" maxlength="200" placeholder="気づいたことなど" /></label>
-        <div class="button-row"><button type="button" class="secondary-button compact-button" data-action="sim-land-record-load" data-id="${escapeAttr(r.id)}">自軍に読み込む</button><button type="button" class="secondary-button compact-button" data-action="sim-land-record-delete" data-id="${escapeAttr(r.id)}">削除</button></div>
-      </div>`;
+      return `<details class="sim-record${r === best ? " is-best" : ""}" data-sim-record-id="${escapeAttr(r.id)}" ${sim.landRecordOpen.has(r.id) ? "open" : ""}>
+        <summary class="sim-record-head"><strong>${scoreText(r.result.score)}点</strong>${r === best ? ` <span class="badge success">最高</span>` : ""}<span>${escapeHtml(recordOutcomeText(r.result))}</span><small class="muted">${escapeHtml(dateText(r.at))}・${escapeHtml(troopLabel(r.team.troopType))}・${escapeHtml(heroes)}${r.auto ? "・自動で記録" : ""}${r.memo ? `・${escapeHtml(r.memo)}` : ""}</small></summary>
+        <div class="sim-record-body">
+          <div class="sim-team-line">${members}</div>
+          <label class="field sim-record-memo"><span class="field-label">メモ</span><input data-sim-land-record-memo="${escapeAttr(r.id)}" value="${escapeAttr(r.memo)}" maxlength="200" placeholder="気づいたことなど" /></label>
+          <div class="button-row"><button type="button" class="secondary-button compact-button" data-action="sim-land-record-load" data-id="${escapeAttr(r.id)}">自軍に読み込む</button><button type="button" class="secondary-button compact-button" data-action="sim-land-record-delete" data-id="${escapeAttr(r.id)}">削除</button></div>
+        </div>
+      </details>`;
     };
     const head = shown.slice(0, LAND_RECORDS_SHOW).map(row).join("");
     const rest = shown.slice(LAND_RECORDS_SHOW);
-    return `<div class="card sim-records">
-      <div class="card-header"><div><h2>記録 <small class="muted">${list.length}件</small></h2><small>この守備軍の500戦の結果と、そのときの自軍です。最高点を超えたときは自動で残ります。${escapeHtml(recordPlaceText())}</small></div></div>
+    return `<details class="card sim-records" data-sim-records-card ${sim.landRecordsOpen ? "open" : ""}>
+      <summary><strong>記録</strong><small class="muted">${list.length}件・最高${scoreText(best.result.score)}点</small></summary>
+      <p class="muted sim-records-about">この守備軍の500戦の結果と、そのときの自軍です。最高点を超えたときは自動で残ります。${escapeHtml(recordPlaceText())}</p>
       ${sortSwitch}
       ${head}
       ${rest.length ? `<details class="sim-records-more"><summary>ほか${rest.length}件</summary>${rest.map(row).join("")}</details>` : ""}
-    </div>`;
+    </details>`;
   }
 
   function tierHtml() {
