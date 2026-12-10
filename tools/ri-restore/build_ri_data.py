@@ -1097,6 +1097,16 @@ REPORT_CHECK_3_PATCHES = [
 ]
 CORE_PATCHES += REPORT_CHECK_3_PATCHES
 
+# 戮力同心（2.10.51）：ゲーム内戦報では、装備した武将の行動開始時（準備期間）に「戮力同心-予備」が発動して回復する。
+# 元の計算はターンの始めに発動していたので、自身の行動の前（beforeAction）にする。
+# 1回の回復量は戦報（統率448・兵力約4,570で637・658・707）と計算（635〜699）で合っている。
+# 戦報との合計の比べ（1.47倍）はほとんど変わらない（1.46倍）。
+RIKURYOKU_TIMING_PATCHES = [
+    ("戮力同心:Z({type:`指揮`,triggers:[`turnStart`],replaceStructuredTriggers:!0,followUpTriggers:[`turnStart`]})",
+     "戮力同心:Z({type:`指揮`,triggers:[`beforeAction`],replaceStructuredTriggers:!0,followUpTriggers:[`beforeAction`]})"),
+]
+CORE_PATCHES += RIKURYOKU_TIMING_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
