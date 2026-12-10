@@ -165,7 +165,7 @@ var tg=e=>{let t=(e.name_jp||e.name).normalize(`NFKC`).trim().match(/^(.*?)(III|
 var rgCache=new Map,rg=e=>{let t=e.name_jp||e.name,n=rgCache.get(t);return n===void 0&&(n=t.normalize(`NFKC`).trim(),rgCache.set(t,n)),n};
 var igCache=new Map,ig=(e,t)=>{let n=igCache.get(t);return n===void 0&&(n=t.normalize(`NFKC`),igCache.set(t,n)),e.traits.some(e=>rg(e)===n)};
 var ag=(e,t,n)=>{if(ig(e,`古狸`)){let r=t.filter(t=>t.id!==e.id);r.length===2&&r[0].faction&&r[0].faction===r[1].faction&&r[0].faction!==e.faction&&(e.faction=r[0].faction,e.specialState.oldTanukiFactionChanged=1,n(e,`古狸: ${e.name}の勢力を${e.faction}として扱う`))}if(ig(e,`老獪`)){let r=t.find(e=>e.role===`main`);if(!r?.faction||r.faction===e.faction)return;e.faction=r.faction,e.specialState.oldCunningFactionChanged=1,n(e,`老獪: ${e.name}の勢力を${e.faction}として扱う`)}};
-var og=e=>{let t={剛猛I:1.1,剛猛II:1.2,剛猛III:1.3,忍耐I:.9,忍耐II:.8,忍耐III:.7};return e.traits.reduce((e,n)=>e*(t[rg(n)]??1),1)};
+var og=e=>{let t={剛猛I:1.1,剛猛II:1.3,剛猛III:1.5,忍耐I:.9,忍耐II:.8,忍耐III:.7};return e.traits.reduce((e,n)=>e*(t[rg(n)]??1),1)};
 var sg=e=>ig(e,`威迫Ⅱ`)?1.2:1;
 var cg=e=>ig(e,`不死身`)||ig(e,`無傷の誇り`)?.0832:.104;
 var lg=(e,t)=>e.traits.reduce((e,n)=>e+(t[rg(n)]??0),0);
