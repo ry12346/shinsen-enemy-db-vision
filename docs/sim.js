@@ -39,6 +39,9 @@
 //              その守備軍の最高点を超えたら自動で残し（最初の1件も）、ほかは結果の「この結果を記録」で残す。守備軍ごとに LAND_RECORDS_MAX 件まで
 //              （超えたら点の低い記録から消す。最高点の記録は消さない）。記録ごとに、時刻順でひとつ前の記録から変えたところと点の差を出す。
 //              「自軍に読み込む」で、その記録の自軍と属性バフに戻せる。並びは点数順か新しい順（選んだほうを残す）
+//              Discord連携していれば、記録をアカウントにも保存する（API sim_land_records / sim_land_records_sync）。
+//              開いたときにアカウントの記録を読み、端末の記録はその写し。この端末で初めて連携したときは、端末の記録をアカウントへ送る。
+//              送れなかった変更（dirty：足した・書き換えた記録、deleted：消した記録）は端末に残し、次に開いたときに送る
 //   模擬対戦  … 敵軍はテンプレ・マイ編成から読み込む（土地守備軍は模擬開拓で使うので出さない。2.10.17 から）
 //              入力欄は模擬開拓と同じく、敵軍が先・自軍が後
 //   最適化    … 戦法の最適化は模擬対戦（相手は敵軍）と模擬開拓（相手は守備軍）の両方にある。条件はそれぞれの1戦・500戦と同じ。
@@ -486,6 +489,15 @@ export function createSimulator(deps) {
     // 模擬開拓の記録：守備軍のid → 記録の配列（時刻順）。landRecordSort：score＝点数順、new＝新しい順
     landRecords: {},
     landRecordSort: "score",
+    // アカウントへの保存。recordAccount：今つながっている連携アカウントのid（つながっていなければ null）。
+    // recordSync：local＝連携していない、linked＝アカウントに保存している、error＝つながらない（端末だけ）、null＝まだ確かめていない
+    // recordSyncedAccount：端末の記録が、どのアカウントの写しか。recordDirty・recordDeleted：まだアカウントに送れていない記録のid
+    recordAccount: null,
+    recordSync: null,
+    recordSyncedAccount: null,
+    recordDirty: new Set(),
+    recordDeleted: new Set(),
+    recordSyncWarned: false,
     tier: null,
     tierSubmit: true,
     tierBt: 5,
@@ -532,6 +544,11 @@ export function createSimulator(deps) {
       if (clean.length) sim.landRecords[id] = clean.slice(-LAND_RECORDS_MAX);
     }
     if (saved?.sort === "new") sim.landRecordSort = "new";
+    if (typeof saved?.account === "string" && saved.account) {
+      sim.recordSyncedAccount = saved.account;
+      for (const id of Array.isArray(saved.dirty) ? saved.dirty : []) sim.recordDirty.add(String(id));
+      for (const id of Array.isArray(saved.deleted) ? saved.deleted : []) sim.recordDeleted.add(String(id));
+    }
   } catch {
     // 記録がなくても動く
   }
@@ -596,7 +613,13 @@ export function createSimulator(deps) {
   // 残せたら true（容量いっぱいなどで残せないときは、画面で知らせる）
   const persistLandRecords = () => {
     try {
-      window.localStorage.setItem(LAND_RECORDS_KEY, JSON.stringify({ byLand: sim.landRecords, sort: sim.landRecordSort }));
+      window.localStorage.setItem(LAND_RECORDS_KEY, JSON.stringify({
+        byLand: sim.landRecords,
+        sort: sim.landRecordSort,
+        account: sim.recordSyncedAccount,
+        dirty: [...sim.recordDirty],
+        deleted: [...sim.recordDeleted],
+      }));
       return true;
     } catch {
       return false;
@@ -1387,7 +1410,7 @@ export function createSimulator(deps) {
     });
     try {
       await ensureData();
-      await loadServer();
+      await Promise.all([loadServer(), loadLandRecords()]);
     } catch (error) {
       sim.error = `模擬戦のデータを読み込めませんでした（${error.message}）`;
     }
@@ -2145,13 +2168,173 @@ export function createSimulator(deps) {
   }
 
   // ------------------------------------------------------------ 模擬開拓の記録
-  // 500戦の結果を、そのときの自軍と一緒に守備軍ごとに残す（端末の中だけ。サーバーには送らない）
+  // 500戦の結果を、そのときの自軍と一緒に守備軍ごとに残す（端末に残し、Discord連携していればアカウントにも保存する）
   const recordKey = (land) => String(land?.id ?? "");
   const landRecordsOf = (land) => (land ? sim.landRecords[recordKey(land)] ?? [] : []);
   // 点の高いほう（同じ点なら勝利の多いほう）が上
   const compareRecord = (a, b) => a.result.score - b.result.score || a.result.win - b.result.win;
   const bestRecord = (list) => list.reduce((best, r) => (!best || compareRecord(r, best) > 0 ? r : best), null);
   const findRecord = (id) => Object.values(sim.landRecords).flat().find((r) => r.id === id) ?? null;
+  let recordFlush = Promise.resolve();
+  const recordLandId = (id) => Object.keys(sim.landRecords).find((key) => sim.landRecords[key].some((r) => r.id === id)) ?? null;
+
+  // ---- アカウントへの保存
+  // 足した・書き換えた記録（dirty）と消した記録（deleted）を覚える。端末の記録がアカウントの写しでなければ覚えない
+  // （まだ連携していない端末の記録は、連携したときにまとめて送る）
+  function markRecordDirty(id) {
+    if (!sim.recordSyncedAccount) return;
+    sim.recordDeleted.delete(id);
+    sim.recordDirty.add(id);
+  }
+  function markRecordDeleted(id) {
+    sim.recordDirty.delete(id);
+    if (sim.recordSyncedAccount) sim.recordDeleted.add(id);
+  }
+  const recordWire = (id) => {
+    const landId = recordLandId(id);
+    const record = landId ? findRecord(id) : null;
+    return record ? { landId, record } : null;
+  };
+
+  // 送る数が多いときは分けて送る。list：最後にアカウントの記録をすべて返してもらう
+  async function sendLandRecords(account, upsert, deleteIds, list) {
+    const step = 200;
+    let response = null;
+    let i = 0;
+    let j = 0;
+    do {
+      const up = upsert.slice(i, i + step);
+      const del = deleteIds.slice(j, j + step);
+      i += up.length;
+      j += del.length;
+      const last = i >= upsert.length && j >= deleteIds.length;
+      response = await apiRequest("sim_land_records_sync", { accountId: account, upsert: up, deleteIds: del, list: list && last });
+      if (!response?.linked) return response;
+    } while (i < upsert.length || j < deleteIds.length);
+    return response;
+  }
+
+  // アカウントの記録を守備軍ごとに分ける。守備軍ごとに LAND_RECORDS_MAX 件を超えた分（別の端末で同時に足したときなど）は消す
+  function groupLandRecords(rows) {
+    const byLand = {};
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const rec = cleanLandRecord(row?.record);
+      const key = String(row?.landId ?? "");
+      if (!rec || !key) continue;
+      (byLand[key] ??= []).push(rec);
+    }
+    const extra = [];
+    for (const key of Object.keys(byLand)) {
+      let list = byLand[key].sort((a, b) => a.at - b.at);
+      while (list.length > LAND_RECORDS_MAX) {
+        const top = bestRecord(list);
+        const worst = list.filter((r) => r !== top).reduce((w, r) => (!w || compareRecord(r, w) < 0 || (compareRecord(r, w) === 0 && r.at < w.at) ? r : w), null);
+        extra.push(worst.id);
+        list = list.filter((r) => r !== worst);
+      }
+      byLand[key] = list;
+    }
+    return { byLand, extra };
+  }
+
+  // 模擬戦を開くたびに：アカウントの記録を読む（別の端末で足した記録も出る）。連携していなければ端末の記録だけで動く
+  async function loadLandRecords() {
+    await recordFlush; // 送っている途中の変更を先に済ませる
+    let response;
+    try {
+      response = await apiRequest("sim_land_records");
+    } catch {
+      sim.recordSync = "error";
+      sim.recordAccount = null;
+      return;
+    }
+    if (!response?.linked || !response.accountId) {
+      sim.recordSync = "local";
+      sim.recordAccount = null;
+      return;
+    }
+    const account = String(response.accountId);
+    let rows = response.records ?? [];
+    let upsert = [];
+    let deleteIds = [];
+    if (!sim.recordSyncedAccount) {
+      // この端末で初めて連携した：端末の記録をアカウントへ送る（同じ記録はアカウントのほうを上書き）
+      upsert = Object.entries(sim.landRecords).flatMap(([landId, list]) => list.map((record) => ({ landId, record })));
+    } else if (sim.recordSyncedAccount === account) {
+      upsert = [...sim.recordDirty].map(recordWire).filter(Boolean);
+      deleteIds = [...sim.recordDeleted];
+    }
+    // 別のアカウントの写しだったときは、端末の記録をこのアカウントの記録に入れ替える（前のアカウントの記録はそちらに残っている）
+    try {
+      if (upsert.length || deleteIds.length) {
+        const synced = await sendLandRecords(account, upsert, deleteIds, true);
+        if (!synced?.linked) {
+          sim.recordSync = "local";
+          sim.recordAccount = null;
+          return;
+        }
+        rows = synced.records ?? [];
+      }
+    } catch {
+      sim.recordSync = "error";
+      sim.recordAccount = null;
+      return;
+    }
+    const { byLand, extra } = groupLandRecords(rows);
+    sim.landRecords = byLand;
+    sim.recordSyncedAccount = account;
+    sim.recordAccount = account;
+    sim.recordSync = "linked";
+    sim.recordDirty.clear();
+    sim.recordDeleted.clear();
+    for (const id of extra) sim.recordDeleted.add(id);
+    persistLandRecords();
+    if (extra.length) flushLandRecords();
+  }
+
+  // 変更をアカウントへ送る（順番に1つずつ）。送れなければ端末に残し、次に開いたときに送る
+  function flushLandRecords() {
+    recordFlush = recordFlush.then(async () => {
+      const account = sim.recordAccount;
+      if (!account || (!sim.recordDirty.size && !sim.recordDeleted.size)) return;
+      const ids = [...sim.recordDirty];
+      const deleteIds = [...sim.recordDeleted];
+      sim.recordDirty.clear();
+      sim.recordDeleted.clear();
+      let failed = false;
+      try {
+        const response = await sendLandRecords(account, ids.map(recordWire).filter(Boolean), deleteIds, false);
+        if (!response?.linked) {
+          failed = true;
+          sim.recordAccount = null;
+          sim.recordSync = "local";
+        }
+      } catch {
+        failed = true;
+        sim.recordAccount = null;
+        sim.recordSync = "error";
+      }
+      if (failed) {
+        // 送る途中で変わった分はそのまま、送れなかった分を戻す
+        for (const id of ids) if (!sim.recordDeleted.has(id) && findRecord(id)) sim.recordDirty.add(id);
+        for (const id of deleteIds) if (!sim.recordDirty.has(id)) sim.recordDeleted.add(id);
+        if (!sim.recordSyncWarned) {
+          sim.recordSyncWarned = true;
+          showToast("アカウントに記録を保存できませんでした。この端末には残っているので、次に開いたときにもう一度保存します。", "error");
+        }
+      }
+      persistLandRecords();
+      if (!failed && (sim.recordDirty.size || sim.recordDeleted.size)) flushLandRecords();
+    });
+    return recordFlush;
+  }
+
+  // 記録のカードの説明：どこに残っているか
+  function recordPlaceText() {
+    if (sim.recordSync === "linked") return "Discord連携しているアカウントに保存しています。別の端末でも同じ記録を見られます";
+    if (sim.recordSync === "error" && sim.recordSyncedAccount) return "アカウントにつながらないため、今はこの端末に残しています。次に開いたときにアカウントへ保存します";
+    return "この端末だけに残ります。設定でDiscordと連携すると、アカウントに保存して別の端末でも見られます";
+  }
   const scoreText = (v) => String(Math.round(Number(v) * 10) / 10);
 
   function recordFromMany(many) {
@@ -2190,10 +2373,13 @@ export function createSimulator(deps) {
       const top = bestRecord(next);
       const worst = next.filter((r) => r !== top).reduce((w, r) => (!w || compareRecord(r, w) < 0 || (compareRecord(r, w) === 0 && r.at < w.at) ? r : w), null);
       next = next.filter((r) => r !== worst);
+      markRecordDeleted(worst.id);
     }
     sim.landRecords[key] = next;
     many.recordedId = rec.id;
+    markRecordDirty(rec.id);
     if (!persistLandRecords()) showToast("この端末に記録を残せませんでした（ブラウザの保存領域がいっぱいか、保存できない設定です）。", "error");
+    flushLandRecords();
     return rec;
   }
 
@@ -2293,7 +2479,7 @@ export function createSimulator(deps) {
     const head = shown.slice(0, LAND_RECORDS_SHOW).map(row).join("");
     const rest = shown.slice(LAND_RECORDS_SHOW);
     return `<div class="card sim-records">
-      <div class="card-header"><div><h2>記録 <small class="muted">${list.length}件</small></h2><small>この守備軍の500戦の結果と、そのときの自軍です。最高点を超えたときは自動で残ります。この端末だけに残ります</small></div></div>
+      <div class="card-header"><div><h2>記録 <small class="muted">${list.length}件</small></h2><small>この守備軍の500戦の結果と、そのときの自軍です。最高点を超えたときは自動で残ります。${escapeHtml(recordPlaceText())}</small></div></div>
       ${sortSwitch}
       ${head}
       ${rest.length ? `<details class="sim-records-more"><summary>ほか${rest.length}件</summary>${rest.map(row).join("")}</details>` : ""}
@@ -2576,7 +2762,9 @@ export function createSimulator(deps) {
       const rec = findRecord(target.dataset.simLandRecordMemo);
       if (rec) {
         rec.memo = target.value.trim().slice(0, 200);
+        markRecordDirty(rec.id);
         if (!persistLandRecords()) showToast("この端末にメモを残せませんでした。", "error");
+        flushLandRecords();
       }
       return true;
     }
@@ -3112,7 +3300,9 @@ export function createSimulator(deps) {
           if (!sim.landRecords[key].length) delete sim.landRecords[key];
         }
         if (sim.landMany?.recordedId === id) sim.landMany.recordedId = null;
+        markRecordDeleted(id);
         persistLandRecords();
+        flushLandRecords();
         renderInPlace();
       } else if (action === "sim-land-record-sort") {
         sim.landRecordSort = button.dataset.sort === "new" ? "new" : "score";
