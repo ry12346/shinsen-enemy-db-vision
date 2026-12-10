@@ -959,6 +959,30 @@ BALANCE_PATCHES = [
 ]
 CORE_PATCHES += BALANCE_PATCHES
 
+# 実際の戦報との比べ（2.10.48）。2026-12 の戦報24戦（武田信玄の部隊と徳川家康の部隊・伊達政宗の部隊と龍造寺隆信の部隊、両軍とも高凸）を、
+# 凸・Lv・兵力・兵学・戦法を同じにして300戦ずつ計算し、戦報に出る戦法ごとの発動・撃破・救援と比べた。三州総大将・伊達の粋・攻其不備・
+# 風流武者・瞬息万変などは0.95〜1.05倍で合っていて、次の3つが大きくずれていた（比＝計算÷戦報、1戦あたりの合計）。
+# - 風林火山（武田信玄）：ダメージ0.54倍。元の計算は1・3・5・7ターン目にだけ旗の効果を出していた（1戦に4回）。戦報では1戦に平均7.8回
+#   （早く終わった戦闘を除くと8〜9回）発動していて、旗は2ターンごとに切り替わり、効果は毎ターン出る。毎ターン出す（林・林・火・火・山・山・風・風）。
+#   風・山の与ダメージ上昇／被ダメージ低下は、毎ターン付け直すので1ターンにする（同じ旗の2ターンに効く。切り替わった後に残らない）。→ 1.01倍
+# - 肥前の熊（龍造寺隆信）：ダメージ1.61倍、1回の発動で約1.9倍。元の計算は攻撃側を武勇＋統率、防御側を統率にしていて、統率の分がそのまま
+#   上乗せされていた。説明は「ダメージ率70%、さらに統率依存」なので、普通の兵刃ダメージ（武勇と統率）にし、ダメージ率を統率で伸ばす
+#   （n_：統率100を超えた1あたり +0.1%。ほかの「○○依存」と同じ）。→ 1.12倍（伸ばさないと0.81倍）
+# - 三河弓兵隊：回復0.51〜0.75倍。元の計算は回復量をダメージを受けた武将の統率で決めていて、統率の低い武将はほとんど回復しなかった。
+#   ほかの回復の戦法（戮力同心など）と同じく、戦法を持つ武将の統率で決める。→ 徳川家康のもの 0.84→0.99倍
+# 調べたが直していないもの：自立の志は戦報の発動が1戦1.0回、計算は約1.4回（13戦で、負けた戦闘でも1.36回）。仕組みの誤りは見つからず、
+# 件数が少ないので変えない。
+REPORT_CHECK_PATCHES = [
+    ("if(e.turn<1||e.turn%2==0)return!0;let n=((e.caster.specialState.furinInitialPhase",
+     "if(e.turn<1)return!0;let n=((e.caster.specialState.furinInitialPhase"),
+    ("t.addTimedModifier(e,r,`attackDamage`,n,2,1)})}else if(n===1)Nv", "t.addTimedModifier(e,r,`attackDamage`,n,1,1)})}else if(n===1)Nv"),
+    ("t.addTimedModifier(e,r,`physicalDamageTaken`,-n,2,1)})}return!0}", "t.addTimedModifier(e,r,`physicalDamageTaken`,-n,1,1)})}return!0}"),
+    ("t.dealSkillDamage(e,n,o,`physical`,{attackStats:[`val`,`lea`],defenseStats:[`lea`],coefficient:.9})",
+     "t.dealSkillDamage(e,n,n_(o,t.statOf(e.caster,`lea`)),`physical`)"),
+    ("return t.roll(e.rng,r)&&t.healBySkill({...e,caster:n},n,65,`leadership`),!0}", "return t.roll(e.rng,r)&&t.healBySkill(e,n,65,`leadership`),!0}"),
+]
+CORE_PATCHES += REPORT_CHECK_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
