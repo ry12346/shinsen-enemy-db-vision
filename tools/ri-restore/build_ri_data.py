@@ -959,6 +959,163 @@ BALANCE_PATCHES = [
 ]
 CORE_PATCHES += BALANCE_PATCHES
 
+# 実際の戦報との比べ（2.10.48）。2026-12 の戦報24戦（武田信玄の部隊と徳川家康の部隊・伊達政宗の部隊と龍造寺隆信の部隊、両軍とも高凸）を、
+# 凸・Lv・兵力・兵学・戦法を同じにして300戦ずつ計算し、戦報に出る戦法ごとの発動・撃破・救援と比べた。三州総大将・伊達の粋・攻其不備・
+# 風流武者・瞬息万変などは0.95〜1.05倍で合っていて、次の3つが大きくずれていた（比＝計算÷戦報、1戦あたりの合計）。
+# - 風林火山（武田信玄）：ダメージ0.54倍。元の計算は1・3・5・7ターン目にだけ旗の効果を出していた（1戦に4回）。戦報では1戦に平均7.8回
+#   （早く終わった戦闘を除くと8〜9回）発動していて、旗は2ターンごとに切り替わり、効果は毎ターン出る。毎ターン出す（林・林・火・火・山・山・風・風）。
+#   風・山の与ダメージ上昇／被ダメージ低下は、毎ターン付け直すので1ターンにする（同じ旗の2ターンに効く。切り替わった後に残らない）。→ 1.01倍
+# - 肥前の熊（龍造寺隆信）：ダメージ1.61倍、1回の発動で約1.9倍。元の計算は攻撃側を武勇＋統率、防御側を統率にしていて、統率の分がそのまま
+#   上乗せされていた。説明は「ダメージ率70%、さらに統率依存」なので、普通の兵刃ダメージ（武勇と統率）にし、ダメージ率を統率で伸ばす
+#   （n_：統率100を超えた1あたり +0.1%。ほかの「○○依存」と同じ）。→ 1.12倍（伸ばさないと0.81倍）
+# - 三河弓兵隊：回復0.51〜0.75倍。元の計算は回復量をダメージを受けた武将の統率で決めていて、統率の低い武将はほとんど回復しなかった。
+#   ほかの回復の戦法（戮力同心など）と同じく、戦法を持つ武将の統率で決める。→ 徳川家康のもの 0.84→0.99倍
+# 調べたが直していないもの：自立の志は戦報の発動が1戦1.0回、計算は約1.4回（13戦で、負けた戦闘でも1.36回）。仕組みの誤りは見つからず、
+# 件数が少ないので変えない。
+REPORT_CHECK_PATCHES = [
+    ("if(e.turn<1||e.turn%2==0)return!0;let n=((e.caster.specialState.furinInitialPhase",
+     "if(e.turn<1)return!0;let n=((e.caster.specialState.furinInitialPhase"),
+    ("t.addTimedModifier(e,r,`attackDamage`,n,2,1)})}else if(n===1)Nv", "t.addTimedModifier(e,r,`attackDamage`,n,1,1)})}else if(n===1)Nv"),
+    ("t.addTimedModifier(e,r,`physicalDamageTaken`,-n,2,1)})}return!0}", "t.addTimedModifier(e,r,`physicalDamageTaken`,-n,1,1)})}return!0}"),
+    ("t.dealSkillDamage(e,n,o,`physical`,{attackStats:[`val`,`lea`],defenseStats:[`lea`],coefficient:.9})",
+     "t.dealSkillDamage(e,n,n_(o,t.statOf(e.caster,`lea`)),`physical`)"),
+    ("return t.roll(e.rng,r)&&t.healBySkill({...e,caster:n},n,65,`leadership`),!0}", "return t.roll(e.rng,r)&&t.healBySkill(e,n,65,`leadership`),!0}"),
+]
+CORE_PATCHES += REPORT_CHECK_PATCHES
+
+# 実際の戦報との比べ・その2（2.10.49）。2026-12 の戦報29戦（前田利家・柴田勝家・まつの部隊、立花誾千代・北条氏康・立花道雪の部隊、
+# 豊臣秀吉・ねねの部隊 対 伊達政宗の部隊）を、凸・Lv・兵力・兵学・戦法・戦法Lvを同じにして300戦ずつ計算して比べた。
+#
+# (1) データ帳から足した戦法のうち、能動と指揮の6つは説明だけ登録されていて、戦闘の処理がなかった
+#     （能動は「発動」だけ出て効果なし、指揮は発動もしない。突撃はデータの数値で動いていた）。説明どおりに足す。
+# - 武者の覚え：敵軍全体に潰走（2ターン・108%）。すでに潰走なら代わりに兵刃140%。
+#   前田利家の部隊（11戦）で、戦報は1戦平均5,400・計算0 → 1.09倍。勝ち数は実戦7に対し4.1 → 6.7。
+# - 戦々恐々：敵軍単体に兵刃166%と計略166%、速度-20（2ターン）。戦報は1戦1,450〜7,268（4戦）。
+# - 雨夜手拍子（小早川秀包）：敵軍2名に兵刃110%。2ターンの間、固有戦法以外の能動戦法の与ダメージ+35%（武勇依存）。
+#   大将技：その2ターンに固有以外の能動戦法が発動すると自身を回復（40%・武勇）。発動後1ターン再発動不可。
+#   固有以外の能動だけに効く与ダメージ上昇がなかったので nonUniqueActiveDamageBonus を足す。
+# - 種子島銃（種子島時堯）：大将（自身以外）のクールタイム付き固有戦法の発動率+15%（知略依存。松柏之操と同じ Lm）を、次にその戦法が
+#   発動するまで。その発動のとき、自身が敵軍2名に計略152%。発動後1ターン再発動不可。発動率は専用の tanegashimaUniqueBonus で足す
+#   （ほかの戦法の uniqueActivationRateBonus と期限が混ざらないように）。
+# - 三階菅笠（佐々成政）：毎ターンの始め（2ターン目から）に、自身と武勇の最も高い友軍それぞれについて、前のターンに受けたダメージの
+#   合計が最大兵力の20%以上なら35%（両者の武勇の平均に依存）でその武将を回復（146%・武勇）、そうでなければ35%で敵軍単体に兵刃160%。
+#   大将技：発動のたびに1ターン武勇+8（武勇依存・2回まで）。前のターンに受けたダメージは lx（兵力を減らす処理）で武将ごとに数える。
+#   説明は「それぞれが行動する前」だが、ターンの始めにまとめて判定する（前のターンの値を見るので結果は同じ）。
+# - 南予の知将（土居清良）：3ターン目の終わりまで両軍全体の兵刃ダメージ-30%（知略依存。全員の兵刃被ダメージを下げて表す）。
+#   友軍（自身以外）の通常攻撃の後、35%（知略依存）で敵軍単体に計略112%。
+#
+# (2) 前回の比べで仕組みがずれていたもの
+# - 乱世の華：兵刃・計略とも、攻撃側の能力を2つ足して（武勇＋統率、知略＋速度）防御側の1つと比べていて、ダメージが1.28倍。
+#   説明の「武勇と統率に依存」は普通の兵刃ダメージ（武勇と統率で決まる）のことなので、普通の兵刃・計略ダメージにする。→ 0.96倍
+# - 啄木鳥：兵刃の部分が同じく武勇＋速度を足していた。普通の兵刃ダメージにする（1回あたり約1.1倍。残りは発動回数で戦況次第）。
+# - 百術千慮：元の計算は発動に成功するたびに発動率を上げていたが、説明は「回復確率が5%上昇（最大3回）」。回復確率を上げる。
+#   （運籌決勝は発動率のまま）
+DATABOOK_SKILL_PATCHES = [
+    ("case`千軍辟易`:",
+     "case`武者の覚え`:return wv(e.enemies).forEach(n=>{d_(n,`潰走`)?t.dealSkillDamage(e,n,140,`physical`):u_(e,n,`潰走`,108,2,`physical`)}),!0;"
+     "case`戦々恐々`:{let n=Zg(e,t,e.enemies);return n&&(t.dealSkillDamage(e,n,166,`physical`),n.hp>0&&t.dealSkillDamage(e,n,166,`strategy`),"
+     "n.hp>0&&t.addTimedModifier(e,n,`spd`,-20*t.skillLevelEffectMultiplier(e.skill),2)),!0}"
+     "case`雨夜手拍子`:{if(e.trigger===`ownSkillActivated`)return(e.caster.specialState.amayoHealUntil??0)>=e.turn&&(e.caster.specialState.currentActivatedSkillActive??0)>0"
+     "&&(e.caster.specialState.currentActivatedSkillUnique??0)<=0&&t.healBySkill(e,e.caster,40,`bravery`),!0;"
+     "Qg(e,t,e.enemies,2).forEach(n=>t.dealSkillDamage(e,n,110,`physical`));let n=r_(e.turn,2);"
+     "return e.caster.specialState.nonUniqueActiveDamageBonus=n_(35*t.skillLevelEffectMultiplier(e.skill),X(e.caster,`val`)),"
+     "e.caster.specialState.nonUniqueActiveDamageBonusUntil=n,Jg(e.caster)&&(e.caster.specialState.amayoHealUntil=n),!0}"
+     "case`種子島銃`:{let n=e.allies.find(e=>e.role===`main`);if(e.trigger===`allySkillActivated`){let r=e.eventSubject;"
+     "if(!r||!n||r.id!==n.id||(e.caster.specialState.tanegashimaCharge??0)<=0||(r.specialState.currentActivatedSkillUnique??0)<=0)return!0;"
+     "return e.caster.specialState.tanegashimaCharge=0,r.specialState.tanegashimaUniqueBonus=0,Qg(e,t,e.enemies,2).forEach(n=>t.dealSkillDamage(e,n,152,`strategy`)),!0}"
+     "if(!n||n.hp<=0||n.id===e.caster.id)return!0;let r=n.skills.find(e=>Px(e)&&[`能動`,`突撃`].includes(A_(e)));"
+     "if(!r||!(k_(r)>0||/再発動不可|クールタイム/.test(yv(r))))return Q(e.logs,e,`種子島銃: 大将にクールタイム付きの固有戦法がない`),!0;"
+     "let i=15*t.skillLevelEffectMultiplier(e.skill)+Lm([X(e.caster,`int`)]);return n.specialState.tanegashimaUniqueBonus=i,e.caster.specialState.tanegashimaCharge=1,"
+     "Q(e.logs,e,`種子島銃: ${n.name}の「${r.name_jp||r.name}」発動率+${i.toFixed(2)}%`),!0}"
+     "case`三階菅笠`:{if(e.trigger!==`turnStart`||e.turn<2)return!0;let n=e.allies.filter(t=>t.hp>0&&t.id!==e.caster.id).sort((e,t)=>X(t,`val`)-X(e,`val`))[0],"
+     "r=(X(e.caster,`val`)+(n?X(n,`val`):0))/(n?2:1),i=hv(.35*skLvFactor(e.skill,.35,!1),[r]);[e.caster,...n?[n]:[]].forEach(n=>{if(e.caster.hp<=0||n.hp<=0)return;"
+     "let r=n.specialState,a=r.riDmgTurn===e.turn-1?r.riDmgAmt??0:r.riDmgPrevTurn===e.turn-1?r.riDmgPrev??0:0;if(!t.roll(e.rng,i))return;t.recordActualActivation(e);"
+     "if(a>=n.maxHp*.2)t.healBySkill(e,n,146,`bravery`);else{let n=Zg(e,t,e.enemies);n&&t.dealSkillDamage(e,n,160,`physical`)}"
+     "Jg(e.caster)&&t.addTimedModifier(e,e.caster,`val`,n_(8*t.skillLevelEffectMultiplier(e.skill),X(e.caster,`val`)),1,2)});return!0}"
+     "case`南予の知将`:{if(e.trigger===`preparationTurn`){let n=n_(30*t.skillLevelEffectMultiplier(e.skill),X(e.caster,`int`));"
+     "return[...e.allies,...e.enemies].forEach(r=>t.addTimedModifier(e,r,`physicalDamageTaken`,-n,3,1)),Q(e.logs,e,`南予の知将: 3ターン目終了まで両軍の兵刃ダメージ-${n.toFixed(2)}%`),!0}"
+     "if(e.trigger!==`allyNormalAttack`||!t.roll(e.rng,t_(.35*skLvFactor(e.skill,.35,!1),X(e.caster,`int`))))return!0;"
+     "t.recordActualActivation(e);let n=Zg(e,t,e.enemies);return n&&t.dealSkillDamage(e,n,112,`strategy`),!0}"
+     "case`千軍辟易`:"),
+    ("var P_=[`千成瓢箪`,", "var P_=[`武者の覚え`,`戦々恐々`,`雨夜手拍子`,`種子島銃`,`三階菅笠`,`南予の知将`,`千成瓢箪`,"),
+    ("var x_={三方挟撃:",
+     "var x_={三階菅笠:Z({type:`指揮`,triggers:[`turnStart`],replaceStructuredTriggers:!0,followUpTriggers:[`turnStart`]}),"
+     "南予の知将:Z({type:`指揮`,triggers:[`preparationTurn`,`allyNormalAttack`],replaceStructuredTriggers:!0,followUpTriggers:[`allyNormalAttack`]}),"
+     "種子島銃:Z({type:`能動`,triggers:[`beforeAction`,`allySkillActivated`],replaceStructuredTriggers:!0,followUpTriggers:[`allySkillActivated`]}),"
+     "雨夜手拍子:Z({type:`能動`,triggers:[`beforeAction`,`ownSkillActivated`],replaceStructuredTriggers:!0,followUpTriggers:[`ownSkillActivated`]}),三方挟撃:"),
+    ("var Hg=new Set([`同気連枝`]);", "var Hg=new Set([`同気連枝`,`南予の知将`]);"),
+    ("var Wg=new Set([`松柏之操`]);", "var Wg=new Set([`松柏之操`,`種子島銃`]);"),
+    ("var Kg=new Set([`槍の又左`,", "var Kg=new Set([`雨夜手拍子`,`槍の又左`,"),
+    ("var O_=new Set([`三楽犬`,", "var O_=new Set([`雨夜手拍子`,`種子島銃`,`三楽犬`,"),
+    ("var lx=(e,t,n)=>{let r=Math.min(e.hp,Math.max(0,Math.round(t)));e.hp-=r;",
+     "var lx=(e,t,n)=>{let r=Math.min(e.hp,Math.max(0,Math.round(t)));e.hp-=r;"
+     "{let q=e.specialState,w=q.bingxueCurrentTurn??0;q.riDmgTurn===w?q.riDmgAmt=(q.riDmgAmt??0)+r:(q.riDmgPrevTurn=q.riDmgTurn,q.riDmgPrev=q.riDmgAmt,q.riDmgTurn=w,q.riDmgAmt=r)}"),
+    ("_===`能動`&&n&&Px(n)&&(e.specialState.uniqueActiveDamageBonusUntil??0)>=c&&y.push(Math.max(0,e.specialState.uniqueActiveDamageBonus??0)),",
+     "_===`能動`&&n&&Px(n)&&(e.specialState.uniqueActiveDamageBonusUntil??0)>=c&&y.push(Math.max(0,e.specialState.uniqueActiveDamageBonus??0)),"
+     "_===`能動`&&n&&!Px(n)&&(e.specialState.nonUniqueActiveDamageBonusUntil??0)>=c&&y.push(Math.max(0,e.specialState.nonUniqueActiveDamageBonus??0)),"),
+    ("g=a&&(e.specialState.uniqueActivationRateBonusUntil??0)>=n?(e.specialState.uniqueActivationRateBonus??0)/100:0",
+     "g=(a&&(e.specialState.uniqueActivationRateBonusUntil??0)>=n?(e.specialState.uniqueActivationRateBonus??0)/100:0)+(a?(e.specialState.tanegashimaUniqueBonus??0)/100:0)"),
+    # (2)
+    ("t.dealSkillDamage(e,r,158,`physical`,{attackStats:[`val`,`lea`],defenseStats:[`lea`]});let n=t.statOf(e.caster,`int`)+t.statOf(e.caster,`spd`);"
+     "return t.dealSkillDamage(e,r,Ym(n),`strategy`,{attackStats:[`int`,`spd`],defenseStats:[`int`]}),!0}",
+     "t.dealSkillDamage(e,r,158,`physical`);return t.dealSkillDamage(e,r,158,`strategy`),!0}"),
+    ("t.dealSkillDamage({...e,caster:r},n,160,`physical`,{attackStats:[`val`,`spd`],defenseStats:[`lea`],coefficient:.9})",
+     "t.dealSkillDamage({...e,caster:r},n,160,`physical`)"),
+    ("let o=t.varNumber(e.skill,`self_heal_chance`,.5);o>0&&t.roll(e.rng,o)",
+     "let o=t.varNumber(e.skill,`self_heal_chance`,.5)+(n===`百術千慮`?.05*Math.min(3,e.caster.specialState.unchuKesshoActivationStacks??0):0);o>0&&t.roll(e.rng,o)"),
+    ("p=r===`百術千慮`||r===`運籌決勝`?Math.min(15,", "p=r===`運籌決勝`?Math.min(15,"),
+    ("Q(e.logs,e,`${n}: 発動率が${i.toFixed(2)}%上昇", "Q(e.logs,e,`${n}: ${n===`百術千慮`?`回復確率`:`発動率`}が${i.toFixed(2)}%上昇"),
+]
+CORE_PATCHES += DATABOOK_SKILL_PATCHES
+
+# 実際の戦報との比べ・その3（2.10.50）
+# - 槍の又左：ゲーム内戦報（前田利家が大将）では、強化された通常攻撃は「対象に通常攻撃ダメージが70.00%増加」で本願寺顕如に652、
+#   続けて「槍の又左」のダメージとして、攻撃した相手以外の2人（三好実休751・鈴木佐大夫682）に通常攻撃と同じくらいのダメージが出る。
+#   元の計算は、通常攻撃（増加なし）の後に敵全体（攻撃した相手も含む3人）へダメージ率70%（大将でないと50%）を足していて、
+#   戦報（11戦）の0.60〜0.74倍だった。通常攻撃の与ダメージを+70%（50%）にし、攻撃した相手以外へダメージ率170%（150%）を出す。
+# - 野の虎：「自身の通常攻撃が計略ダメージになる」と大将技（通常攻撃のダメージ率+15%・知略依存）がなかった（データの追加ダメージだけ）。
+#   薩摩鉄砲兵と同じ計略の通常攻撃（satsumaStrategyNormalRate と同じ道）で、ダメージ率100%（大将は+15%を知略で伸ばす）にする。
+#   ゲームの戦報は計略にした通常攻撃を野の虎の撃破に数えている（長宗我部国親：戦報16,076に対し、計算の野の虎は追加ダメージだけで4,151）ので、
+#   ログと戦法ごとの集計の名前を「野の虎」にする（strategyNormalSource。薩摩鉄砲兵は今までどおり）。
+#   また、データの数値だけで動いていた通常攻撃後の計略ダメージ（228%）が、敵ではなく自軍（自身）に当たっていた
+#   （戦報1件の比べで、計算の野の虎の撃破4,151はすべて自身へのダメージだった）。専用の処理で敵軍2名に当てる。
+# - 即断即決：「強化効果を2個解除」と「50%の確率でもう1回」がなかった（データのダメージだけ）。説明どおりにする。50%は戦法Lvで変わらない。
+REPORT_CHECK_3_PATCHES = [
+    ("return(e.caster.specialState.matazaEnhancedNormal??0)<=0||(e.caster.specialState.matazaEnhancedNormal=0,qg(e.enemies).forEach(n=>t.dealSkillDamage(e,n,Jg(e.caster)?70:50,`physical`))),!0;",
+     "return(e.caster.specialState.matazaEnhancedNormal??0)<=0||(e.caster.specialState.matazaEnhancedNormal=0,qg(e.enemies).filter(n=>n.id!==e.target?.id).forEach(n=>t.dealSkillDamage(e,n,Jg(e.caster)?170:150,`physical`))),!0;"),
+    ("l&&y.push(Math.max(0,e.specialState.normalAttackDamageBonus??0));",
+     "l&&y.push(Math.max(0,e.specialState.normalAttackDamageBonus??0));l&&(e.specialState.matazaEnhancedNormal??0)>0&&y.push(Jg(e)?70:50);"),
+    ("S=n.specialState.satsumaStrategyNormalRate??0,", "S=(n.specialState.satsumaStrategyNormalRate??0)||riNonoToraRate(n),"),
+    ("effect:S>0?`薩摩鉄砲兵`:`通常攻撃`,", "effect:S>0?n.specialState.strategyNormalSource??`薩摩鉄砲兵`:`通常攻撃`,"),
+    ("dx(n,S>0?`薩摩鉄砲兵`:`通常攻撃`,e,d,b)", "dx(n,S>0?n.specialState.strategyNormalSource??`薩摩鉄砲兵`:`通常攻撃`,e,d,b)"),
+    ("_=S>0?{id:`troop:satsuma-strategy-normal`,name:`薩摩鉄砲兵`,name_jp:`薩摩鉄砲兵`,", "_=S>0?{id:`troop:satsuma-strategy-normal`,name:n.specialState.strategyNormalSource??`薩摩鉄砲兵`,name_jp:n.specialState.strategyNormalSource??`薩摩鉄砲兵`,"),
+    ("var zv=(e,t,n)=>{",
+     "var riNonoToraRate=e=>{let t=e.skills.find(e=>Fx(e)===`野の虎`);return t?(e.specialState.strategyNormalSource=`野の虎`,100+(Jg(e)?n_(15*yx(t),Yb(e,`int`)):0)):0};\nvar zv=(e,t,n)=>{"),
+    ("case`武者の覚え`:",
+     "case`野の虎`:return Qg(e,t,e.enemies,2).forEach(n=>t.dealSkillDamage(e,n,228,`strategy`)),!0;case`即断即決`:{let n=()=>{let n=Zg(e,t,e.enemies);n&&(zv(e,n,2),t.dealSkillDamage(e,n,206,`strategy`))};return n(),e.rng()<.5&&n(),!0}case`武者の覚え`:"),
+    ("var P_=[`武者の覚え`,", "var P_=[`野の虎`,`即断即決`,`武者の覚え`,"),
+]
+CORE_PATCHES += REPORT_CHECK_3_PATCHES
+
+# 戮力同心（2.10.51）：ゲーム内戦報では、装備した武将の行動開始時（準備期間）に「戮力同心-予備」が発動して回復する。
+# 元の計算はターンの始めに発動していたので、自身の行動の前（beforeAction）にする。
+# 1回の回復量は戦報（統率448・兵力約4,570で637・658・707）と計算（635〜699）で合っている。
+# 戦報との合計の比べ（1.47倍）はほとんど変わらない（1.46倍）。
+RIKURYOKU_TIMING_PATCHES = [
+    ("戮力同心:Z({type:`指揮`,triggers:[`turnStart`],replaceStructuredTriggers:!0,followUpTriggers:[`turnStart`]})",
+     "戮力同心:Z({type:`指揮`,triggers:[`beforeAction`],replaceStructuredTriggers:!0,followUpTriggers:[`beforeAction`]})"),
+]
+CORE_PATCHES += RIKURYOKU_TIMING_PATCHES
+
+# 剛猛（通常攻撃を受ける確率が上昇）の重み（2.10.52）：元の計算は Ⅰ/Ⅱ/Ⅲ で 1.1/1.2/1.3 倍。値の出どころは分からず、戦報でも確かめていない。
+# 実際の戦報では、本多忠勝（剛猛Ⅱ）の古今独歩（通常攻撃を受けると反撃）と馬場信春（剛猛Ⅲ）の鬼美濃（ダメージを受けると回復）が
+# 計算より多く発動していた。Ⅱ/Ⅲ を 1.3/1.5 倍にする（Ⅰ はそのまま）。戦報53戦との比べでは、古今独歩 0.73→0.76倍、鬼美濃の回復 0.96→0.99倍、
+# 勝敗のずれは変わらない（0.292→0.293、0.206→0.205）。1.5/2/2.5 倍まで強めると、離反と鬼美濃の回復が多すぎるようになった（1.34倍・1.18倍）。
+GOMOU_WEIGHT_PATCHES = [
+    ("var og=e=>{let t={剛猛I:1.1,剛猛II:1.2,剛猛III:1.3,", "var og=e=>{let t={剛猛I:1.1,剛猛II:1.3,剛猛III:1.5,"),
+]
+CORE_PATCHES += GOMOU_WEIGHT_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
