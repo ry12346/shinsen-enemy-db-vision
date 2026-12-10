@@ -1068,6 +1068,35 @@ DATABOOK_SKILL_PATCHES = [
 ]
 CORE_PATCHES += DATABOOK_SKILL_PATCHES
 
+# 実際の戦報との比べ・その3（2.10.50）
+# - 槍の又左：ゲーム内戦報（前田利家が大将）では、強化された通常攻撃は「対象に通常攻撃ダメージが70.00%増加」で本願寺顕如に652、
+#   続けて「槍の又左」のダメージとして、攻撃した相手以外の2人（三好実休751・鈴木佐大夫682）に通常攻撃と同じくらいのダメージが出る。
+#   元の計算は、通常攻撃（増加なし）の後に敵全体（攻撃した相手も含む3人）へダメージ率70%（大将でないと50%）を足していて、
+#   戦報（11戦）の0.60〜0.74倍だった。通常攻撃の与ダメージを+70%（50%）にし、攻撃した相手以外へダメージ率170%（150%）を出す。
+# - 野の虎：「自身の通常攻撃が計略ダメージになる」と大将技（通常攻撃のダメージ率+15%・知略依存）がなかった（データの追加ダメージだけ）。
+#   薩摩鉄砲兵と同じ計略の通常攻撃（satsumaStrategyNormalRate と同じ道）で、ダメージ率100%（大将は+15%を知略で伸ばす）にする。
+#   ゲームの戦報は計略にした通常攻撃を野の虎の撃破に数えている（長宗我部国親：戦報16,076に対し、計算の野の虎は追加ダメージだけで4,151）ので、
+#   ログと戦法ごとの集計の名前を「野の虎」にする（strategyNormalSource。薩摩鉄砲兵は今までどおり）。
+#   また、データの数値だけで動いていた通常攻撃後の計略ダメージ（228%）が、敵ではなく自軍（自身）に当たっていた
+#   （戦報1件の比べで、計算の野の虎の撃破4,151はすべて自身へのダメージだった）。専用の処理で敵軍2名に当てる。
+# - 即断即決：「強化効果を2個解除」と「50%の確率でもう1回」がなかった（データのダメージだけ）。説明どおりにする。50%は戦法Lvで変わらない。
+REPORT_CHECK_3_PATCHES = [
+    ("return(e.caster.specialState.matazaEnhancedNormal??0)<=0||(e.caster.specialState.matazaEnhancedNormal=0,qg(e.enemies).forEach(n=>t.dealSkillDamage(e,n,Jg(e.caster)?70:50,`physical`))),!0;",
+     "return(e.caster.specialState.matazaEnhancedNormal??0)<=0||(e.caster.specialState.matazaEnhancedNormal=0,qg(e.enemies).filter(n=>n.id!==e.target?.id).forEach(n=>t.dealSkillDamage(e,n,Jg(e.caster)?170:150,`physical`))),!0;"),
+    ("l&&y.push(Math.max(0,e.specialState.normalAttackDamageBonus??0));",
+     "l&&y.push(Math.max(0,e.specialState.normalAttackDamageBonus??0));l&&(e.specialState.matazaEnhancedNormal??0)>0&&y.push(Jg(e)?70:50);"),
+    ("S=n.specialState.satsumaStrategyNormalRate??0,", "S=(n.specialState.satsumaStrategyNormalRate??0)||riNonoToraRate(n),"),
+    ("effect:S>0?`薩摩鉄砲兵`:`通常攻撃`,", "effect:S>0?n.specialState.strategyNormalSource??`薩摩鉄砲兵`:`通常攻撃`,"),
+    ("dx(n,S>0?`薩摩鉄砲兵`:`通常攻撃`,e,d,b)", "dx(n,S>0?n.specialState.strategyNormalSource??`薩摩鉄砲兵`:`通常攻撃`,e,d,b)"),
+    ("_=S>0?{id:`troop:satsuma-strategy-normal`,name:`薩摩鉄砲兵`,name_jp:`薩摩鉄砲兵`,", "_=S>0?{id:`troop:satsuma-strategy-normal`,name:n.specialState.strategyNormalSource??`薩摩鉄砲兵`,name_jp:n.specialState.strategyNormalSource??`薩摩鉄砲兵`,"),
+    ("var zv=(e,t,n)=>{",
+     "var riNonoToraRate=e=>{let t=e.skills.find(e=>Fx(e)===`野の虎`);return t?(e.specialState.strategyNormalSource=`野の虎`,100+(Jg(e)?n_(15*yx(t),Yb(e,`int`)):0)):0};\nvar zv=(e,t,n)=>{"),
+    ("case`武者の覚え`:",
+     "case`野の虎`:return Qg(e,t,e.enemies,2).forEach(n=>t.dealSkillDamage(e,n,228,`strategy`)),!0;case`即断即決`:{let n=()=>{let n=Zg(e,t,e.enemies);n&&(zv(e,n,2),t.dealSkillDamage(e,n,206,`strategy`))};return n(),e.rng()<.5&&n(),!0}case`武者の覚え`:"),
+    ("var P_=[`武者の覚え`,", "var P_=[`野の虎`,`即断即決`,`武者の覚え`,"),
+]
+CORE_PATCHES += REPORT_CHECK_3_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
