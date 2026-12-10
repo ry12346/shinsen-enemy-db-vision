@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.46";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.46";
+import { createSimulator } from "./sim.js?v=2.10.47";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.47";
 
-const APP_VERSION = "2.10.46";
+const APP_VERSION = "2.10.47";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -6759,6 +6759,37 @@ function discordLinkCardHtml() {
   </div>`;
 }
 
+// 管理者のカード：管理者をDiscordアカウントと結び付ける（2.10.47 から）。
+// 結び付けたDiscordで連携した端末は、どれでも管理者になる（API admin_discord_member_link / admin_discord_member_unlink）
+function adminCardHtml() {
+  const viaDiscord = Boolean(state.member?.viaDiscord);
+  const head = `<div class="card-header"><div><h2>管理者</h2><small>${viaDiscord ? "この端末は、Discord連携で管理者になっています" : "この端末は管理者として登録されています"}</small></div></div>`;
+  const links = state.admin?.discordMemberLinks;
+  if (!Array.isArray(links)) {
+    return `<div class="card">${head}${links === null ? `<p class="muted" style="margin:0">Discordアカウントとの結び付けは、サーバーの更新を反映すると使えます。</p>` : ""}</div>`;
+  }
+  const info = state.discordInfo;
+  const myId = info?.linked ? info.contributor?.id ?? null : null;
+  const mine = myId ? links.find((link) => link.contributorId === myId) : null;
+  const action = !info?.linked
+    ? `<p class="muted" style="margin:0 0 10px">先に上の「Discordと連携」で、この端末をDiscordと連携してください。</p>`
+    : mine
+      ? `<div class="notice success" style="margin:0 0 10px">このDiscordアカウント（${escapeHtml(mine.discordName || info.contributor?.displayName || "")}）と結び付いています。</div>`
+      : `<button type="button" class="primary-button" style="width:100%;margin-bottom:10px" data-action="admin-discord-link">このDiscordアカウント（${escapeHtml(info.contributor?.displayName || "")}）と結び付ける</button>`;
+  const list = links.length
+    ? `<div class="admin-discord-links">${links.map((link) => `<div class="admin-discord-link">
+        <div><strong>${escapeHtml(link.discordName || "Discordアカウント")}</strong><br /><small class="muted">${escapeHtml(link.memberName || "")}・${escapeHtml(formatDateTime(link.createdAt))}から</small></div>
+        <button type="button" class="secondary-button compact-button" data-action="admin-discord-unlink" data-id="${escapeAttr(link.contributorId)}">外す</button>
+      </div>`).join("")}</div>`
+    : "";
+  return `<div class="card">
+    ${head}
+    <p class="muted" style="margin:0 0 10px">管理者をDiscordアカウントと結び付けると、同じDiscordで連携した端末（別のスマホやPC、ブラウザのデータを消した後など）でも管理者になります。その端末でDiscord連携を解除すると、管理者ではなくなります。</p>
+    ${action}
+    ${list}
+  </div>`;
+}
+
 async function renderSettings() {
   app.innerHTML = pageHtml({
     title: "設定",
@@ -6809,13 +6840,7 @@ function renderSettingsBody() {
         : ""
     }
 
-    ${
-      member?.role === "admin"
-        ? `<div class="card">
-            <div class="card-header"><div><h2>管理者</h2><small>この端末は管理者として登録されています</small></div></div>
-          </div>`
-        : ""
-    }
+    ${member?.role === "admin" ? adminCardHtml() : ""}
 
     <div class="card install-hint">
       <h2>iPhoneのホーム画面へ追加</h2>
@@ -8764,7 +8789,11 @@ document.addEventListener("click", async (event) => {
     }
   }
   if (action === "discord-disconnect") {
-    if (!window.confirm("このブラウザ/PWAのDiscord連携を解除しますか？")) return;
+    const losesMember = Boolean(state.member?.viaDiscord);
+    const question = losesMember
+      ? "この端末は、Discord連携で管理者になっています。解除すると、この端末は管理者ではなくなります。このブラウザ/PWAのDiscord連携を解除しますか？"
+      : "このブラウザ/PWAのDiscord連携を解除しますか？";
+    if (!window.confirm(question)) return;
     showLoading("Discord連携を解除中...");
     try {
       await apiRequest("discord_disconnect");
@@ -8775,12 +8804,36 @@ document.addEventListener("click", async (event) => {
       state.supportCloudLinked = false; state.supportCloudAccountId = null; state.supportCloudDrafts = [];
       state.intel = null;
       showToast("この端末のDiscord連携を解除しました。", "success");
+      if (losesMember) {
+        // 管理者ではなくなったので、読み込み直して一般の利用者の画面にする
+        window.location.reload();
+        return;
+      }
       await renderIntel();
     } catch (error) {
       showToast(error.message, "error");
     } finally {
       hideLoading();
     }
+  }
+  if (action === "admin-discord-link" || action === "admin-discord-unlink") {
+    const link = action === "admin-discord-link";
+    const question = link
+      ? "このDiscordアカウントで連携した端末は、どれでも管理者になります。Discordアカウントを他の人に使われないようにしてください。結び付けますか？"
+      : "このDiscordアカウントとの結び付けを外しますか？このDiscordで管理者になっていた端末は、一般の利用者に戻ります。";
+    if (!window.confirm(question)) return;
+    showLoading(link ? "結び付けています..." : "結び付けを外しています...");
+    try {
+      const response = await apiRequest(link ? "admin_discord_member_link" : "admin_discord_member_unlink", link ? {} : { contributorId: button.dataset.id });
+      if (state.admin) state.admin.discordMemberLinks = response.discordMemberLinks ?? [];
+      showToast(link ? "Discordアカウントと結び付けました。同じDiscordで連携した端末は管理者になります。" : "結び付けを外しました。", "success");
+      renderSettingsBody();
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      hideLoading();
+    }
+    return;
   }
   if (action === "create-discord-roles") {
     const guildInput = document.querySelector('[data-form="discord-config"] [name="guildId"]');

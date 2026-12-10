@@ -6027,3 +6027,8 @@ body {
   .rep-prep li { padding: 6px 9px; font-size: .8rem; }
   .rep-act header { padding: 7px 9px; }
 }
+
+/* 設定：管理者と結び付けたDiscordアカウントの一覧（2.10.47） */
+.admin-discord-links { display: grid; gap: 8px; }
+.admin-discord-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.admin-discord-link small { overflow-wrap: anywhere; }
