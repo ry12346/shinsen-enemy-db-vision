@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.54";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.54";
+import { createSimulator } from "./sim.js?v=2.10.55";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.55";
 
-const APP_VERSION = "2.10.54";
+const APP_VERSION = "2.10.55";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -4332,11 +4332,13 @@ function dndHandleHtml(label) {
   return `<button type="button" class="formation-dnd-handle" data-action="formation-dnd-handle" aria-label="${escapeAttr(label)}">⋮⋮</button>`;
 }
 
-function tacticDndSlotHtml({ context, formationIndex = null, member, field, label }) {
+// openPicker：欄を押すと、その武将の第1・第2戦法をまとめて選ぶ画面を開く（編成を編集。2.10.55 から。前は「戦法を変更」の行があった）
+function tacticDndSlotHtml({ context, formationIndex = null, member, field, label, openPicker = false }) {
   const name = member?.[`${field}Name`] || "空き";
   const hasValue = Boolean(member?.[`${field}QookkaId`]);
   const formationAttr = formationIndex === null ? "" : ` data-formation-index="${formationIndex}"`;
-  return `<div class="formation-tactic-dnd-slot ${hasValue ? "filled" : "empty"}" data-dnd-type="tactic" data-dnd-context="${context}"${formationAttr} data-slot="${member.slot}" data-field="${field}" data-dnd-drop-type="tactic" draggable="${hasValue ? "true" : "false"}">
+  const pickerAttr = openPicker ? ` data-action="open-formation-picker" data-kind="tactic" role="button" tabindex="0" aria-label="${escapeAttr(`${label}（第1・第2戦法をまとめて選択）`)}"` : "";
+  return `<div class="formation-tactic-dnd-slot ${hasValue ? "filled" : "empty"}${openPicker ? " opens-picker" : ""}" data-dnd-type="tactic" data-dnd-context="${context}"${formationAttr} data-slot="${member.slot}" data-field="${field}" data-dnd-drop-type="tactic" draggable="${hasValue ? "true" : "false"}"${pickerAttr}>
     <div><small>${escapeHtml(label)}</small><strong>${escapeHtml(name)}</strong></div>
     ${dndHandleHtml(`${label}をドラッグして移動`)}
   </div>`;
@@ -4371,27 +4373,19 @@ function memberEditorHtml(member) {
   return `
     <section class="formation-member-editor ${expanded ? "tactics-open" : ""}">
       <div class="member-editor-title"><span>${escapeHtml(formationMemberRole(member.slot))}</span>${general ? `<strong>${escapeHtml(consultationDupeText(general))}</strong>` : ""}</div>
-      <div class="selected-general-display ${member.generalName ? "selected" : ""}" data-action="toggle-formation-tactic-panel" data-slot="${member.slot}" data-dnd-type="general" data-dnd-context="my" data-dnd-drop-type="general" draggable="${member.generalName ? "true" : "false"}" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
+      <div class="selected-general-display ${member.generalName ? "selected" : ""}" data-action="open-formation-picker" data-kind="general" data-slot="${member.slot}" data-dnd-type="general" data-dnd-context="my" data-dnd-drop-type="general" draggable="${member.generalName ? "true" : "false"}" role="button" tabindex="0" aria-label="${escapeAttr(`${formationMemberRole(member.slot)}（大将・副将1・副将2をまとめて選択）`)}">
         <div class="selected-general-main"><span>${member.generalName ? escapeHtml(member.generalName) : "武将未選択"}</span>${general?.inherentTacticName ? `<small>固有：${escapeHtml(general.inherentTacticName)}</small>` : ""}${!expanded && member.bingxue?.direction ? `<small>兵学：${escapeHtml(bingxueText(member.bingxue))}</small>` : ""}</div>
         ${member.generalName ? dndHandleHtml(`${member.generalName}をドラッグして移動`) : ""}
-        ${member.generalName ? `<span class="tactic-panel-chevron">${expanded ? "▲" : "▼"}</span>` : ""}
+        ${member.generalName ? `<button type="button" class="tactic-panel-toggle" data-action="toggle-formation-tactic-panel" data-slot="${member.slot}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "戦法・兵学を閉じる" : "戦法・兵学を開く"}">${expanded ? "▲" : "▼"}</button>` : ""}
       </div>
       ${expanded ? `<div class="formation-tactic-panel">
         <div class="formation-tactic-dnd-grid">
-          ${tacticDndSlotHtml({ context:"my", member, field:"tactic1", label:"第1戦法" })}
-          ${tacticDndSlotHtml({ context:"my", member, field:"tactic2", label:"第2戦法" })}
+          ${tacticDndSlotHtml({ context:"my", member, field:"tactic1", label:"第1戦法", openPicker:true })}
+          ${tacticDndSlotHtml({ context:"my", member, field:"tactic2", label:"第2戦法", openPicker:true })}
         </div>
-        <button type="button" class="search-choice-button tactic-batch-choice ${(member.tactic1Name || member.tactic2Name) ? "selected" : ""}" data-action="open-formation-picker" data-kind="tactic" data-slot="${member.slot}" data-field="tactics">
-          <span><b>${(member.tactic1Name || member.tactic2Name) ? "戦法を変更" : "戦法を選択"}</b><small>第1・第2戦法をまとめて選択</small></span><small>選択 ›</small>
-        </button>
         ${formationBingxueBoxHtml(member)}
       </div>` : ""}
     </section>`;
-}
-
-function formationGeneralBatchButtonHtml() {
-  const names = (state.formationDraft?.members ?? []).map((member) => member.generalName).filter(Boolean);
-  return `<button type="button" class="search-choice-button formation-general-batch-button ${names.length ? "selected" : ""}" data-action="open-formation-picker" data-kind="general" data-field="generals"><span><b>${names.length ? escapeHtml(names.join(" / ")) : "武将を選択"}</b><small>大将・副将1・副将2をまとめて選択</small></span><small>選択 ›</small></button>`;
 }
 
 function parseConsultationTokenInput(value) {
@@ -6430,8 +6424,7 @@ function renderFormationEditor() {
           </div>
           ${formationKindEditorHtml(draft)}
           ${formationTagEditorHtml(draft)}
-          ${formationGeneralBatchButtonHtml()}
-          <div class="formation-dnd-help">武将・戦法は <strong>⋮⋮</strong> をドラッグして入れ替えできます。戦法は武将欄をタップして開き、別武将へ動かすときは両方を開いてください。</div>
+          <div class="formation-dnd-help">武将欄・戦法欄を押すと選び直せます。戦法・兵学は武将欄の <strong>▼</strong> で開きます。武将・戦法は <strong>⋮⋮</strong> をドラッグして入れ替えでき、戦法を別武将へ動かすときは両方を開いてください。</div>
           ${draft.members.map(memberEditorHtml).join("")}
           <div class="card"><label class="field"><span>メモ（任意）</span><textarea name="note" maxlength="500" rows="3" data-formation-path="note" placeholder="運用条件、注意点など">${escapeHtml(draft.note)}</textarea></label></div>
           <div class="privacy-notice"><span class="lock-mark">●</span><div><strong>保存しただけでは公開されません</strong><small>共有した編成だけ共有URLから閲覧できます。</small></div></div>
