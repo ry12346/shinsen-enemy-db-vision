@@ -39,7 +39,7 @@
 //              その守備軍の最高点を超えたら自動で残し（最初の1件も）、ほかは結果の「この結果を記録」で残す。守備軍ごとに LAND_RECORDS_MAX 件まで
 //              （超えたら点の低い記録から消す。最高点の記録は消さない）。
 //              記録の欄と、記録1件ずつを閉じられる（2.10.53 から。1件ずつは初めは閉じていて、点・勝敗・武将だけ出す）。
-//              2.10.52 までは、ひとつ前の記録から変えたところと点の差も出していた。
+//              2.10.52 までは、ひとつ前の記録から変えたところと点の差も出していた。2.10.53 までは、記録した日時と「自動で記録」も出していた。
 //              「自軍に読み込む」で、その記録の自軍と属性バフに戻せる。並びは点数順か新しい順（選んだほうを残す）
 //              Discord連携していれば、記録をアカウントにも保存する（API sim_land_records / sim_land_records_sync）。
 //              開いたときにアカウントの記録を読み、端末の記録はその写し。この端末で初めて連携したときは、端末の記録をアカウントへ送る。
@@ -79,8 +79,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.53";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.53";
+import * as RI from "./ri/ri-core.js?v=2.10.54";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.54";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -153,7 +153,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.53", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.54", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -652,7 +652,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.53`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.54`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -2408,12 +2408,6 @@ export function createSimulator(deps) {
     return `勝利${share(c.win)}・優勢${share(c.advantage)}・劣勢${share(c.disadvantage)}・敗北${share(c.loss)}`;
   }
 
-  const dateText = (at) => {
-    const d = new Date(at);
-    const two = (n) => String(n).padStart(2, "0");
-    return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`;
-  };
-
   // 500戦の結果のカードの下：記録するボタン（記録済みならその旨）
   function landRecordButtonHtml() {
     const many = sim.landMany;
@@ -2438,7 +2432,7 @@ export function createSimulator(deps) {
         return `<div><strong>${ROLE_LABEL[role]}</strong> ${escapeHtml(m.hero)}（Lv${escapeHtml(m.level)}・${escapeHtml(m.bt)}凸）${escapeHtml(m.skills.filter(Boolean).join("・") || "戦法なし")}${bx ? `<br /><span class="muted">兵学 ${escapeHtml(bx)}</span>` : ""}</div>`;
       }).join("");
       return `<details class="sim-record${r === best ? " is-best" : ""}" data-sim-record-id="${escapeAttr(r.id)}" ${sim.landRecordOpen.has(r.id) ? "open" : ""}>
-        <summary class="sim-record-head"><strong>${scoreText(r.result.score)}点</strong>${r === best ? ` <span class="badge success">最高</span>` : ""}<span>${escapeHtml(recordOutcomeText(r.result))}</span><small class="muted">${escapeHtml(dateText(r.at))}・${escapeHtml(troopLabel(r.team.troopType))}・${escapeHtml(heroes)}${r.auto ? "・自動で記録" : ""}${r.memo ? `・${escapeHtml(r.memo)}` : ""}</small></summary>
+        <summary class="sim-record-head"><strong>${scoreText(r.result.score)}点</strong>${r === best ? ` <span class="badge success">最高</span>` : ""}<span>${escapeHtml(recordOutcomeText(r.result))}</span><small class="muted">${escapeHtml(troopLabel(r.team.troopType))}・${escapeHtml(heroes)}${r.memo ? `・${escapeHtml(r.memo)}` : ""}</small></summary>
         <div class="sim-record-body">
           <div class="sim-team-line">${members}</div>
           <label class="field sim-record-memo"><span class="field-label">メモ</span><input data-sim-land-record-memo="${escapeAttr(r.id)}" value="${escapeAttr(r.memo)}" maxlength="200" placeholder="気づいたことなど" /></label>
@@ -3262,7 +3256,7 @@ export function createSimulator(deps) {
         sim.landMany = null;
         sim.optResults.land = null;
         renderInPlace();
-        showToast(`${dateText(rec.at)}の記録（${scoreText(rec.result.score)}点）の自軍を読み込みました。`, "success");
+        showToast(`記録（${scoreText(rec.result.score)}点）の自軍を読み込みました。`, "success");
       } else if (action === "sim-land-record-delete") {
         const id = button.dataset.id;
         if (!window.confirm("この記録を削除しますか？元に戻せません。")) return true;
