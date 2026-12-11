@@ -5266,6 +5266,11 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-team .sim-slots { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 .sim-slot { border: 1px solid rgba(107, 82, 16, 0.25); border-radius: 12px; padding: 10px; display: grid; gap: 6px; }
 .sim-slot-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.sim-slot-head .sim-dnd-handle { margin-left: auto; }
+/* 模擬戦の武将・戦法の入れ替え（⋮⋮ をドラッグ）。2.10.55 から */
+.sim-dnd-handle { width: 30px; min-width: 30px; height: 30px; font-size: .9rem; cursor: grab; }
+.sim-skill-dnd { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 6px; border-radius: 10px; }
+.sim-skill-dnd .sim-dnd-handle { margin-bottom: 4px; }
 .sim-row2 { display: grid; gap: 8px; grid-template-columns: 1fr 1fr; }
 .sim-row3 { display: grid; gap: 8px; grid-template-columns: 1fr 1fr 1fr; align-items: end; }
 .sim-row4 { display: grid; gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; }

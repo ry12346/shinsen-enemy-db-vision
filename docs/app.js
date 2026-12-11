@@ -3552,6 +3552,60 @@ function newFormationDraft(kind = "coexist") {
   };
 }
 
+// 模擬戦の部隊から、マイ編成の新しい編成の画面を開く（2.10.55 から）。ここでは保存しない（保存は編成の画面の「保存」）。
+// 武将・戦法は所持武将・所持戦法から名前で探す。持っていないものは空けて、画面の上の「手持ちにない項目」に出す。
+// 武将がいないときは、その武将の戦法も入れない。同じ名前の戦法を2人に入れるときは、別の所持戦法を使う（奮戦など）。
+// 共存編成の重複は編成の画面で確かめるので、初めは自由編成にする（共有された編成のコピーと同じ）
+async function openFormationDraftFromSim({ name = "", troopType = "", troopLevel = "", members = [] } = {}) {
+  showLoading("手持ちと照合中...");
+  try {
+    if (!state.myInventory) await loadMyFormationData({ force: true });
+  } catch (error) {
+    showToast(error.message, "error");
+    return false;
+  } finally {
+    hideLoading();
+  }
+  if (!state.myInventory?.generals?.length) { showToast("先に所持情報を同期してください。", "error"); return false; }
+  const key = (value) => normalizeSearchText(String(value || "").normalize("NFKC").trim());
+  const tacticKey = (value) => normalizeSearchText(consultationTacticBaseName(value));
+  const generals = state.myInventory.generals ?? [];
+  const tactics = state.myInventory.tactics ?? [];
+  const usedTactics = new Set();
+  const missing = { generals: [], tactics: [] };
+  const draft = newFormationDraft("free");
+  draft.name = String(name).slice(0, 60);
+  draft.troopType = troopType;
+  draft.troopLevel = Number(troopLevel) >= 1 ? Math.min(TROOP_LEVEL_MAX, Number(troopLevel)) : "";
+  members.slice(0, 3).forEach((member, index) => {
+    const row = draft.members[index];
+    if (!member?.hero) return;
+    const general = generals.find((g) => key(g.name) === key(member.hero));
+    if (!general) { missing.generals.push(member.hero); return; }
+    row.generalQookkaId = general.qookkaId;
+    row.generalName = general.name;
+    row.bingxue = member.bingxue ?? null;
+    (member.skills ?? []).slice(0, 2).forEach((skill, k) => {
+      if (!skill) return;
+      const tactic = tactics.find((t) => !usedTactics.has(t.qookkaId) && tacticKey(t.name) === tacticKey(skill));
+      if (!tactic) { missing.tactics.push(skill); return; }
+      usedTactics.add(tactic.qookkaId);
+      row[`tactic${k + 1}QookkaId`] = tactic.qookkaId;
+      row[`tactic${k + 1}Name`] = tactic.name;
+    });
+  });
+  state.formationDraft = draft;
+  state.formationPicker = null;
+  state.formationSwap = null;
+  state.formationExpandedTacticSlots = [];
+  state.formationCopyMissing = missing;
+  state.formationDraftStatus = "自動保存";
+  scheduleFormationDraftSave();
+  await navigate("formation-edit");
+  showToast("模擬戦の部隊を入れました。内容を確かめて「保存」を押してください。", "success");
+  return true;
+}
+
 function formationMemberRole(slot) {
   return slot === 1 ? "大将" : `副将${slot - 1}`;
 }
@@ -6939,14 +6993,19 @@ function formationDndDescriptor(element) {
   if (!element) return null;
   const rawType = element.dataset.dndType || element.dataset.dndDropType || "general";
   const type = rawType === "tactic" ? "tactic" : "general";
+  // context：my＝編成を編集、consultation＝編成相談、sim＝模擬戦の部隊（2.10.55 から。入れ替えは simulator.swapDnd）
+  const context = ["consultation", "sim"].includes(element.dataset.dndContext) ? element.dataset.dndContext : "my";
   return {
-    context: element.dataset.dndContext === "consultation" ? "consultation" : "my",
+    context,
     type,
+    side: element.dataset.simSide || "",
     sourceKind: element.dataset.dndSourceKind || "",
     targetKind: element.dataset.dndTargetKind || "",
     formationIndex: element.dataset.formationIndex === undefined ? null : Number(element.dataset.formationIndex),
     slot: element.dataset.slot === undefined ? null : Number(element.dataset.slot),
-    field: type === "tactic" && element.dataset.field ? (element.dataset.field === "tactic2" ? "tactic2" : "tactic1") : null,
+    field: type === "tactic" && element.dataset.field
+      ? (context === "sim" ? (element.dataset.field === "skill1" ? "skill1" : "skill0") : (element.dataset.field === "tactic2" ? "tactic2" : "tactic1"))
+      : null,
     tacticId: element.dataset.tacticId || "",
     tacticName: element.dataset.tacticName || "",
   };
@@ -6969,6 +7028,7 @@ function formationDndCompatible(source, target) {
     }
     return false;
   }
+  if (source.context === "sim" && source.side !== target.side) return false;
   if (source.type === "general") return Number(source.slot) !== Number(target.slot);
   return Number(source.slot) !== Number(target.slot) || source.field !== target.field;
 }
@@ -7078,6 +7138,7 @@ function moveConsultationAssignedTactic(source, target) {
 function performFormationDndSwap(source, target) {
   if (source?.context !== "my" && state.consultationSubmitting) return false;
   if (!formationDndCompatible(source, target)) return false;
+  if (source.context === "sim") return state.view === "sim" && simulator.swapDnd(source, target);
   if (source.context === "my") {
     if (!state.formationDraft) return false;
     if (source.type === "general") swapMemberSlots(state.formationDraft.members, source.slot, target.slot);
@@ -7101,7 +7162,7 @@ function createFormationDragGhost(sourceElement) {
   const ghost = document.createElement("div");
   ghost.className = "formation-drag-ghost";
   const strong = sourceElement.querySelector("strong, .selected-general-main > span, span");
-  ghost.textContent = strong?.textContent?.trim() || (sourceElement.dataset.dndType === "tactic" ? "戦法を移動" : "武将を移動");
+  ghost.textContent = sourceElement.dataset.dndLabel || strong?.textContent?.trim() || (sourceElement.dataset.dndType === "tactic" ? "戦法を移動" : "武将を移動");
   document.body.appendChild(ghost);
   return ghost;
 }
@@ -8997,7 +9058,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   });
 }
 
-const simulator = createSimulator({ app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast, showLoading, hideLoading, loadMyFormationData, beforePageChange: rememberPageScroll, onPageChange: recordPage });
+const simulator = createSimulator({ app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast, showLoading, hideLoading, loadMyFormationData, openFormationDraft: openFormationDraftFromSim, beforePageChange: rememberPageScroll, onPageChange: recordPage });
 
 // 手元のテスト用（localhost のときだけ）：OCR用シートの切り出しを確認する
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {

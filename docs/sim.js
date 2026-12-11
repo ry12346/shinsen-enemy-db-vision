@@ -27,8 +27,9 @@
 //              両軍のダメージの兵力の部分に、攻撃を受ける武将とのLv差で決まる倍率（LAND_TROOP_DAMAGE）を掛ける。
 //              ゲームの実測に合わせた補正。ダメージの最低値には掛けない。画面には出さない
 //              自軍の武将Lv・兵力は、守備軍を選んだとき・マイ編成を読み込んだときに土地Lvの初期値にする（LAND_ALLY_DEFAULTS）
-//              自軍の兵力は武将Lv×100が下限（Lvを変えたら、兵力がそれより少なければ引き上げる。2.10.55 から）
+//              自軍の兵力は武将Lv×100が下限（Lvを変えたら兵力をLv×100にする。下げることもある。2.10.55 から）
 //              自軍の第2戦法はLv20から（Lv20未満の武将の第2戦法は欄を止めて、戦闘・最適化に入れない。2.10.55 から）
+//              自軍の兵学はLv30から（Lv30未満の武将の兵学は、設定は残すが、速度・戦闘に入れない。2.10.55 から）
 //              マイ編成に兵種Lvがなければ、施設の兵種Lvは0（模擬対戦では5）
 //              自軍はマイ編成（共存編成・自由編成）から読み込む（テンプレは出さない）
 //              自軍の勢力・家門属性バフは模擬対戦とは別に持つ（スタダが多いので初期値はなし）
@@ -78,6 +79,10 @@
 //   能力値    … 武将のLvの能力値（Lv1の値＋成長値×(Lv−1)）＋振れるポイント（Lv10ごとに10＋凸数×10。Lv9までは凸数×10だけ）。
 //              読み込んだ能力値（「読み込んだ値のまま」）は、Lvを変えるとそのLvの値に直す（計算部分の Hs）
 //   属性バフ  … 勢力属性バフ Lv1〜10＝+0.5%〜+7.0%、家門属性バフ Lv1〜3＝+1%〜+3%（3人の勢力・家門がそろったときだけ）
+//   登録      … 部隊の「マイ編成に登録」で、その部隊を入れた新しい編成の画面を開く（2.10.55 から。保存は編成の画面で）。
+//              武将・戦法は所持武将・所持戦法から名前で探す（app.js の openFormationDraftFromSim）。兵種Lvは部隊の兵種Lv
+//   入れ替え  … 武将・戦法の欄の ⋮⋮ をドラッグして、同じ部隊の中で入れ替える（2.10.55 から。武将はLv・凸・兵力・兵学ごと、戦法は戦法Lvごと）。
+//              ドラッグの処理は app.js の編成の入れ替えと同じもの（data-dnd-context="sim"）で、入れ替えは swapDnd
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
@@ -142,9 +147,11 @@ const LAND_ALLY_DEFAULTS = { 4: { level: 8, troops: 800 }, 5: { level: 16, troop
 // 模擬開拓の自軍：兵力の下限（武将Lv×100）と、第2戦法が使える武将Lv
 const LAND_TROOPS_PER_LEVEL = 100;
 const LAND_SKILL2_LEVEL = 20;
+const LAND_BINGXUE_LEVEL = 30;
 const landLevelOf = (m) => Math.max(1, Math.min(50, Number(m?.level) || 50));
 const landTroopsMin = (m) => landLevelOf(m) * LAND_TROOPS_PER_LEVEL;
 const landSkill2Locked = (m) => landLevelOf(m) < LAND_SKILL2_LEVEL;
+const landBingxueLocked = (m) => landLevelOf(m) < LAND_BINGXUE_LEVEL;
 // 模擬開拓の、ダメージの兵力の部分の倍率（両軍）。ダメージの式は「兵力の部分＋（武勇−統率）×0.9」で、
 // ゲームの実測では、兵力の部分だけが小さく、攻撃を受ける武将のLvが攻撃する武将より高いほど小さかった。
 // 倍率＝0.82 − 0.012 ×（受ける側のLv − 攻撃する側のLv）、1倍まで。土地Lv4〜Lv6の守備軍の攻撃30件から（ゲーム÷計算は0.87〜1.25）。
@@ -828,7 +835,7 @@ export function createSimulator(deps) {
       const hero = heroOf(m.hero);
       const bt = Math.max(0, Math.min(5, Number(m.bt) || 0));
       const lv = Math.max(1, Math.min(50, Number(m.level) || 50));
-      const bx = bingxueSpeed(m.bingxue);
+      const bx = bingxueSpeed(mode === "land" && landBingxueLocked(m) ? null : m.bingxue);
       const focus = focusOf(hero, m);
       return { m, i, hero, bt, lv, bx: bx.move + bx.dash, focus, keep: hero && focus === "keep" ? keptStats(hero, m, bt, lv) : null, base: hero ? RI.Qa(hero, lv) : null, free: hero ? RI.Ka(hero, bt, lv) : 0 };
     });
@@ -1517,11 +1524,13 @@ export function createSimulator(deps) {
   }
 
   // 兵学：内容の表示と、開くと変えられる入力欄
-  function bingxueBoxHtml(side, i, open = false) {
+  // locked：模擬開拓の自軍でLv30未満（兵学は使えない。設定は残す）
+  function bingxueBoxHtml(side, i, open = false, locked = false) {
     const m = sim.teams[side].members[i];
     const hero = heroOf(m.hero);
     if (!hero) return "";
     const text = bingxueText(m.bingxue);
+    if (locked) return `<div class="sim-bingxue" data-sim-bingxue-box="${side}.${i}"><div class="sim-skill-line"><span class="muted">兵学</span> <span class="muted">Lv${LAND_BINGXUE_LEVEL}から使えます</span></div></div>`;
     const attr = (field) => `data-sim-bingxue="${side}.${i}" data-bingxue-field="${escapeAttr(field)}"`;
     return `<div class="sim-bingxue" data-sim-bingxue-box="${side}.${i}">
       <div class="sim-skill-line"><span class="muted">兵学</span> ${escapeHtml(text || "未設定")}</div>
@@ -1529,6 +1538,44 @@ export function createSimulator(deps) {
         ${bingxueEditorHtml({ options: hero.bingxue && Object.keys(hero.bingxue).length ? hero.bingxue : null, value: m.bingxue, attr, escapeHtml, escapeAttr })}
       </details>
     </div>`;
+  }
+
+  // ------------------------------------------------------------ 武将・戦法のドラッグでの入れ替え（2.10.55 から）
+  // ドラッグの処理は app.js（編成の入れ替えと同じ）。ここは欄に付ける印と、入れ替えそのもの（swapDnd）。
+  // kind："drop-type"（落とす先）か "type"（つかむ ⋮⋮）。field：戦法なら skill0・skill1
+  function dndAttrs(kind, type, side, i, field = null) {
+    return `data-dnd-${kind}="${type}" data-dnd-context="sim" data-sim-side="${side}" data-slot="${i}"${field ? ` data-field="${field}"` : ""}`;
+  }
+  function dndHandle(type, side, i, field, name) {
+    return `<button type="button" class="formation-dnd-handle sim-dnd-handle" data-action="formation-dnd-handle" draggable="true" ${dndAttrs("type", type, side, i, field)} data-dnd-label="${escapeAttr(name)}" aria-label="${escapeAttr(`${name}をドラッグして入れ替え`)}">⋮⋮</button>`;
+  }
+
+  // source・target：{ side, slot, field }。武将は欄ごと（Lv・凸・兵力・兵学・振り先も）、戦法は戦法Lvごと入れ替える
+  function swapDnd(source, target) {
+    const team = sim.teams[source?.side];
+    if (!team || source.side !== target?.side) return false;
+    const a = Number(source.slot), b = Number(target.slot);
+    if (!team.members[a] || !team.members[b]) return false;
+    if (source.type === "general") {
+      if (a === b) return false;
+      [team.members[a], team.members[b]] = [team.members[b], team.members[a]];
+      // 戦法の最適化で選んでいた欄も、武将についていく
+      if (source.side === "A") {
+        const [ti, tk] = String(sim.opt.target).split(".").map(Number);
+        if (ti === a || ti === b) sim.opt.target = `${ti === a ? b : a}.${tk}`;
+      }
+    } else {
+      const ka = source.field === "skill1" ? 1 : 0, kb = target.field === "skill1" ? 1 : 0;
+      if (a === b && ka === kb) return false;
+      const ma = team.members[a], mb = team.members[b];
+      [ma.skills[ka], mb.skills[kb]] = [mb.skills[kb], ma.skills[ka]];
+      [ma.skillLevels[ka + 1], mb.skillLevels[kb + 1]] = [mb.skillLevels[kb + 1], ma.skillLevels[ka + 1]];
+    }
+    persist();
+    const y = window.scrollY;
+    renderBody();
+    window.scrollTo({ top: y });
+    return true;
   }
 
   // mode：mock＝模擬対戦、land＝模擬開拓の自軍（属性バフは別の値）、tier＝Tier測定
@@ -1557,8 +1604,8 @@ export function createSimulator(deps) {
       const missing = [m.skills[0] && !skillOf(m.skills[0]) ? m.skills[0] : "", m.skills[1] && !skillOf(m.skills[1]) ? m.skills[1] : ""].filter(Boolean);
       const skill2Locked = land && landSkill2Locked(m);
       const unreleased = unreleasedOf(m.skills);
-      return `<div class="sim-slot">
-        <div class="sim-slot-head"><strong>${ROLE_LABEL[ROLES[i]]}</strong>${m.hero && !hero ? `<span class="badge danger">データにない武将</span>` : ""}${missing.length ? `<span class="badge danger">データにない戦法：${escapeHtml(missing.join("・"))}</span>` : ""}${unreleased.length ? `<span class="badge danger">未実装の戦法：${escapeHtml(unreleased.join("・"))}</span>` : ""}</div>
+      return `<div class="sim-slot" ${dndAttrs("drop-type", "general", side, i)}>
+        <div class="sim-slot-head"><strong>${ROLE_LABEL[ROLES[i]]}</strong>${m.hero && !hero ? `<span class="badge danger">データにない武将</span>` : ""}${missing.length ? `<span class="badge danger">データにない戦法：${escapeHtml(missing.join("・"))}</span>` : ""}${unreleased.length ? `<span class="badge danger">未実装の戦法：${escapeHtml(unreleased.join("・"))}</span>` : ""}${m.hero ? dndHandle("general", side, i, null, m.hero) : ""}</div>
         <label class="field"><span class="field-label">武将</span><input ${f("hero")} list="sim-hero-list" value="${escapeAttr(m.hero)}" placeholder="武将名" autocomplete="off" /></label>
         <div class="sim-row3">
           <label class="field"><span class="field-label">Lv</span><input ${f("level")} type="number" inputmode="numeric" min="1" max="50" value="${escapeAttr(m.level)}" /></label>
@@ -1566,13 +1613,13 @@ export function createSimulator(deps) {
           <label class="field"><span class="field-label">兵力</span><input ${f("troops")} type="number" inputmode="numeric" min="${land ? landTroopsMin(m) : 1}" max="10000" value="${escapeAttr(m.troops)}" /></label>
         </div>
         <div class="sim-skill-line"><span class="muted">固有</span> ${escapeHtml(unique || "—")}</div>
-        <label class="field"><span class="field-label">第1戦法</span><input ${f("skill0")} list="sim-skill-list" value="${escapeAttr(m.skills[0])}" placeholder="戦法名" autocomplete="off" /></label>
-        <label class="field"><span class="field-label">第2戦法${skill2Locked ? `<small class="muted">（Lv${LAND_SKILL2_LEVEL}から使えます）</small>` : ""}</span><input ${f("skill1")} list="sim-skill-list" value="${escapeAttr(m.skills[1])}" placeholder="${skill2Locked ? `Lv${LAND_SKILL2_LEVEL}から使えます` : "戦法名"}" autocomplete="off" ${skill2Locked ? "disabled" : ""} /></label>
+        <div class="sim-skill-dnd" ${dndAttrs("drop-type", "tactic", side, i, "skill0")}><label class="field"><span class="field-label">第1戦法</span><input ${f("skill0")} list="sim-skill-list" value="${escapeAttr(m.skills[0])}" placeholder="戦法名" autocomplete="off" /></label>${m.skills[0] ? dndHandle("tactic", side, i, "skill0", m.skills[0]) : ""}</div>
+        <div class="sim-skill-dnd" ${dndAttrs("drop-type", "tactic", side, i, "skill1")}><label class="field"><span class="field-label">第2戦法${skill2Locked ? `<small class="muted">（Lv${LAND_SKILL2_LEVEL}から使えます）</small>` : ""}</span><input ${f("skill1")} list="sim-skill-list" value="${escapeAttr(m.skills[1])}" placeholder="${skill2Locked ? `Lv${LAND_SKILL2_LEVEL}から使えます` : "戦法名"}" autocomplete="off" ${skill2Locked ? "disabled" : ""} /></label>${m.skills[1] ? dndHandle("tactic", side, i, "skill1", m.skills[1]) : ""}</div>
         ${m.skillLevels.some((n) => n < 10) ? `<small class="muted">戦法Lv：固有 ${m.skillLevels[0]}・第1 ${m.skillLevels[1]}・第2 ${m.skillLevels[2]}（土地守備軍の設定）</small>` : ""}
         <label class="field"><span class="field-label">ポイントの振り先</span><select ${f("focus")}>${[...(m.stats ? [["keep", m.statsFocus ? `読み込んだ値のまま（${m.statsFocus}振り）` : "読み込んだ値のまま"]] : []), ...FOCUS.map((k) => [k, FOCUS_LABEL[k] ?? k])].map(([k, v]) => `<option value="${escapeAttr(k)}" ${focus === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         <label class="field"><span class="field-label">速度順</span><select ${f("speedOrder")}>${Object.entries(SPEED_ORDER).map(([k, v]) => `<option value="${escapeAttr(k)}" ${(m.speedOrder || "") === k ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
         ${stats && hero ? `<small class="muted">武勇${Math.round(stats.val)} 知略${Math.round(stats.int)} 統率${Math.round(stats.lea)} 速度${Math.round(stats.spd)}${bxSpd ? `＋兵学${bxSpd}` : ""}${rank && computed.order.length > 1 ? `（${rank}番目に行動${spdNote}）` : ""}</small>` : ""}
-        ${bingxueBoxHtml(side, i)}
+        ${bingxueBoxHtml(side, i, false, land && landBingxueLocked(m))}
       </div>`;
     };
     const orderLine = computed.order.length > 1
@@ -1580,7 +1627,7 @@ export function createSimulator(deps) {
       : "";
     const notes = computed.notes.length ? `<div class="notice warning">${computed.notes.map(escapeHtml).join("<br />")}</div>` : "";
     return `<div class="card sim-team">
-      <div class="card-header"><div><h2>${escapeHtml(title)}</h2><small>${escapeHtml(team.members.map((m) => m.hero || "未設定").join("・"))}</small></div></div>
+      <div class="card-header"><div><h2>${escapeHtml(title)}</h2><small>${escapeHtml(team.members.map((m) => m.hero || "未設定").join("・"))}</small></div>${hasHero && deps.openFormationDraft ? `<button type="button" class="secondary-button compact-button" data-action="sim-save-formation" data-side="${side}">マイ編成に登録</button>` : ""}</div>
       ${sources}
       <div class="${tier ? "sim-row4" : "sim-row3 sim-troop-row"}">
         <label class="field"><span class="field-label">兵種</span><select data-sim-field="${side}.team.troopType">${TROOPS.map((t) => `<option value="${t}" ${team.troopType === t ? "selected" : ""}>${troopLabel(t)}</option>`).join("")}</select></label>
@@ -2683,7 +2730,7 @@ export function createSimulator(deps) {
       } else if (key === "level") {
         if (m.stats && m.statsLv == null) m.statsLv = m.level;
         m.level = Math.max(1, Math.min(50, Number(target.value) || 50));
-        if (sim.tab === "land") m.troops = Math.max(Number(m.troops) || 0, landTroopsMin(m));
+        if (sim.tab === "land") m.troops = landTroopsMin(m);
       }
       else if (key === "bt") m.bt = Number(target.value) || 0;
       else if (key === "troops") m.troops = Math.max(sim.tab === "land" ? landTroopsMin(m) : 1, Math.min(10000, Number(target.value) || 10000));
@@ -2827,9 +2874,11 @@ export function createSimulator(deps) {
   function landBattle(team, land) {
     checkTeam(team, "自軍");
     const a = toLineup(team, teamStats(team, "land"));
-    // 第2戦法はLv20から（入れてあっても戦闘に入れない）
+    // 第2戦法はLv20から、兵学はLv30から（入れてあっても戦闘に入れない）
     team.members.forEach((m, i) => {
-      if (a[ROLES[i]]?.hero && landSkill2Locked(m)) a[ROLES[i]].skill2 = null;
+      if (!a[ROLES[i]]?.hero) return;
+      if (landSkill2Locked(m)) a[ROLES[i]].skill2 = null;
+      if (landBingxueLocked(m)) a[ROLES[i]].bingxue = emptyBingxue();
     });
     const { lineup: b, settings } = landOpponent(land);
     if (!b.troopType) throw new Error("この土地守備軍は兵種が未設定です。");
@@ -3167,8 +3216,28 @@ export function createSimulator(deps) {
     if (side) side.scrollTop = sideTop;
   }
 
+  // 部隊を、マイ編成の新しい編成の画面へ渡す（武将名・戦法名・兵学・兵種・部隊の兵種Lv）
+  async function saveTeamToMyFormation(side) {
+    const team = sim.teams[side];
+    if (!team || !deps.openFormationDraft) return;
+    const lineup = toLineup(team, teamStats(team, sim.tab === "land" ? "land" : sim.tab === "tier" ? "tier" : "mock"));
+    const level = troopInfo(team, lineup).level;
+    const appTroop = Object.keys(TROOP_FROM_APP).find((k) => TROOP_FROM_APP[k] === team.troopType) || "";
+    const members = team.members.map((m) => ({ hero: String(m.hero || "").trim(), skills: [m.skills[0] || "", m.skills[1] || ""], bingxue: cleanBingxue(m.bingxue) }));
+    await deps.openFormationDraft({
+      name: members.map((m) => m.hero).filter(Boolean).join("・"),
+      troopType: appTroop,
+      troopLevel: level >= 1 ? level : "",
+      members,
+    });
+  }
+
   async function handleAction(action, button) {
     try {
+      if (action === "sim-save-formation") {
+        await saveTeamToMyFormation(button.dataset.side);
+        return true;
+      }
       if (action === "sim-tab") {
         deps.beforePageChange?.();
         sim.tab = button.dataset.tab;
@@ -3450,5 +3519,5 @@ export function createSimulator(deps) {
   const setTab = (tab) => {
     if (["mock", "land", "tier", "admin"].includes(tab)) sim.tab = tab;
   };
-  return { render, renderBody, handleAction, handleChange, handleField, loadObservation, getTab, setTab };
+  return { render, renderBody, handleAction, handleChange, handleField, loadObservation, getTab, setTab, swapDnd };
 }
