@@ -5301,13 +5301,23 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-team-line { font-size: .85rem; line-height: 1.5; word-break: break-all; }
 /* 模擬開拓の記録：守備軍ごとの500戦の結果と、そのときの自軍（最高点の記録は左に線） */
 .sim-record-sort { margin-bottom: 8px; }
-.sim-record { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid rgba(37, 45, 48, 0.08); }
+.sim-records { display: block; }
+.sim-records > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; list-style: none; }
+.sim-records > summary::-webkit-details-marker { display: none; }
+.sim-records > summary strong { font-size: 1.15rem; }
+.sim-records > summary strong::before { content: "▸"; display: inline-block; width: 1.1em; color: var(--muted, #8a8f98); }
+.sim-records[open] > summary strong::before { content: "▾"; }
+.sim-records-about { margin: 8px 0; font-size: .85rem; }
+.sim-record { padding: 8px 0; border-top: 1px solid rgba(37, 45, 48, 0.08); }
 .sim-record.is-best { padding-left: 10px; border-left: 3px solid var(--success); }
-.sim-record-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.sim-record-head { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; list-style: none; }
+.sim-record-head::-webkit-details-marker { display: none; }
+.sim-record-head > strong::before { content: "▸"; display: inline-block; width: 1.1em; color: var(--muted, #8a8f98); font-size: .9rem; }
+.sim-record[open] > .sim-record-head > strong::before { content: "▾"; }
 .sim-record-head > strong { font-size: 1.1rem; }
 .sim-record-head > span:not(.badge) { font-size: .85rem; }
-.sim-record-head > small { flex-basis: 100%; }
-.sim-record-diff { font-size: .85rem; line-height: 1.6; word-break: break-all; }
+.sim-record-head > small { flex-basis: 100%; word-break: break-all; }
+.sim-record-body { display: grid; gap: 6px; margin-top: 6px; }
 .sim-record-memo { margin: 0; }
 .sim-records-more > summary { cursor: pointer; padding: 8px 0; font-size: .9rem; }
 .sim-record-note { margin: 8px 0 0; }
