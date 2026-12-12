@@ -1117,6 +1117,27 @@ GOMOU_WEIGHT_PATCHES = [
 ]
 CORE_PATCHES += GOMOU_WEIGHT_PATCHES
 
+# 竜騎兵（2.10.55）：ゲームの戦法の説明と戦報に合わせる。
+# - 行動の始め（準備期間）は、弾があれば撃つ判定（70%・速度依存）だけ、なければ装填（1発。25%・武勇と速度依存で2発）だけをする。
+#   戦報（立花誾千代）では、撃って残り0発になった行動では装填せず、次の行動で装填していた。撃つ判定に外れたときも装填しない。
+#   元の計算は、撃って0発になると同じ行動の中ですぐ装填していたので、撃つ回数が多すぎた
+#   （伊達政宗の装填がない部隊で、8ターンの戦闘の1行動あたり 0.83発。戦報は 0.58発、直したあとは 0.59発）。
+# - 伊達政宗が装備しているときの行動後の装填（40%・武勇と知略依存）は、上とは別に今までどおり。
+# - 麻痺・威圧の武将も、行動の始めの撃つ・装填はする（そのあとに麻痺・威圧の判定）。麻痺はユーザーの確認（2026-12）、
+#   威圧は戦報（三好実休：竜騎兵で2発装填 →「鬼十河」の威圧 → 行動不能）。元の計算は、麻痺・威圧で動けないと竜騎兵も止まっていた。
+#   動けなかったときの行動後の装填（伊達政宗の装備効果）は、戦報でも出ていない（真田昌幸・三好実休）ので、今までどおりしない。
+DRAGOON_PATCHES = [
+    ("let r=e.caster.specialState[n]??0,i=Ch(t.statOf(e.caster,`spd`));if(r>0&&t.roll(e.rng,i)){",
+     "let r=e.caster.specialState[n]??0,riHad=r>0,i=Ch(t.statOf(e.caster,`spd`));if(r>0&&t.roll(e.rng,i)){"),
+    ("u&&t.dealSkillDamage(e,u,c,s)}if(r<=0){let i=Sh(", "u&&t.dealSkillDamage(e,u,c,s)}if(!riHad){let i=Sh("),
+    ("let u=zS(n,r);if(u){",
+     "let riDrg=Bb(n,`威圧`)||Bb(n,`麻痺`)?[...n.skills,...Jx(s).filter(e=>!n.skills.some(t=>Nx(t,e)))].filter(e=>[`竜騎兵`,`龍騎兵`].includes(Fx(e))).slice(0,1):[];"
+     "if(riDrg.length&&(Vx(n,riDrg,`beforeAction`,l,s,c,e,d,r,f,i,m),Jb(a,o)))break;let u=zS(n,r);if(u){"),
+    ("Vx(n,[...n.skills,...y].filter(e=>!p.has(gb(e))),`beforeAction`,",
+     "Vx(n,[...n.skills,...y].filter(e=>!p.has(gb(e))&&!riDrg.some(t=>Nx(t,e))),`beforeAction`,"),
+]
+CORE_PATCHES += DRAGOON_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
@@ -1300,12 +1321,14 @@ STATE_CONDITION_PATCHES = [
 # それぞれ、麻痺でなければ麻痺（2ターン）を付ける。すでに麻痺なら「[武将]すでに「麻痺」状態」と出て雷鳴（敵全体に52%。大将なら60%）、
 # そのあと麻痺でない敵1人に麻痺（戦法の説明の「さらに麻痺状態でない敵単体に麻痺を付与」）。ほかの1人は、麻痺かどうかに関係なくランダムに選ぶ。
 # 戦報の例：麻痺の誾千代（対象）→ 雷鳴 → 道雪に麻痺 → ほかの1人が道雪（いま麻痺になった）→ 雷鳴 → 氏康に麻痺。
+# 2つ目の判定の1人は、対象と同じ武将のこともある（2.10.55。戦報：麻痺の伊達政宗 → 雷鳴 → また伊達政宗 → 雷鳴。ユーザーの確認、2026-12）。
+# 2.10.54 までは、対象以外から選んでいた。
 # 元の計算は対象だけを判定していて、ほかの1人で雷鳴が出ることはなかった（対象が麻痺でなければ、対象と麻痺でない敵1人に麻痺）。
 # ログも、雷鳴の前の「すでに麻痺」がなく、いきなり全体のダメージになっていた。
 # 麻痺かどうかは、残っているだけの麻痺も数える（riInState。上の STATE_CONDITION_PATCHES）。
 DENKOU_PATCHES = [
     ("case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;if((n.statuses.麻痺??0)>0){let n=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(r=>{t.dealSkillDamage(e,r,n,`physical`)});let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}t.addControl(e,n,`麻痺`,2);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id&&(e.statuses.麻痺??0)<=0);return r&&t.addControl(e,r,`麻痺`,2),!0}",
-     "case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;let i=n=>{if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),Q(e.logs,e,`電光雷轟: 雷鳴を発動`);let r=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(n=>{t.dealSkillDamage(e,n,r,`physical`)});let a=t.aliveRandom(e.enemies,e.rng,e).find(e=>!riInState(e,`麻痺`));a&&t.addControl(e,a,`麻痺`,2);return}t.addControl(e,n,`麻痺`,2)};i(n);let r=t.aliveRandom(e.enemies,e.rng,e).find(e=>e.id!==n.id);return r&&i(r),!0}"),
+     "case`電光雷轟`:{let n=e.target&&e.target.hp>0?e.target:null;if(!n)return!0;let i=n=>{if(riInState(n,`麻痺`)){Q(e.logs,e,`電光雷轟: ${n.name}はすでに麻痺状態のため付与されない`,n),Q(e.logs,e,`電光雷轟: 雷鳴を発動`);let r=Tv(e.caster)?60:52;e.enemies.filter(e=>e.hp>0).forEach(n=>{t.dealSkillDamage(e,n,r,`physical`)});let a=t.aliveRandom(e.enemies,e.rng,e).find(e=>!riInState(e,`麻痺`));a&&t.addControl(e,a,`麻痺`,2);return}t.addControl(e,n,`麻痺`,2)};i(n);let r=t.aliveRandom(e.enemies,e.rng,e)[0];return r&&i(r),!0}"),
 ]
 
 # 疾風迅雷（2.10.35）

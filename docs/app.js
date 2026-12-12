@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.54";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.54";
+import { createSimulator } from "./sim.js?v=2.10.55";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.55";
 
-const APP_VERSION = "2.10.54";
+const APP_VERSION = "2.10.55";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -3552,6 +3552,60 @@ function newFormationDraft(kind = "coexist") {
   };
 }
 
+// 模擬戦の部隊から、マイ編成の新しい編成の画面を開く（2.10.55 から）。ここでは保存しない（保存は編成の画面の「保存」）。
+// 武将・戦法は所持武将・所持戦法から名前で探す。持っていないものは空けて、画面の上の「手持ちにない項目」に出す。
+// 武将がいないときは、その武将の戦法も入れない。同じ名前の戦法を2人に入れるときは、別の所持戦法を使う（奮戦など）。
+// 共存編成の重複は編成の画面で確かめるので、初めは自由編成にする（共有された編成のコピーと同じ）
+async function openFormationDraftFromSim({ name = "", troopType = "", troopLevel = "", members = [] } = {}) {
+  showLoading("手持ちと照合中...");
+  try {
+    if (!state.myInventory) await loadMyFormationData({ force: true });
+  } catch (error) {
+    showToast(error.message, "error");
+    return false;
+  } finally {
+    hideLoading();
+  }
+  if (!state.myInventory?.generals?.length) { showToast("先に所持情報を同期してください。", "error"); return false; }
+  const key = (value) => normalizeSearchText(String(value || "").normalize("NFKC").trim());
+  const tacticKey = (value) => normalizeSearchText(consultationTacticBaseName(value));
+  const generals = state.myInventory.generals ?? [];
+  const tactics = state.myInventory.tactics ?? [];
+  const usedTactics = new Set();
+  const missing = { generals: [], tactics: [] };
+  const draft = newFormationDraft("free");
+  draft.name = String(name).slice(0, 60);
+  draft.troopType = troopType;
+  draft.troopLevel = Number(troopLevel) >= 1 ? Math.min(TROOP_LEVEL_MAX, Number(troopLevel)) : "";
+  members.slice(0, 3).forEach((member, index) => {
+    const row = draft.members[index];
+    if (!member?.hero) return;
+    const general = generals.find((g) => key(g.name) === key(member.hero));
+    if (!general) { missing.generals.push(member.hero); return; }
+    row.generalQookkaId = general.qookkaId;
+    row.generalName = general.name;
+    row.bingxue = member.bingxue ?? null;
+    (member.skills ?? []).slice(0, 2).forEach((skill, k) => {
+      if (!skill) return;
+      const tactic = tactics.find((t) => !usedTactics.has(t.qookkaId) && tacticKey(t.name) === tacticKey(skill));
+      if (!tactic) { missing.tactics.push(skill); return; }
+      usedTactics.add(tactic.qookkaId);
+      row[`tactic${k + 1}QookkaId`] = tactic.qookkaId;
+      row[`tactic${k + 1}Name`] = tactic.name;
+    });
+  });
+  state.formationDraft = draft;
+  state.formationPicker = null;
+  state.formationSwap = null;
+  state.formationExpandedTacticSlots = [];
+  state.formationCopyMissing = missing;
+  state.formationDraftStatus = "自動保存";
+  scheduleFormationDraftSave();
+  await navigate("formation-edit");
+  showToast("模擬戦の部隊を入れました。内容を確かめて「保存」を押してください。", "success");
+  return true;
+}
+
 function formationMemberRole(slot) {
   return slot === 1 ? "大将" : `副将${slot - 1}`;
 }
@@ -4332,11 +4386,13 @@ function dndHandleHtml(label) {
   return `<button type="button" class="formation-dnd-handle" data-action="formation-dnd-handle" aria-label="${escapeAttr(label)}">⋮⋮</button>`;
 }
 
-function tacticDndSlotHtml({ context, formationIndex = null, member, field, label }) {
+// openPicker：欄を押すと、その武将の第1・第2戦法をまとめて選ぶ画面を開く（編成を編集。2.10.55 から。前は「戦法を変更」の行があった）
+function tacticDndSlotHtml({ context, formationIndex = null, member, field, label, openPicker = false }) {
   const name = member?.[`${field}Name`] || "空き";
   const hasValue = Boolean(member?.[`${field}QookkaId`]);
   const formationAttr = formationIndex === null ? "" : ` data-formation-index="${formationIndex}"`;
-  return `<div class="formation-tactic-dnd-slot ${hasValue ? "filled" : "empty"}" data-dnd-type="tactic" data-dnd-context="${context}"${formationAttr} data-slot="${member.slot}" data-field="${field}" data-dnd-drop-type="tactic" draggable="${hasValue ? "true" : "false"}">
+  const pickerAttr = openPicker ? ` data-action="open-formation-picker" data-kind="tactic" role="button" tabindex="0" aria-label="${escapeAttr(`${label}（第1・第2戦法をまとめて選択）`)}"` : "";
+  return `<div class="formation-tactic-dnd-slot ${hasValue ? "filled" : "empty"}${openPicker ? " opens-picker" : ""}" data-dnd-type="tactic" data-dnd-context="${context}"${formationAttr} data-slot="${member.slot}" data-field="${field}" data-dnd-drop-type="tactic" draggable="${hasValue ? "true" : "false"}"${pickerAttr}>
     <div><small>${escapeHtml(label)}</small><strong>${escapeHtml(name)}</strong></div>
     ${dndHandleHtml(`${label}をドラッグして移動`)}
   </div>`;
@@ -4371,27 +4427,19 @@ function memberEditorHtml(member) {
   return `
     <section class="formation-member-editor ${expanded ? "tactics-open" : ""}">
       <div class="member-editor-title"><span>${escapeHtml(formationMemberRole(member.slot))}</span>${general ? `<strong>${escapeHtml(consultationDupeText(general))}</strong>` : ""}</div>
-      <div class="selected-general-display ${member.generalName ? "selected" : ""}" data-action="toggle-formation-tactic-panel" data-slot="${member.slot}" data-dnd-type="general" data-dnd-context="my" data-dnd-drop-type="general" draggable="${member.generalName ? "true" : "false"}" role="button" tabindex="0" aria-expanded="${expanded ? "true" : "false"}">
+      <div class="selected-general-display ${member.generalName ? "selected" : ""}" data-action="open-formation-picker" data-kind="general" data-slot="${member.slot}" data-dnd-type="general" data-dnd-context="my" data-dnd-drop-type="general" draggable="${member.generalName ? "true" : "false"}" role="button" tabindex="0" aria-label="${escapeAttr(`${formationMemberRole(member.slot)}（大将・副将1・副将2をまとめて選択）`)}">
         <div class="selected-general-main"><span>${member.generalName ? escapeHtml(member.generalName) : "武将未選択"}</span>${general?.inherentTacticName ? `<small>固有：${escapeHtml(general.inherentTacticName)}</small>` : ""}${!expanded && member.bingxue?.direction ? `<small>兵学：${escapeHtml(bingxueText(member.bingxue))}</small>` : ""}</div>
         ${member.generalName ? dndHandleHtml(`${member.generalName}をドラッグして移動`) : ""}
-        ${member.generalName ? `<span class="tactic-panel-chevron">${expanded ? "▲" : "▼"}</span>` : ""}
+        ${member.generalName ? `<button type="button" class="tactic-panel-toggle" data-action="toggle-formation-tactic-panel" data-slot="${member.slot}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "戦法・兵学を閉じる" : "戦法・兵学を開く"}">${expanded ? "▲" : "▼"}</button>` : ""}
       </div>
       ${expanded ? `<div class="formation-tactic-panel">
         <div class="formation-tactic-dnd-grid">
-          ${tacticDndSlotHtml({ context:"my", member, field:"tactic1", label:"第1戦法" })}
-          ${tacticDndSlotHtml({ context:"my", member, field:"tactic2", label:"第2戦法" })}
+          ${tacticDndSlotHtml({ context:"my", member, field:"tactic1", label:"第1戦法", openPicker:true })}
+          ${tacticDndSlotHtml({ context:"my", member, field:"tactic2", label:"第2戦法", openPicker:true })}
         </div>
-        <button type="button" class="search-choice-button tactic-batch-choice ${(member.tactic1Name || member.tactic2Name) ? "selected" : ""}" data-action="open-formation-picker" data-kind="tactic" data-slot="${member.slot}" data-field="tactics">
-          <span><b>${(member.tactic1Name || member.tactic2Name) ? "戦法を変更" : "戦法を選択"}</b><small>第1・第2戦法をまとめて選択</small></span><small>選択 ›</small>
-        </button>
         ${formationBingxueBoxHtml(member)}
       </div>` : ""}
     </section>`;
-}
-
-function formationGeneralBatchButtonHtml() {
-  const names = (state.formationDraft?.members ?? []).map((member) => member.generalName).filter(Boolean);
-  return `<button type="button" class="search-choice-button formation-general-batch-button ${names.length ? "selected" : ""}" data-action="open-formation-picker" data-kind="general" data-field="generals"><span><b>${names.length ? escapeHtml(names.join(" / ")) : "武将を選択"}</b><small>大将・副将1・副将2をまとめて選択</small></span><small>選択 ›</small></button>`;
 }
 
 function parseConsultationTokenInput(value) {
@@ -6430,8 +6478,7 @@ function renderFormationEditor() {
           </div>
           ${formationKindEditorHtml(draft)}
           ${formationTagEditorHtml(draft)}
-          ${formationGeneralBatchButtonHtml()}
-          <div class="formation-dnd-help">武将・戦法は <strong>⋮⋮</strong> をドラッグして入れ替えできます。戦法は武将欄をタップして開き、別武将へ動かすときは両方を開いてください。</div>
+          <div class="formation-dnd-help">武将欄・戦法欄を押すと選び直せます。戦法・兵学は武将欄の <strong>▼</strong> で開きます。武将・戦法は <strong>⋮⋮</strong> をドラッグして入れ替えでき、戦法を別武将へ動かすときは両方を開いてください。</div>
           ${draft.members.map(memberEditorHtml).join("")}
           <div class="card"><label class="field"><span>メモ（任意）</span><textarea name="note" maxlength="500" rows="3" data-formation-path="note" placeholder="運用条件、注意点など">${escapeHtml(draft.note)}</textarea></label></div>
           <div class="privacy-notice"><span class="lock-mark">●</span><div><strong>保存しただけでは公開されません</strong><small>共有した編成だけ共有URLから閲覧できます。</small></div></div>
@@ -6946,14 +6993,19 @@ function formationDndDescriptor(element) {
   if (!element) return null;
   const rawType = element.dataset.dndType || element.dataset.dndDropType || "general";
   const type = rawType === "tactic" ? "tactic" : "general";
+  // context：my＝編成を編集、consultation＝編成相談、sim＝模擬戦の部隊（2.10.55 から。入れ替えは simulator.swapDnd）
+  const context = ["consultation", "sim"].includes(element.dataset.dndContext) ? element.dataset.dndContext : "my";
   return {
-    context: element.dataset.dndContext === "consultation" ? "consultation" : "my",
+    context,
     type,
+    side: element.dataset.simSide || "",
     sourceKind: element.dataset.dndSourceKind || "",
     targetKind: element.dataset.dndTargetKind || "",
     formationIndex: element.dataset.formationIndex === undefined ? null : Number(element.dataset.formationIndex),
     slot: element.dataset.slot === undefined ? null : Number(element.dataset.slot),
-    field: type === "tactic" && element.dataset.field ? (element.dataset.field === "tactic2" ? "tactic2" : "tactic1") : null,
+    field: type === "tactic" && element.dataset.field
+      ? (context === "sim" ? (element.dataset.field === "skill1" ? "skill1" : "skill0") : (element.dataset.field === "tactic2" ? "tactic2" : "tactic1"))
+      : null,
     tacticId: element.dataset.tacticId || "",
     tacticName: element.dataset.tacticName || "",
   };
@@ -6976,6 +7028,7 @@ function formationDndCompatible(source, target) {
     }
     return false;
   }
+  if (source.context === "sim" && source.side !== target.side) return false;
   if (source.type === "general") return Number(source.slot) !== Number(target.slot);
   return Number(source.slot) !== Number(target.slot) || source.field !== target.field;
 }
@@ -7085,6 +7138,7 @@ function moveConsultationAssignedTactic(source, target) {
 function performFormationDndSwap(source, target) {
   if (source?.context !== "my" && state.consultationSubmitting) return false;
   if (!formationDndCompatible(source, target)) return false;
+  if (source.context === "sim") return state.view === "sim" && simulator.swapDnd(source, target);
   if (source.context === "my") {
     if (!state.formationDraft) return false;
     if (source.type === "general") swapMemberSlots(state.formationDraft.members, source.slot, target.slot);
@@ -7108,7 +7162,7 @@ function createFormationDragGhost(sourceElement) {
   const ghost = document.createElement("div");
   ghost.className = "formation-drag-ghost";
   const strong = sourceElement.querySelector("strong, .selected-general-main > span, span");
-  ghost.textContent = strong?.textContent?.trim() || (sourceElement.dataset.dndType === "tactic" ? "戦法を移動" : "武将を移動");
+  ghost.textContent = sourceElement.dataset.dndLabel || strong?.textContent?.trim() || (sourceElement.dataset.dndType === "tactic" ? "戦法を移動" : "武将を移動");
   document.body.appendChild(ghost);
   return ghost;
 }
@@ -9004,7 +9058,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
   });
 }
 
-const simulator = createSimulator({ app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast, showLoading, hideLoading, loadMyFormationData, beforePageChange: rememberPageScroll, onPageChange: recordPage });
+const simulator = createSimulator({ app, state, pageHtml, escapeHtml, escapeAttr, apiRequest, showToast, showLoading, hideLoading, loadMyFormationData, openFormationDraft: openFormationDraftFromSim, beforePageChange: rememberPageScroll, onPageChange: recordPage });
 
 // 手元のテスト用（localhost のときだけ）：OCR用シートの切り出しを確認する
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
