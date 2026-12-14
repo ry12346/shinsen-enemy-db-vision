@@ -3817,6 +3817,7 @@ button.tag-chip { cursor:pointer; touch-action:manipulation; }
   cursor: pointer;
 }
 .tactic-panel-toggle:hover { background: rgba(24, 39, 48, 0.08); }
+.tactic-panel-toggle.bingxue-toggle { width: auto; padding: 0 8px; white-space: nowrap; }
 .formation-dnd-handle {
   width: 34px;
   min-width: 34px;
@@ -3840,8 +3841,9 @@ button.tag-chip { cursor:pointer; touch-action:manipulation; }
   display: grid;
   gap: 8px;
   padding-top: 2px;
-  animation: formation-tactic-open .12s ease-out;
 }
+/* 編成を編集：戦法の欄はいつも出し、▼ で開くのは兵学だけ（2.10.56 から） */
+.formation-tactic-panel .formation-bingxue { animation: formation-tactic-open .12s ease-out; }
 @keyframes formation-tactic-open {
   from { opacity: .4; transform: translateY(-3px); }
   to { opacity: 1; transform: translateY(0); }

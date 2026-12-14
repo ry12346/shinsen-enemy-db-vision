@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.55";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.55";
+import { createSimulator } from "./sim.js?v=2.10.56";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.56";
 
-const APP_VERSION = "2.10.55";
+const APP_VERSION = "2.10.56";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -4373,6 +4373,7 @@ function swapTacticSlots(members, first, second) {
   memberB[nameB] = tempName;
 }
 
+// 編成を編集：第1・第2戦法の欄はいつも出す（2.10.56 から）。▼ で開け閉めするのは兵学の欄だけ
 function formationTacticPanelExpanded(slot) {
   return (state.formationExpandedTacticSlots ?? []).includes(Number(slot));
 }
@@ -4425,19 +4426,19 @@ function memberEditorHtml(member) {
   const general = state.myInventory?.generals?.find((row) => row.qookkaId === member.generalQookkaId);
   const expanded = Boolean(member.generalName) && formationTacticPanelExpanded(member.slot);
   return `
-    <section class="formation-member-editor ${expanded ? "tactics-open" : ""}">
+    <section class="formation-member-editor ${member.generalName ? "tactics-open" : ""}">
       <div class="member-editor-title"><span>${escapeHtml(formationMemberRole(member.slot))}</span>${general ? `<strong>${escapeHtml(consultationDupeText(general))}</strong>` : ""}</div>
       <div class="selected-general-display ${member.generalName ? "selected" : ""}" data-action="open-formation-picker" data-kind="general" data-slot="${member.slot}" data-dnd-type="general" data-dnd-context="my" data-dnd-drop-type="general" draggable="${member.generalName ? "true" : "false"}" role="button" tabindex="0" aria-label="${escapeAttr(`${formationMemberRole(member.slot)}（大将・副将1・副将2をまとめて選択）`)}">
         <div class="selected-general-main"><span>${member.generalName ? escapeHtml(member.generalName) : "武将未選択"}</span>${general?.inherentTacticName ? `<small>固有：${escapeHtml(general.inherentTacticName)}</small>` : ""}${!expanded && member.bingxue?.direction ? `<small>兵学：${escapeHtml(bingxueText(member.bingxue))}</small>` : ""}</div>
         ${member.generalName ? dndHandleHtml(`${member.generalName}をドラッグして移動`) : ""}
-        ${member.generalName ? `<button type="button" class="tactic-panel-toggle" data-action="toggle-formation-tactic-panel" data-slot="${member.slot}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "戦法・兵学を閉じる" : "戦法・兵学を開く"}">${expanded ? "▲" : "▼"}</button>` : ""}
+        ${member.generalName ? `<button type="button" class="tactic-panel-toggle bingxue-toggle" data-action="toggle-formation-tactic-panel" data-slot="${member.slot}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "兵学を閉じる" : "兵学を開く"}">兵学${expanded ? "▲" : "▼"}</button>` : ""}
       </div>
-      ${expanded ? `<div class="formation-tactic-panel">
+      ${member.generalName ? `<div class="formation-tactic-panel">
         <div class="formation-tactic-dnd-grid">
           ${tacticDndSlotHtml({ context:"my", member, field:"tactic1", label:"第1戦法", openPicker:true })}
           ${tacticDndSlotHtml({ context:"my", member, field:"tactic2", label:"第2戦法", openPicker:true })}
         </div>
-        ${formationBingxueBoxHtml(member)}
+        ${expanded ? formationBingxueBoxHtml(member) : ""}
       </div>` : ""}
     </section>`;
 }
@@ -6478,7 +6479,7 @@ function renderFormationEditor() {
           </div>
           ${formationKindEditorHtml(draft)}
           ${formationTagEditorHtml(draft)}
-          <div class="formation-dnd-help">武将欄・戦法欄を押すと選び直せます。戦法・兵学は武将欄の <strong>▼</strong> で開きます。武将・戦法は <strong>⋮⋮</strong> をドラッグして入れ替えでき、戦法を別武将へ動かすときは両方を開いてください。</div>
+          <div class="formation-dnd-help">武将欄・戦法欄を押すと選び直せます。兵学は武将欄の <strong>兵学▼</strong> で開きます。武将・戦法は <strong>⋮⋮</strong> をドラッグして入れ替えでき、戦法は別の武将の戦法欄へも動かせます。</div>
           ${draft.members.map(memberEditorHtml).join("")}
           <div class="card"><label class="field"><span>メモ（任意）</span><textarea name="note" maxlength="500" rows="3" data-formation-path="note" placeholder="運用条件、注意点など">${escapeHtml(draft.note)}</textarea></label></div>
           <div class="privacy-notice"><span class="lock-mark">●</span><div><strong>保存しただけでは公開されません</strong><small>共有した編成だけ共有URLから閲覧できます。</small></div></div>
