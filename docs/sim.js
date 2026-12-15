@@ -86,8 +86,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.56";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.56";
+import * as RI from "./ri/ri-core.js?v=2.10.57";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.57";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -168,7 +168,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.56", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.57", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -548,6 +548,11 @@ export function createSimulator(deps) {
       if (event.target.open) sim.landRecordOpen.add(id);
       else sim.landRecordOpen.delete(id);
     }
+    // 1戦の結果のカード：閉じたことを、今出している結果に覚えておく（描き直しても閉じたまま）
+    if (event.target?.matches?.("[data-sim-report]")) {
+      const result = sim.tab === "land" ? sim.landResult : sim.result;
+      if (result) result.closed = !event.target.open;
+    }
     if (event.target?.matches?.("[data-sim-opt-list]")) sim.opt.listOpen = event.target.open;
     if (event.target?.matches?.("[data-sim-opt-card]") && sim.opt.open !== event.target.open) {
       sim.opt.open = event.target.open;
@@ -667,7 +672,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.56`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.57`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -1439,6 +1444,13 @@ export function createSimulator(deps) {
       activeNav: "sim",
       content: `<section class="page-content"><div class="card"><p class="muted" style="margin:0">データを読み込み中...</p></div></section>`,
     });
+    // 2回目からは、読み込んであるデータですぐ出す（2.10.57 から。それまでは開くたびに記録をサーバーから読み終えるまで待っていた）。
+    // 記録だけは裏で読み直し、変わっていたら描き直す
+    if (sim.ready && sim.serverLoaded && Array.isArray(state.myFormations) && state.myInventory) {
+      renderBody();
+      refreshLandRecordsLater();
+      return;
+    }
     try {
       await ensureData();
       await Promise.all([loadServer(), loadLandRecords()]);
@@ -1447,6 +1459,19 @@ export function createSimulator(deps) {
     }
     await loadFormations();
     renderBody();
+  }
+
+  // 記録をサーバーから読み直し、変わっていれば今の画面のまま描き直す。
+  // 入力欄を使っている途中・計算中は描き直さない（次に描き直すときに出る）
+  function refreshLandRecordsLater() {
+    const sign = () => JSON.stringify([sim.recordSync, sim.recordAccount, sim.landRecords]);
+    const before = sign();
+    loadLandRecords().then(() => {
+      if (state.view !== "sim" || sim.busy || sign() === before) return;
+      const active = document.activeElement;
+      if (active?.closest?.(".page-content") && active.matches("input, select, textarea")) return;
+      renderInPlace();
+    });
   }
 
   // マイ編成（共存編成・自由編成）。編成の画面をまだ開いていなければ、ここで読む（所持武将のLvも使う）
@@ -1572,9 +1597,7 @@ export function createSimulator(deps) {
       [ma.skillLevels[ka + 1], mb.skillLevels[kb + 1]] = [mb.skillLevels[kb + 1], ma.skillLevels[ka + 1]];
     }
     persist();
-    const y = window.scrollY;
-    renderBody();
-    window.scrollTo({ top: y });
+    renderInPlace();
     return true;
   }
 
@@ -2114,8 +2137,9 @@ export function createSimulator(deps) {
       </details>`)
       .join("");
 
-    return `<div class="card sim-result sim-report">
-      <div class="card-header"><div><h2>1戦の結果</h2><small>${escapeHtml(labels[0])} 対 ${escapeHtml(labels[1])}</small></div></div>
+    // 閉じられるカード（2.10.57 から）。閉じたかどうかは結果ごとに持つので、新しく1戦すると開いて出る
+    return `<details class="card sim-result sim-report" data-sim-report ${result.closed ? "" : "open"}>
+      <summary class="card-header rep-head"><div><h2>1戦の結果</h2><small>${escapeHtml(labels[0])} 対 ${escapeHtml(labels[1])}<span class="rep-head-outcome">・${outcome}（${s.turns}ターン）</span></small></div></summary>
       <div class="rep-score">
         ${sideBox("ally")}
         <div class="rep-outcome outcome-${escapeAttr(s.outcome)}"><b>${outcome}</b><small>${s.turns}ターン</small></div>
@@ -2124,7 +2148,7 @@ export function createSimulator(deps) {
       <details class="rep-members-box" open><summary>武将ごとの成績</summary><div class="rep-members">${units.map(memberHtml).join("")}</div></details>
       <h3 class="rep-title">ターンごとの詳細</h3>
       <div class="rep-turns">${turnsHtml}</div>
-    </div>`;
+    </details>`;
   }
 
   // PC（幅1360px以上）では左に入力、右に操作と結果を並べる。スマホは今までどおり縦に並ぶ
@@ -2249,17 +2273,21 @@ export function createSimulator(deps) {
   const bestRecord = (list) => list.reduce((best, r) => (!best || compareRecord(r, best) > 0 ? r : best), null);
   const findRecord = (id) => Object.values(sim.landRecords).flat().find((r) => r.id === id) ?? null;
   let recordFlush = Promise.resolve();
+  // 記録を端末で変えた回数。読み直している間に変えたときは、読み直した結果で上書きしない（変えた分は flushLandRecords で送る）
+  let recordEdits = 0;
   const recordLandId = (id) => Object.keys(sim.landRecords).find((key) => sim.landRecords[key].some((r) => r.id === id)) ?? null;
 
   // ---- アカウントへの保存
   // 足した・書き換えた記録（dirty）と消した記録（deleted）を覚える。端末の記録がアカウントの写しでなければ覚えない
   // （まだ連携していない端末の記録は、連携したときにまとめて送る）
   function markRecordDirty(id) {
+    recordEdits += 1;
     if (!sim.recordSyncedAccount) return;
     sim.recordDeleted.delete(id);
     sim.recordDirty.add(id);
   }
   function markRecordDeleted(id) {
+    recordEdits += 1;
     sim.recordDirty.delete(id);
     if (sim.recordSyncedAccount) sim.recordDeleted.add(id);
   }
@@ -2313,9 +2341,11 @@ export function createSimulator(deps) {
   // 模擬戦を開くたびに：アカウントの記録を読む（別の端末で足した記録も出る）。連携していなければ端末の記録だけで動く
   async function loadLandRecords() {
     await recordFlush; // 送っている途中の変更を先に済ませる
+    const edits = recordEdits;
     let response;
     try {
       response = await apiRequest("sim_land_records");
+      if (recordEdits !== edits) return;
     } catch {
       sim.recordSync = "error";
       sim.recordAccount = null;
@@ -2348,6 +2378,7 @@ export function createSimulator(deps) {
         }
         rows = synced.records ?? [];
       }
+      if (recordEdits !== edits) return;
     } catch {
       sim.recordSync = "error";
       sim.recordAccount = null;
@@ -2755,7 +2786,9 @@ export function createSimulator(deps) {
     if (target.dataset.simOpt === "target") {
       sim.opt.target = target.value;
       persistOpt();
-      renderBody();
+      // PCの右の欄は描き直すと一番上に戻るので、位置を残し、選んだ欄にフォーカスを戻す（2.10.57 から）
+      renderInPlace();
+      document.querySelector('[data-sim-opt="target"]')?.focus({ preventScroll: true });
       return true;
     }
     if (target.dataset.simOptSkill) {
@@ -2776,9 +2809,7 @@ export function createSimulator(deps) {
       sim.opt.showUnowned = target.checked;
       sim.opt.listOpen = true;
       persistOpt();
-      const y = window.scrollY;
-      renderBody();
-      window.scrollTo({ top: y });
+      renderInPlace();
       return true;
     }
     if (target.dataset.simLandRecordMemo) {
@@ -2851,9 +2882,7 @@ export function createSimulator(deps) {
       if (fixed != null && target.value !== String(fixed)) target.value = String(fixed);
       if (/\.(hero|skill0|skill1|level|bt|focus|speedOrder|troopType|barracks|factionLv|clan)$/.test(target.dataset.simField)) {
         renderWhenReleased(target, () => {
-          const y = window.scrollY;
-          renderBody();
-          window.scrollTo({ top: y });
+          renderInPlace();
         });
       }
       return true;
@@ -3273,7 +3302,7 @@ export function createSimulator(deps) {
         const kept = optChecked().filter((n) => !shown.has(n));
         setOptChecked(action === "sim-opt-all" ? [...kept, ...shown] : kept);
         sim.opt.listOpen = true;
-        renderBody();
+        renderInPlace();
       } else if (action === "sim-opt-run") {
         if (sim.busy) return true;
         const kind = button.dataset.kind === "mock" ? "mock" : "land";
@@ -3304,9 +3333,7 @@ export function createSimulator(deps) {
         m.skills[k] = button.dataset.skill;
         m.skillLevels[k + 1] = defaultSkillLv(skillOf(button.dataset.skill));
         persist();
-        const y = window.scrollY;
-        renderBody();
-        window.scrollTo({ top: y });
+        renderInPlace();
         showToast(`${m.hero}の第${k + 1}戦法を「${button.dataset.skill}」にしました。`, "success");
       } else if (action === "sim-land-one" || action === "sim-land-many") {
         const land = sim.lands.find((l) => String(l.id) === String(sim.landId));
