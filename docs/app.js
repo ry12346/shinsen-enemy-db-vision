@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.56";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.56";
+import { createSimulator } from "./sim.js?v=2.10.57";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.57";
 
-const APP_VERSION = "2.10.56";
+const APP_VERSION = "2.10.57";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -1654,6 +1654,10 @@ window.addEventListener("popstate", async (event) => {
   }
 });
 
+// 読み込みを待っている間に、ほかのページへ移ったか（2.10.57 から）。
+// 移っていたら、あとから届いたデータで今のページを書き換えない（模擬戦→編成→すぐ模擬戦で、編成の画面に戻ってしまうのを防ぐ）
+const leftView = (view) => state.view !== view;
+
 async function navigate(view) {
   rememberPageScroll();
   state.view = view;
@@ -1800,12 +1804,14 @@ async function renderEnemies() {
       groupSearch: state.enemyGroupSearch,
       formationSearch: state.enemyFormationSearch,
     });
+    if (leftView("enemies")) return;
     state.enemies = response.enemies ?? [];
     state.currentSeason = response.currentSeason ?? state.currentSeason;
     const subtitle = document.querySelector(".page-header-title small");
     if (subtitle) subtitle.textContent = `対象：${state.currentSeason || "未設定"}`;
     renderEnemyListBody();
   } catch (error) {
+    if (leftView("enemies")) return;
     showToast(error.message, "error");
     renderEnemyListBody(error.message);
   }
@@ -3300,9 +3306,11 @@ async function renderBattleResults() {
     const response = await apiRequest("admin_battle_results", { limit: 200 });
     state.battleResults = response.results ?? [];
   } catch (error) {
+    if (leftView("battle-results")) return;
     document.querySelector(".page-content").innerHTML = `<div class="notice danger">${escapeHtml(error.message)}</div>`;
     return;
   }
+  if (leftView("battle-results")) return;
   renderBattleResultsBody();
 }
 
@@ -3718,8 +3726,10 @@ async function renderMyFormations() {
   });
   try {
     await loadMyFormationData({ force: true });
+    if (leftView("formations")) return;
     renderMyFormationsBody();
   } catch (error) {
+    if (leftView("formations")) return;
     app.innerHTML = pageHtml({
       title: "マイ編成",
       subtitle: "非公開で保存・必要な編成だけ共有",
@@ -3879,6 +3889,7 @@ async function renderMyInventory() {
     try { await loadMyFormationData({ force: true }); }
     catch (error) { showToast(error.message, "error"); }
   }
+  if (leftView("inventory")) return;
   renderMyInventoryBody();
 }
 
@@ -5113,6 +5124,7 @@ async function renderFormationConsultationDetail() {
   try {
     if (!state.myInventory) await loadMyFormationData({ force: true });
     const response = await apiRequest("my_formation_consultation_detail", { id });
+    if (leftView("formation-consultation-detail")) return;
     state.activeConsultation = response.consultation;
     const consultation = state.activeConsultation;
     const proposals = consultation?.proposals ?? [];
@@ -6621,6 +6633,7 @@ async function renderUsage() {
   });
   try {
     const response = await apiRequest("usage");
+    if (leftView("usage")) return;
     state.usage = response.usage;
     state.currentSeason = response.usage?.currentSeason ?? state.currentSeason;
     renderUsageBody();
@@ -6681,8 +6694,10 @@ async function renderMasters() {
   });
   try {
     await loadMasters();
+    if (leftView("masters")) return;
     renderMastersBody();
   } catch (error) {
+    if (leftView("masters")) return;
     const content = document.querySelector(".page-content");
     if (content) content.innerHTML = `<div class="notice danger">${escapeHtml(error.message)}</div>`;
   }
@@ -6866,6 +6881,7 @@ async function renderSettings() {
       showToast(error.message, "error");
     }
   }
+  if (leftView("settings")) return;
   renderSettingsBody();
 }
 
