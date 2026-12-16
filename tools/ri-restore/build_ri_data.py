@@ -1161,6 +1161,37 @@ DOKUGANRYU_LOG_PATCHES = [
 ]
 CORE_PATCHES += DOKUGANRYU_LOG_PATCHES
 
+# 兵学をゲームの説明に合わせる（2.10.61）。ゲームの兵学の説明（2026-12、真戦編年史の兵学一覧で確認）と比べて、元の計算が違っていたもの。
+# - 警戒・練磨：「このターンに固有突撃戦法（固有能動戦法）が発動しなかった場合」。元の計算は固有以外の突撃・能動戦法でも
+#   「発動した」として効果を止めていた。固有の戦法が発動したときだけ止める（yy に固有かどうかを渡す）。
+# - 先陣誘導：「3ターン目まで、通常攻撃を受ける確率が上昇」。陽動の策：「戦闘4ターン目から、戦法の対象に選ばれる確率が上昇」。
+#   元の計算はどちらも戦闘中ずっと 1.2倍だった。ターンで区切る（1.2倍はそのまま。ゲームの説明に値はない）。
+# - 手当の心得：「戦法で兵力が最も低い自軍単体を回復した時」。元の計算はどの味方を回復しても効いていた。
+#   回復する前の兵力が、生きている自軍でいちばん低い武将を回復したときだけにする（Ny に回復量を渡して、回復前の兵力で比べる）。
+# - 七転八起：「固有の準備戦法が中断された時、70%の確率で次の発動時に準備ターンを1ターン省略」。元の計算は、固有の準備戦法の
+#   発動判定に外れたときに付けていた。無策などで準備を中断されたとき（Gb）に付け、発動判定の外れでは付けない。
+# - 当意即妙：「毎ターン初回の発動後、そのターン中の発動確率が半減」。元の計算は1ターン2回までだった。回数の上限をなくす（2回目からは25%）。
+# 値（%）は、ほかの兵学も含めてゲームの説明と同じだった。臨機応変の先攻（説明は1ターン）は、ほかの戦法の「先攻1ターン」と同じ持ち方なのでそのまま。
+BINGXUE_GAME_PATCHES = [
+    ("var yy=(e,t)=>{t===`能動`&&(e.specialState.bingxueActiveUsedThisAction=1),t===`突撃`&&(e.specialState.bingxueAssaultUsedThisAction=1)}",
+     "var yy=(e,t,u)=>{u&&t===`能動`&&(e.specialState.bingxueActiveUsedThisAction=1),u&&t===`突撃`&&(e.specialState.bingxueAssaultUsedThisAction=1)}"),
+    ("g||yy(n,h);", "g||yy(n,h,Px(e));"),
+    ("yy(e,A_(t.skill)),", "yy(e,A_(t.skill),Px(t.skill)),"),
+    ("var Ey=(e,t,n)=>t===`normal`&&dy(e,`先陣誘導`)||t===`skill`&&dy(e,`陽動の策`)?1.2:1",
+     "var Ey=(e,t,n)=>t===`normal`&&dy(e,`先陣誘導`)&&(e.specialState.bingxueCurrentTurn??0)<=3||t===`skill`&&dy(e,`陽動の策`)&&(e.specialState.bingxueCurrentTurn??0)>=4?1.2:1"),
+    ("var Ny=(e,t,n,r,i,a=!0)=>{dy(e,`手当の心得`)&&a&&ly(",
+     "var Ny=(e,t,n,r,i,a=!0,riAmt=0)=>{dy(e,`手当の心得`)&&a&&jb(n).every(e=>e.id===t.id||e.hp>=t.hp-riAmt)&&ly("),
+    (",Ny(e.caster,t,e.allies,e.turn,yS(e.allies,e.enemies,e.turn,e.logs,e.rng,e.stats,e.turnStat,e.controlStats),o)",
+     ",Ny(e.caster,t,e.allies,e.turn,yS(e.allies,e.enemies,e.turn,e.logs,e.rng,e.stats,e.turnStat,e.controlStats),o,s)"),
+    ("Ny(e,t,n,o,yS(n,r,o,s,c,l,u,d),h)", "Ny(e,t,n,o,yS(n,r,o,s,c,l,u,d),h,_)"),
+    ("var _y=(e,t,n,r)=>{n&&r&&t===`能動`&&dy(e,`七転八起`)&&(e.specialState.bingxueSevenFallsPending=1)};",
+     "var _y=(e,t,n,r)=>{};"),
+    ("var Gb=(e,t,n,r)=>{r!==$&&",
+     "var Gb=(e,t,n,r)=>{dy(e,`七転八起`)&&t.some(e=>Px(e.skill)&&Cv(e.skill)>0)&&(e.specialState.bingxueSevenFallsPending=1),r!==$&&"),
+    ("o<2&&ry(r,o===0?.5:.25)", "ry(r,o===0?.5:.25)"),
+]
+CORE_PATCHES += BINGXUE_GAME_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
