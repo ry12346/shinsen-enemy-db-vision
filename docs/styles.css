@@ -5406,6 +5406,15 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .bingxue-minor.on { border-color: rgba(107, 82, 16, 0.55); background: rgba(116, 87, 7, 0.08); }
 .bingxue-minor select { min-height: 36px; padding-top: 4px; padding-bottom: 4px; }
 .bingxue-empty { margin: 0; font-size: .8rem; }
+/* 兵学の効果（2.10.60 から）：選んだ主兵法・副兵法の効果を下に出す（名前の下に説明）。候補はマウスを乗せると title で出る */
+.bingxue-minor[title] { cursor: help; }
+.bingxue-effects { list-style: none; margin: 0; padding: 8px 10px; display: grid; gap: 5px; border-radius: 9px; background: rgba(255, 255, 255, 0.55); border: 1px solid rgba(116, 87, 7, 0.14); font-size: .78rem; line-height: 1.5; }
+.bingxue-effects li { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; }
+.bingxue-effects b { color: #5a4300; white-space: nowrap; }
+.bingxue-effects small { color: var(--muted); font-size: .68rem; white-space: nowrap; }
+.bingxue-effects span { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; color: #2f3b41; }
+.bingxue-hint { margin: 0; font-size: .72rem; }
+@media (hover: none) { .bingxue-hint { display: none; } }
 .formation-bingxue { display: grid; gap: 8px; padding: 10px; border-radius: 10px; background: rgba(24, 39, 48, 0.066); border: 1px solid rgba(116, 87, 7, 0.15); }
 .formation-bingxue-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .formation-bingxue-head small { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
