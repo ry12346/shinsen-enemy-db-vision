@@ -86,8 +86,8 @@
 //   速度順    … 「最初に行動」「2番目に行動」を選ぶと、自軍3人の中でその順に動ける速度まで速度に振り、残りを振り先へ
 //              （組み込みテンプレの「行動順」と同じく、相手を上回る最小の分を振る）
 //              比べるのは1ターン目の速度（凸ボーナス・兵種Lv・属性バフ・兵学の機動と早駆を計算部分と同じ順に足したもの）
-import * as RI from "./ri/ri-core.js?v=2.10.57";
-import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.57";
+import * as RI from "./ri/ri-core.js?v=2.10.58";
+import { loadRiHeroes, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.58";
 
 const TROOPS = ["足軽", "弓兵", "騎兵", "鉄砲", "器械"];
 // 施設の兵種Lvの上限（0〜5）
@@ -168,7 +168,7 @@ const LAND_TROOP_DAMAGE = { base: 0.82, slope: 0.012, max: 1 };
 // 500戦・Tier測定は押すたびに新しい種（seed()）なので、結果は今までどおり毎回少しずつ違う。
 // 計算係を使えないブラウザ（読み込みに失敗したとき）は、今までどおり画面側で1塊ずつ計算する。
 // 1戦（戦闘の記録を出す）は短いので、画面側のまま。
-const WORKER_URL = new URL("./sim-worker.js?v=2.10.57", import.meta.url);
+const WORKER_URL = new URL("./sim-worker.js?v=2.10.58", import.meta.url);
 const WORKER_IDLE_MS = 60000; // 使い終わってからこの時間がたったら計算係を止めて、メモリを返す
 const WORKER_READY_MS = 20000; // この時間内に1つも読み込めなければ、画面側の計算に切り替える
 const WORKER_MAX_CRASHES = 3; // 計算中に落ちた回数がこれを超えたら、画面側の計算に切り替える
@@ -672,7 +672,7 @@ export function createSimulator(deps) {
   // ------------------------------------------------------------ データ
   async function ensureData() {
     if (sim.ready) return;
-    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.57`, import.meta.url)).then((r) => {
+    const get = (name) => fetch(new URL(`./ri/${name}?v=2.10.58`, import.meta.url)).then((r) => {
       if (!r.ok) throw new Error(`${name} ${r.status}`);
       return r.json();
     });
@@ -2046,44 +2046,68 @@ export function createSimulator(deps) {
       return { actor, eff, msg, kind };
     };
 
-    // 準備ターン：種類ごと（「準備ターン: 指揮・受動・兵種戦法を処理」は見出しと同じなので出さない）
+    // 合戦開始（準備ターン）：種類ごと（「準備ターン: 指揮・受動・兵種戦法を処理」は見出しと同じなので出さない）
+    // 2.10.58 から：種類の札を左に、自軍・敵軍の行を色の帯でまとめて右に出す
     const TROOP_LINE = /^(自軍|敵軍)兵種[:：]\s*/;
-    const prepHtml = (lines) => {
-      const msgOf = (l) => l.message ?? "";
-      const groups = [
-        ["開始", (l) => l.side === "system" && !TROOP_LINE.test(msgOf(l)) && !/^準備ターン/.test(msgOf(l))],
+    const msgOf = (l) => l.message ?? "";
+    const prepGroups = (lines) =>
+      [
+        ["準備", (l) => l.side === "system" && !TROOP_LINE.test(msgOf(l)) && !/^準備ターン/.test(msgOf(l))],
         ["兵種", (l) => l.side === "system" && TROOP_LINE.test(msgOf(l))],
-        ["勢力・家門属性バフ", (l) => l.effect === "施設"],
+        ["勢力・家門", (l) => l.effect === "施設"],
         ["特性", (l) => l.effect === "特性"],
         ["兵学", (l) => l.effect === "兵学"],
         ["戦法", (l) => l.side !== "system" && !["施設", "特性", "兵学"].includes(l.effect)],
-      ];
-      const rowHtml = (l) => {
-        if (l.side === "system") {
-          // 「自軍兵種: 弓兵 Lv10 …」は自軍・敵軍の印にする
-          const m = msgOf(l).match(TROOP_LINE);
-          const side = m ? (m[1] === "自軍" ? "ally" : "enemy") : "";
-          return `<li>${tag(side)}<span class="rep-msg">${tokens(name(m ? msgOf(l).slice(m[0].length) : msgOf(l)), l)}</span></li>`;
-        }
-        const e = splitEffect(l);
-        return `<li>${tag(l.side)}<span class="rep-msg">${e.eff ? `<b class="rep-inline-eff">${escapeHtml(e.eff)}</b>` : ""}${tokens(e.msg, l)}</span></li>`;
-      };
-      return groups
-        .map(([title, test]) => {
-          const rows = lines.filter(test);
-          return rows.length ? `<section class="rep-prep"><h4>${escapeHtml(title)}</h4><ol>${rows.map(rowHtml).join("")}</ol></section>` : "";
+      ]
+        .map(([title, test]) => ({ title, rows: lines.filter(test) }))
+        .filter((g) => g.rows.length);
+    // 兵種の行（「自軍兵種: 弓兵 Lv10 …」）は、自軍・敵軍の帯に分ける
+    const prepSide = (l) => {
+      if (l.side !== "system") return l.side;
+      const m = msgOf(l).match(TROOP_LINE);
+      return m ? (m[1] === "自軍" ? "ally" : "enemy") : "system";
+    };
+    const prepRowHtml = (l) => {
+      if (l.side === "system") return `<li>${tokens(name(msgOf(l).replace(TROOP_LINE, "")), l)}</li>`;
+      const e = splitEffect(l);
+      return `<li>${e.eff ? `<b class="rep-inline-eff">${escapeHtml(e.eff)}</b>` : ""}${tokens(e.msg, l)}</li>`;
+    };
+    const prepHtml = (groups, page) =>
+      groups
+        .map((g, k) => {
+          // 自軍・敵軍が続く行を1つの帯にまとめる
+          const bands = [];
+          for (const l of g.rows) {
+            const side = prepSide(l);
+            const last = bands[bands.length - 1];
+            if (last && last.side === side) last.rows.push(l);
+            else bands.push({ side, rows: [l] });
+          }
+          return `<section class="rep-phase" data-rep-block="${page}-${k}"><span class="rep-chip">${escapeHtml(g.title)}</span><div class="rep-bands">${bands
+            .map((b) => `<ol class="rep-band side-${b.side}">${b.rows.map(prepRowHtml).join("")}</ol>`)
+            .join("")}</div></section>`;
         })
         .join("");
-    };
 
     // 1ターン目から：行動ごと（ターン開始時の効果はまとめて1つ）
-    // 先攻で速度の順より先に動いた武将は見出しに「先攻」、ダメージで兵力が0になった行には「撤退」を付ける。
+    // 先攻で速度の順より先に動いた武将は「先攻」、ダメージで兵力が0になった行には「撤退」を付ける。
     // 撤退した武将の負傷兵もターン開始時に戦死するので、その行は「撤退済み」と出す。
     // 戦闘の終わり（勝敗の行）は「戦闘終了」の欄にして、大将の撤退で終わったときは、そのターンにまだ行動していない武将も出す。
     // 戦闘終了時に負傷兵がまとめて戦死した行（「戦闘終了：…」）も、この欄の最後に出す。
+    // 2.10.58 から：同じ戦法の行を1つの札にまとめ、見出しに兵力・撃破数（その行動までに与えたダメージの合計）・救援（回復の合計）を出す
     const isSettleLine = (l) => l.side === "system" && /^戦闘終了[:：]/.test(l.message ?? "");
     const isEndLine = (l) => (l.side === "system" && /の勝利$|^引き分け$/.test(l.message ?? "")) || isSettleLine(l);
-    const actionsHtml = (lines) => {
+    const unitOf = new Map(units.map((u) => [`${u.side}:${u.name}`, u]));
+    const running = new Map(); // 「陣営:武将」→ これまでの与ダメージ・回復（ログの順に足していく）
+    const addRunning = (l) => {
+      if (!l.actor || !SIDE_LABEL[l.side] || (l.valueType !== "damage" && l.valueType !== "healing")) return;
+      const key = `${l.side}:${l.actor}`;
+      const r = running.get(key) ?? { dmg: 0, heal: 0 };
+      if (l.valueType === "damage") r.dmg += l.amount ?? 0;
+      else r.heal += l.amount ?? 0;
+      running.set(key, r);
+    };
+    const blocksOf = (lines) => {
       const blocks = [];
       for (const l of lines) {
         const isAction = Boolean(l.actionActor);
@@ -2093,49 +2117,123 @@ export function createSimulator(deps) {
         if (last && last.actor === actor && last.side === side) last.entries.push(l);
         else blocks.push({ actor, side, speed: l.actionActorSpeed, hp: l.actionActorHp, first: Boolean(l.actionActorFirst), entries: [l] });
       }
-      const acted = new Set(blocks.filter((b) => b.actor).map((b) => `${b.side}:${b.actor}`));
-      const endHtml = (b) => {
-        const fallen = units.filter((u) => u.role === "main" && u.hp <= 0);
-        const waiting = units.filter((u) => u.hp > 0 && !acted.has(`${u.side}:${u.name}`));
-        const line = (l) => `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(name((l.message ?? "").replace(/^戦闘終了[:：]\s*/, "")), l)}</span></li>`;
-        const rows = [
-          ...b.entries.filter((l) => !isSettleLine(l)).map(line),
-          fallen.length ? `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(`大将の${fallen.map((u) => name(u.name)).join("・")}が撤退したため、戦闘が終わりました。`, {})}</span></li>` : "",
-          fallen.length && waiting.length ? `<li><span class="rep-eff">—</span><span class="rep-msg">${tokens(`このターンにまだ行動していなかった武将：${waiting.map((u) => name(u.name)).join("・")}`, {})}</span></li>` : "",
-          ...b.entries.filter(isSettleLine).map(line),
-        ];
-        return `<section class="rep-act side-system"><header><strong>戦闘終了</strong></header><ol>${rows.join("")}</ol></section>`;
-      };
-      return blocks
-        .map((b) => {
-          if (b.side === "end") return endHtml(b);
-          const r = sums(b.entries);
-          const own = r[b.side] ?? { dmg: 0, heal: 0 };
-          const head = b.actor
-            ? `${tag(b.side)}<strong class="tk-${b.side}">${escapeHtml(name(b.actor))}の行動</strong>${b.first ? `<small class="tk-status">先攻</small>` : ""}<small>速度 ${Number(b.speed ?? 0).toFixed(2)}・兵力 ${intText(b.hp)}</small>${own.dmg || own.heal ? `<span class="rep-act-sum">${own.dmg ? `与ダメージ <b class="tk-dmg">${intText(own.dmg)}</b>` : ""}${own.dmg && own.heal ? "・" : ""}${own.heal ? `回復 <b class="tk-heal">${intText(own.heal)}</b>` : ""}</span>` : ""}`
-            : `<strong>ターン開始時</strong>`;
-          return `<section class="rep-act side-${b.side}"><header>${head}</header><ol>${b.entries
-            .map((l) => {
-              const e = splitEffect(l);
-              const other = l.actor && (l.actor !== b.actor || l.side !== b.side);
-              const gone = !b.actor && l.actor && l.actorHp === 0;
-              const sub = [other ? `<span class="tk-${l.side}">${escapeHtml(e.actor)}</span>${gone ? "（撤退済み）" : ""}` : "", e.kind ? escapeHtml(e.kind) : ""].filter(Boolean).join("・");
-              const cls = [l.valueType === "damage" ? "is-damage" : l.valueType === "healing" ? "is-healing" : "", other && l.side !== b.side ? `from-${l.side}` : ""].filter(Boolean).join(" ");
-              const retreat = l.valueType === "damage" && l.afterHp === 0 ? ` <b class="tk-dmg">撤退</b>` : "";
-              return `<li${cls ? ` class="${cls}"` : ""}><span class="rep-eff">${sub ? `<small>${sub}</small>` : ""}${escapeHtml(e.eff || "—")}</span><span class="rep-msg">${tokens(e.msg, l)}${retreat}</span></li>`;
-            })
-            .join("")}</ol></section>`;
+      return blocks;
+    };
+    const groupsHtml = (b) => {
+      const groups = [];
+      for (const l of b.entries) {
+        const e = splitEffect(l);
+        const other = l.actor && (l.actor !== b.actor || l.side !== b.side);
+        const gone = !b.actor && l.actor && l.actorHp === 0;
+        const who = other ? `<span class="tk-${l.side}">${escapeHtml(e.actor)}</span>${gone ? "（撤退済み）" : ""}` : "";
+        // ターン開始の欄は、武将名を行の頭に出して、同じ効果（負傷兵の戦死など）を1つの札にまとめる
+        const inline = !b.actor && who;
+        const sub = [inline ? "" : who, e.kind ? escapeHtml(e.kind) : ""].filter(Boolean).join("・");
+        const eff = e.eff || "—";
+        const key = `${sub}|${eff}|${other && !inline ? l.side : ""}`;
+        const retreat = l.valueType === "damage" && l.afterHp === 0 ? ` <b class="tk-dmg">撤退</b>` : "";
+        const row = `<li>${inline ? `${who} ` : ""}${tokens(e.msg, l)}${retreat}</li>`;
+        const last = groups[groups.length - 1];
+        if (last && last.key === key) last.rows.push(row);
+        else groups.push({ key, sub, eff, side: other && !inline && l.side !== b.side ? l.side : "", rows: [row] });
+      }
+      return groups
+        .map((g) => {
+          const kind = g.eff === "—" ? "plain" : g.eff === "通常攻撃" ? "attack" : "skill";
+          return `<div class="rep-grp${g.side ? ` from-${g.side}` : ""}"><span class="rep-chip is-${kind}">${g.sub ? `<small>${g.sub}</small>` : ""}${escapeHtml(g.eff)}</span><ol>${g.rows.join("")}</ol></div>`;
         })
         .join("");
     };
+    const turnHtml = (blocks, page, acted) => {
+      const endHtml = (b, id) => {
+        const fallen = units.filter((u) => u.role === "main" && u.hp <= 0);
+        const waiting = units.filter((u) => u.hp > 0 && !acted.has(`${u.side}:${u.name}`));
+        const line = (l) => `<li>${tokens(name((l.message ?? "").replace(/^戦闘終了[:：]\s*/, "")), l)}</li>`;
+        const rows = [
+          ...b.entries.filter((l) => !isSettleLine(l)).map(line),
+          fallen.length ? `<li>${tokens(`大将の${fallen.map((u) => name(u.name)).join("・")}が撤退したため、戦闘が終わりました。`, {})}</li>` : "",
+          fallen.length && waiting.length ? `<li>${tokens(`このターンにまだ行動していなかった武将：${waiting.map((u) => name(u.name)).join("・")}`, {})}</li>` : "",
+          ...b.entries.filter(isSettleLine).map(line),
+        ];
+        return `<section class="rep-act side-end" data-rep-block="${id}"><header><strong>戦闘終了</strong></header><div class="rep-grp"><span class="rep-chip is-plain">結果</span><ol>${rows.join("")}</ol></div></section>`;
+      };
+      return blocks
+        .map((b, k) => {
+          const id = `${page}-${k}`;
+          if (b.side === "end") {
+            b.entries.forEach(addRunning);
+            return endHtml(b, id);
+          }
+          b.entries.forEach(addRunning);
+          if (!b.actor) {
+            return `<section class="rep-act side-system" data-rep-block="${id}"><header><strong>ターン開始</strong></header>${groupsHtml(b)}</section>`;
+          }
+          const u = unitOf.get(`${b.side}:${b.actor}`);
+          const r = running.get(`${b.side}:${b.actor}`) ?? { dmg: 0, heal: 0 };
+          const role = u ? ROLE_LABEL[u.role] ?? "" : "";
+          return `<section class="rep-act side-${b.side}" data-rep-block="${id}">
+            <header>
+              <span class="rep-crest side-${b.side}">${escapeHtml(role ? role.slice(0, 1) : SIDE_LABEL[b.side]?.slice(0, 1) ?? "")}</span>
+              <span class="rep-who"><strong class="tk-${b.side}">${escapeHtml(name(b.actor))}</strong><small>${escapeHtml(SIDE_LABEL[b.side] ?? "")}${role ? `・${escapeHtml(role)}` : ""}${b.first ? `・<span class="tk-status">先攻</span>` : ""}</small></span>
+              <dl class="rep-act-stats"><div><dt>兵力</dt><dd>${intText(b.hp)}</dd></div><div><dt>撃破数</dt><dd class="tk-dmg">${intText(r.dmg)}</dd></div><div><dt>救援</dt><dd class="tk-heal">${intText(r.heal)}</dd></div></dl>
+            </header>
+            <div class="rep-speed"><span class="tk-${b.side}">${escapeHtml(name(b.actor))}</span> 速度 ${Number(b.speed ?? 0).toFixed(2)}</div>
+            ${groupsHtml(b)}
+          </section>`;
+        })
+        .join("");
+    };
+    // 左の欄：合戦開始は種類の一覧、ターンは行動の順（押すとその欄へ移る）
+    const indexHtml = (title, items) => `<nav class="rep-index" aria-label="${escapeAttr(title)}"><h4>${escapeHtml(title)}</h4><ol>${items
+      .map((it) => `<li><button type="button" class="rep-index-item${it.side ? ` side-${it.side}` : ""}" data-action="sim-rep-jump" data-block="${it.id}">${it.no ? `<span class="rep-index-no">${it.no}</span>` : ""}<span>${escapeHtml(it.label)}</span>${it.sub ? `<small>${escapeHtml(it.sub)}</small>` : ""}</button></li>`)
+      .join("")}</ol></nav>`;
 
-    const turnsHtml = [...byTurn.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([turn, lines]) => `<details class="rep-turn">
-        <summary><span class="rep-turn-title">${turn === 0 ? "準備ターン" : `${turn}ターン目`}</span><span class="rep-turn-sum">${turn === 0 ? `<span>${lines.filter((l) => l.side !== "system").length}件の効果</span>` : sumHtml(sums(lines))}</span></summary>
-        <div class="rep-turn-body">${turn === 0 ? prepHtml(lines) : actionsHtml(lines)}</div>
-      </details>`)
-      .join("");
+    const turnList = [...byTurn.entries()].sort((a, b) => a[0] - b[0]);
+    const firstTurn = turnList.find(([t]) => t > 0)?.[0] ?? 0;
+    const current = turnList.some(([t]) => t === result.tab) ? result.tab : firstTurn;
+    const pages = turnList.map(([turn, lines], i) => {
+      const title = turn === 0 ? "合戦開始" : `${turn}ターン目`;
+      const next = turnList[i + 1];
+      const nextBtn = next ? `<button type="button" class="secondary-button rep-next" data-action="sim-rep-tab" data-turn="${next[0]}">${next[0] === 0 ? "合戦開始" : `${next[0]}ターン目`}へ ▸</button>` : "";
+      let index = "";
+      let body = "";
+      let sum = "";
+      if (turn === 0) {
+        lines.forEach(addRunning);
+        const groups = prepGroups(lines);
+        index = indexHtml("合戦開始", groups.map((g, k) => ({ id: `${turn}-${k}`, label: g.title })));
+        body = prepHtml(groups, turn);
+        sum = `<span>${lines.filter((l) => l.side !== "system").length}件の効果</span>`;
+      } else {
+        const blocks = blocksOf(lines);
+        const acted = new Set(blocks.filter((b) => b.actor).map((b) => `${b.side}:${b.actor}`));
+        let no = 0;
+        index = indexHtml(
+          "行動順",
+          blocks
+            .map((b, k) => {
+              if (b.side === "end") return { id: `${turn}-${k}`, label: "戦闘終了" };
+              if (!b.actor) return { id: `${turn}-${k}`, label: "ターン開始" };
+              const u = unitOf.get(`${b.side}:${b.actor}`);
+              return { id: `${turn}-${k}`, no: ++no, side: b.side, label: name(b.actor), sub: u ? ROLE_LABEL[u.role] ?? "" : "" };
+            }),
+        );
+        body = turnHtml(blocks, turn, acted);
+        sum = sumHtml(sums(lines));
+      }
+      return `<section class="rep-page" data-rep-page="${turn}" ${turn === current ? "" : "hidden"}>
+        ${index}
+        <div class="rep-page-body">
+          <div class="rep-banner"><b>${escapeHtml(title)}</b></div>
+          <div class="rep-page-sum">${sum}</div>
+          ${body}
+          ${nextBtn}
+        </div>
+      </section>`;
+    });
+    const tabsBar = `<div class="rep-tabs" role="tablist" aria-label="ターン">${turnList
+      .map(([turn]) => `<button type="button" role="tab" class="rep-tab${turn === current ? " active" : ""}" aria-selected="${turn === current}" data-action="sim-rep-tab" data-turn="${turn}">${turn === 0 ? "合戦開始" : `${turn}ターン目`}</button>`)
+      .join("")}</div>`;
 
     // 閉じられるカード（2.10.57 から）。閉じたかどうかは結果ごとに持つので、新しく1戦すると開いて出る
     return `<details class="card sim-result sim-report" data-sim-report ${result.closed ? "" : "open"}>
@@ -2146,16 +2244,21 @@ export function createSimulator(deps) {
         ${sideBox("enemy")}
       </div>
       <details class="rep-members-box" open><summary>武将ごとの成績</summary><div class="rep-members">${units.map(memberHtml).join("")}</div></details>
-      <h3 class="rep-title">ターンごとの詳細</h3>
-      <div class="rep-turns">${turnsHtml}</div>
+      <h3 class="rep-title">対戦の詳細</h3>
+      <div class="rep-log" data-rep-log>
+        ${tabsBar}
+        ${pages.join("")}
+      </div>
     </details>`;
   }
 
   // PC（幅1360px以上）では左に入力、右に操作と結果を並べる。スマホは今までどおり縦に並ぶ
-  function workspaceHtml(main, side, hasResult) {
+  // 2.10.58 から：1戦の結果（report）は横幅が要るので、PCでは編成の下に出す。スマホでは今までどおり 500戦の結果の下・最適化（rest）の上
+  function workspaceHtml(main, side, hasResult, { report = "", rest = "", empty = "結果はここに出ます。" } = {}) {
     return `<div class="sim-workspace">
       <div class="sim-main">${main}</div>
-      <div class="sim-side">${side}${hasResult ? "" : `<p class="sim-side-empty muted">結果はここに出ます。</p>`}</div>
+      <div class="sim-side"><div class="sim-side-top">${side}${hasResult ? "" : `<p class="sim-side-empty muted">${escapeHtml(empty)}</p>`}</div><div class="sim-side-rest">${rest.trim()}</div></div>
+      <div class="sim-report-slot">${report.trim()}</div>
     </div>`;
   }
 
@@ -2183,11 +2286,13 @@ export function createSimulator(deps) {
         <button type="button" class="primary-button" data-action="sim-run-one">1戦する</button>
       </div>
       <p class="muted">敵一覧の部隊からも「模擬対戦」で読み込めます。</p>
-      ${sim.many ? manyHtml(sim.many, ["自軍", "敵軍"]) : ""}
-      ${battleHtml(sim.result, ["自軍", "敵軍"])}
-      ${optHtml("mock")}
-      ${optResultHtml("mock")}`,
-      Boolean(sim.optResults.mock || sim.many || sim.result),
+      ${sim.many ? manyHtml(sim.many, ["自軍", "敵軍"]) : ""}`,
+      Boolean(sim.optResults.mock || sim.many),
+      {
+        report: battleHtml(sim.result, ["自軍", "敵軍"]),
+        rest: `${optHtml("mock")}${optResultHtml("mock")}`,
+        empty: "500戦の勝率はここに出ます。1戦の結果は編成の下に出ます。",
+      },
     );
   }
 
@@ -2255,12 +2360,13 @@ export function createSimulator(deps) {
         <button type="button" class="secondary-button" data-action="sim-land-many" ${land && !sim.busy ? "" : "disabled"}>${sim.busy ? escapeHtml(sim.progress || "計算中...") : "500戦の勝率"}</button>
         <button type="button" class="primary-button" data-action="sim-land-one" ${land ? "" : "disabled"}>1戦する</button>
       </div>
-      ${sim.landMany ? manyHtml(sim.landMany, ["自軍", "守備軍"], landRecordButtonHtml()) : ""}
-      ${battleHtml(sim.landResult, ["自軍", "守備軍"])}
-      ${optHtml("land")}
-      ${optResultHtml("land")}
-      ${landRecordsHtml(land)}`,
-      Boolean(sim.optResults.land || sim.landMany || sim.landResult || landRecordsOf(land).length),
+      ${sim.landMany ? manyHtml(sim.landMany, ["自軍", "守備軍"], landRecordButtonHtml()) : ""}`,
+      Boolean(sim.optResults.land || sim.landMany || landRecordsOf(land).length),
+      {
+        report: battleHtml(sim.landResult, ["自軍", "守備軍"]),
+        rest: `${optHtml("land")}${optResultHtml("land")}${landRecordsHtml(land)}`,
+        empty: "500戦の勝率はここに出ます。1戦の結果は編成の下に出ます。",
+      },
     );
   }
 
@@ -3261,8 +3367,49 @@ export function createSimulator(deps) {
     });
   }
 
+  // 1戦の結果：ターンの切り替え（描き直さずに出すページだけ変える。今の結果に覚えておくので、描き直しても同じターン）
+  function showReportTurn(button) {
+    const log = button.closest("[data-rep-log]");
+    if (!log) return;
+    const turn = Number(button.dataset.turn);
+    const result = sim.tab === "land" ? sim.landResult : sim.result;
+    if (result) result.tab = turn;
+    log.querySelectorAll("[data-rep-page]").forEach((page) => {
+      page.hidden = Number(page.dataset.repPage) !== turn;
+    });
+    log.querySelectorAll(".rep-tab").forEach((tab) => {
+      const on = Number(tab.dataset.turn) === turn;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", String(on));
+      if (on) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    // 下のほうから切り替えたとき（「次のターンへ」など）は、ページの頭へ戻す
+    const page = log.querySelector(`[data-rep-page="${turn}"]`);
+    if (page && page.getBoundingClientRect().top < 0) page.scrollIntoView({ block: "start" });
+  }
+
+  // 1戦の結果：左の欄（行動順など）を押したら、その欄へ移る
+  function jumpReportBlock(button) {
+    const page = button.closest("[data-rep-page]");
+    const block = page?.querySelector(`[data-rep-block="${button.dataset.block}"]`);
+    if (!block) return;
+    page.querySelectorAll(".rep-index-item").forEach((item) => item.classList.toggle("active", item === button));
+    block.scrollIntoView({ behavior: "smooth", block: "start" });
+    block.classList.remove("rep-flash");
+    void block.offsetWidth;
+    block.classList.add("rep-flash");
+  }
+
   async function handleAction(action, button) {
     try {
+      if (action === "sim-rep-tab") {
+        showReportTurn(button);
+        return true;
+      }
+      if (action === "sim-rep-jump") {
+        jumpReportBlock(button);
+        return true;
+      }
       if (action === "sim-save-formation") {
         await saveTeamToMyFormation(button.dataset.side);
         return true;
@@ -3295,7 +3442,7 @@ export function createSimulator(deps) {
           });
         }
         renderBody();
-        revealResult();
+        revealResult(action === "sim-run-one" ? ".sim-report" : ".sim-result");
       } else if (action === "sim-opt-all" || action === "sim-opt-none") {
         // 見えている戦法だけを選ぶ・外す（隠れている未所持の戦法のチェックはそのまま）
         const shown = new Set(optVisiblePool().map(label));
@@ -3360,7 +3507,7 @@ export function createSimulator(deps) {
           }
         }
         renderBody();
-        revealResult();
+        revealResult(action === "sim-land-one" ? ".sim-report" : ".sim-result");
       } else if (action === "sim-land-record") {
         if (addLandRecord(sim.landMany)) showToast("記録に残しました。", "success");
         renderInPlace();
