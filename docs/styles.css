@@ -5266,7 +5266,7 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
 .sim-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .sim-tabs button { flex: 1 1 auto; min-height: 44px; }
 .sim-team .sim-slots { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
-.sim-slot { border: 1px solid rgba(107, 82, 16, 0.25); border-radius: 12px; padding: 10px; display: grid; gap: 6px; }
+.sim-slot { border: 1px solid rgba(107, 82, 16, 0.25); border-radius: 12px; padding: 10px; display: grid; gap: 6px; align-content: start; }
 .sim-slot-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .sim-slot-head .sim-dnd-handle { margin-left: auto; }
 /* 模擬戦の武将・戦法の入れ替え（⋮⋮ をドラッグ）。2.10.55 から */
