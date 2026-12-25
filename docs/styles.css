@@ -5613,7 +5613,7 @@ body.formation-dragging [data-dnd-drop-type] { transition: border-color .08s eas
   }
 
   .page-shell.has-nav .page-header > .brand-mark,
-  .page-shell.has-nav .page-header > .role-pill {
+  .page-shell.has-nav .page-header .role-pill {
     display: none;
   }
 
@@ -6158,3 +6158,30 @@ body {
 .admin-discord-links { display: grid; gap: 8px; }
 .admin-discord-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .admin-discord-link small { overflow-wrap: anywhere; }
+
+/* 真戦データ帳に戻るリンク（入力中の画面には出さない） */
+.page-header-side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.databook-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #fff;
+  color: #1f3443;
+  font-size: .82rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.databook-link:hover {
+  border-color: #c4a56f;
+}
