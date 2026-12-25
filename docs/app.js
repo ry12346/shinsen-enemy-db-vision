@@ -6083,8 +6083,8 @@ function formationSupportResultText() {
     for (const member of [...(formation.members ?? [])].sort((a,b)=>Number(a.slot)-Number(b.slot))) {
       if (!member.generalName) continue;
       const general = generalMap.get(member.generalQookkaId);
-      // 凸は1凸以上のときだけ付ける（未入力と0凸は何も出さない）
-      const dupe = Number(general?.dupeCount) > 0 ? `（${consultationDupeText(general)}）` : "";
+      // 凸は入力してあるときだけ付ける（0凸も入力のうち）
+      const dupe = general?.dupeCount == null ? "" : `（${consultationDupeText(general)}）`;
       lines.push(`${formationMemberRole(Number(member.slot))}：${member.generalName}${dupe}`);
       lines.push(`  第1：${member.tactic1Name || "未設定"}`);
       lines.push(`  第2：${member.tactic2Name || "未設定"}`);
