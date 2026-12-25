@@ -1206,6 +1206,17 @@ SHINKOU_TERM_PATCHES = [
 ]
 CORE_PATCHES += SHINKOU_TERM_PATCHES
 
+# 海道一（2.10.63）：射撃のあと「自身の統率が6%低下し、低下した数値と同じだけ武勇と知略がそれぞれ上昇（最大8回）」。
+# 計算は元からしていた（kaidoStatStacks、その時の統率の6%）が、戦報に何も出なかったので、上がったかどうかが見えなかった。
+# 計算はそのままで、統率の低下と武勇・知略の上昇を戦報に出す（括弧は変化後の値と回数）。
+KAIDO_LOG_PATCHES = [
+    ("e.caster.specialState[i]=a+1,Fm(e.caster,`lea`,-t),Fm(e.caster,`val`,t),Fm(e.caster,`int`,t)}return!0}",
+     "e.caster.specialState[i]=a+1,Fm(e.caster,`lea`,-t),Fm(e.caster,`val`,t),Fm(e.caster,`int`,t),"
+     "Q(e.logs,e,`${e.caster.name}の統率が${t.toFixed(2)}低下（${X(e.caster,`lea`).toFixed(2)}）`),"
+     "Q(e.logs,e,`${e.caster.name}の武勇と知略が${t.toFixed(2)}上昇（武勇${X(e.caster,`val`).toFixed(2)}・知略${X(e.caster,`int`).toFixed(2)}、${a+1}/8回）`)}return!0}"),
+]
+CORE_PATCHES += KAIDO_LOG_PATCHES
+
 # 標準テンプレの直し（stat_focus：ポイントの振り先）。
 # - s5-codomo-001（黒田官兵衛・豊臣秀吉・ねね）：記事の条件は「統率自軍No.1豊臣秀吉」（黒田官兵衛の玄謀で秀吉の大将技を有効にする）。
 #   ねねが「統率＋魅力」振りだと、ねねの統率（202）が秀吉（180）より高く、玄謀がねねに付いていた。ねねは魅力振りにする（統率152）。
