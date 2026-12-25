@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.66";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.66";
+import { createSimulator } from "./sim.js?v=2.10.67";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.67";
 
-const APP_VERSION = "2.10.66";
+const APP_VERSION = "2.10.67";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -4934,7 +4934,6 @@ async function renderFormationSupportStart() {
         <section class="card form-stack formation-support-route-card">
           <div><strong>Qookka URLから直接組む</strong><p class="muted">相手の所持情報を一時的に読み込みます。あなた自身の所持武将・戦法には反映しません。共有URLはメッセージごと貼り付けても読み込めます。</p></div>
           <form class="form-stack" data-form="open-qookka-formation-support">
-            <label class="field"><span>相手の名前（任意）</span><input name="name" maxlength="40" placeholder="ゲーム内名など" /></label>
             <label class="field"><span>Qookka共有URL</span><input name="url" type="text" inputmode="url" autocomplete="off" required placeholder="https://general.qookkagames.com/...snapshot_id=..." /></label>
             <button type="submit" class="primary-button">手持ちを読み込んで編成する</button>
           </form>
@@ -6074,11 +6073,10 @@ function formationSupportResultText() {
   if (!draft) return "";
   const generalMap = new Map((inventory.generals ?? []).map((row) => [row.qookkaId, row]));
   const lines = [];
-  lines.push(state.formationSupportName ? `${state.formationSupportName}さん 編成案` : "編成案");
   if (draft.note?.trim()) lines.push(`メモ：${draft.note.trim()}`);
   for (let index = 0; index < (draft.formations ?? []).length; index += 1) {
     const formation = draft.formations[index];
-    lines.push("");
+    if (lines.length) lines.push("");
     lines.push(`第${index + 1}部隊`);
     for (const member of [...(formation.members ?? [])].sort((a,b)=>Number(a.slot)-Number(b.slot))) {
       if (!member.generalName) continue;
@@ -7598,14 +7596,14 @@ document.addEventListener("submit", async (event) => {
     showLoading("Qookkaから手持ちを読み込み中...");
     try {
       const response = await apiRequest("qookka_inventory_preview", { url: shareUrl });
-      const name = String(formData.get("name") ?? "").trim();
       state.formationSupportMode = true;
-      state.formationSupportName = name;
+      // 名前の入力はやめた。前に名前を付けて保存した下書きだけ、題名に名前が残る
+      state.formationSupportName = "";
       state.formationSupportWorkspaceKey = `direct:${newConsultationRequestId()}`;
       state.consultationToken = "";
       for (const general of response.inventory?.generals ?? []) general.supportCandidate = false;
       state.sharedConsultation = {
-        title: name ? `${name}さんの編成` : "他人の編成",
+        title: "他人の編成",
         note: "",
         inventory: response.inventory,
       };
