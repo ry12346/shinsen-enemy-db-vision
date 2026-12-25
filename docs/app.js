@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.62";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.62";
+import { createSimulator } from "./sim.js?v=2.10.63";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.63";
 
-const APP_VERSION = "2.10.62";
+const APP_VERSION = "2.10.63";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -1390,7 +1390,10 @@ function pageHtml({
           <h1>${escapeHtml(title)}</h1>
           ${subtitle ? `<small>${escapeHtml(subtitle)}</small>` : ""}
         </div>
-        ${state.member?.role === "admin" ? `<span class="badge role-pill">管理者</span>` : `<span></span>`}
+        <div class="page-header-side">
+          ${state.member?.role === "admin" ? `<span class="badge role-pill">管理者</span>` : ""}
+          ${showNav ? `<a class="databook-link" href="https://ry12346.github.io/" aria-label="真戦データ帳に戻る">← データ帳</a>` : ""}
+        </div>
       </header>
       ${content}
       ${showNav ? navHtml(activeNav) : ""}
