@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.65";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.65";
+import { createSimulator } from "./sim.js?v=2.10.66";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.66";
 
-const APP_VERSION = "2.10.65";
+const APP_VERSION = "2.10.66";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -6079,17 +6079,16 @@ function formationSupportResultText() {
   for (let index = 0; index < (draft.formations ?? []).length; index += 1) {
     const formation = draft.formations[index];
     lines.push("");
-    lines.push(`【第${index + 1}部隊】`);
+    lines.push(`第${index + 1}部隊`);
     for (const member of [...(formation.members ?? [])].sort((a,b)=>Number(a.slot)-Number(b.slot))) {
       if (!member.generalName) continue;
       const general = generalMap.get(member.generalQookkaId);
       // 凸は入力してあるときだけ付ける（0凸も入力のうち）
       const dupe = general?.dupeCount == null ? "" : `（${consultationDupeText(general)}）`;
-      lines.push(`${formationMemberRole(Number(member.slot))}：${member.generalName}${dupe}`);
-      lines.push(`  第1：${member.tactic1Name || "未設定"}`);
-      lines.push(`  第2：${member.tactic2Name || "未設定"}`);
+      // 1人1行（上から大将・副将1・副将2）。選んでいない戦法は出さない
+      lines.push([`${member.generalName}${dupe}`, member.tactic1Name, member.tactic2Name].filter(Boolean).join("　"));
     }
-    if (formation.note?.trim()) lines.push(`  メモ：${formation.note.trim()}`);
+    if (formation.note?.trim()) lines.push(`メモ：${formation.note.trim()}`);
   }
   return lines.join("\n");
 }
