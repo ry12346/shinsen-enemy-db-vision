@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.67";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.67";
+import { createSimulator } from "./sim.js?v=2.10.68";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.68";
 
-const APP_VERSION = "2.10.67";
+const APP_VERSION = "2.10.68";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -2366,7 +2366,8 @@ function renderUpload() {
             <strong>戦報画像を選択</strong>
             <span class="muted">最大5枚。画像はOCR後に保存されません。</span>
           </label>
-          <button type="button" class="secondary-button" style="width:100%;margin-top:10px" data-action="open-battle-results">保存した戦闘結果を見る</button>
+          <button type="button" class="secondary-button" style="width:100%;margin-top:10px" data-action="navigate" data-view="enemies">登録した敵部隊の編成を見る</button>
+          <button type="button" class="text-button" style="width:100%;margin-top:6px" data-action="open-battle-results">戦闘結果を見る（管理者だけ）</button>
         </div>
 
         ${
@@ -6751,7 +6752,7 @@ function renderMastersBody() {
 
   content.innerHTML = `
     <div class="notice info">
-      ここに登録された名称をOCRの補正辞書として使用します。表示される名称はゲーム内で実際に装着・使用されているという意味ではありません。誤った名称がある場合は管理者が修正または補正対象から除外してください。登録済みの戦報データ自体は、敵詳細の「この記録を編集」から修正します。
+      戦報の読み取りは、真戦データ帳の武将・戦法の一覧で補正します。ここには、データ帳にない名前だけを追加してください。登録済みの戦報は、敵詳細の「この記録を編集」から修正します。
     </div>
     <div class="form-grid-2">
       <button type="button" class="${type === "general" ? "primary-button" : "secondary-button"}" data-action="switch-master-type" data-master-type="general">武将マスタ (${state.masters.generals?.length ?? 0})</button>
@@ -6925,7 +6926,7 @@ function renderSettingsBody() {
       member?.role === "admin"
         ? `<div class="card">
             <div class="card-header"><div><h2>武将・戦法マスタ</h2><small>戦報の読み取りの補正辞書</small></div></div>
-            <p class="muted">戦報画像から読み取った名称を、登録済みの正しい武将名・戦法名に直すときに使います。</p>
+            <p class="muted">戦報の読み取りは、真戦データ帳の一覧で補正します。データ帳にない名前だけをここに追加します。</p>
             <button type="button" class="secondary-button" style="width:100%" data-action="navigate" data-view="masters">マスタを確認</button>
           </div>`
         : ""
