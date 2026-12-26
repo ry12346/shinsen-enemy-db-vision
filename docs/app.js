@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.67";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.67";
+import { createSimulator } from "./sim.js?v=2.10.68";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.68";
 
-const APP_VERSION = "2.10.67";
+const APP_VERSION = "2.10.68";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -26,13 +26,6 @@ const TEACHABLE_TACTIC_IDS_BY_NAME = Object.freeze({"沈魚落雁":["20103"],"�
 // 事件交換条件は提供された tactics_exchange / tactis_limit から抽出。
 const CONSULTATION_GENERAL_CATALOG = Object.freeze([["10007","明智光秀",5,"織田","織田家"],["10001","織田信長",5,"織田","織田家"],["10018","黒田官兵衛",5,"豊臣","豊臣家"],["10006","豊臣秀吉",5,"豊臣","豊臣家"],["10064","本多忠勝",5,"徳川","徳川家"],["10180","酒井忠次",5,"徳川","徳川家"],["10004","徳川家康",5,"徳川","徳川家"],["10002","武田信玄",5,"武田","武田家"],["10034","山県昌景",5,"武田","武田家"],["10013","真田昌幸",5,"武田","真田家"],["10058","柿崎景家",5,"上杉","上杉家"],["10054","長野業正",5,"上杉","上杉家"],["10009","上杉謙信",5,"上杉","上杉家"],["10045","北条綱成",5,"群雄","北条家"],["10005","毛利元就",5,"群雄","毛利家"],["10051","本願寺顕如",5,"群雄","本願寺家"],["10080","陶晴賢",5,"群雄","大内家"],["10021","立花道雪",5,"群雄","大友家"],["10104","立花誾千代",5,"群雄","大友家"],["10012","今川義元",5,"群雄","今川家"],["10218","龍造寺隆信",5,"群雄","龍造寺家"],["10030","松永久秀",5,"群雄","三好家"],["10010","伊達政宗",5,"群雄","伊達家"],["10014","長宗我部元親",5,"群雄","長宗我部家"],["10023","佐竹義重",5,"群雄","佐竹家"],["10162","明智秀満",5,"織田","織田家"],["10161","荒木村重",5,"織田","織田家"],["10113","帰蝶",5,"織田","織田家"],["10111","前田慶次",5,"織田","織田家"],["10068","前田利家",5,"織田","織田家"],["10117","まつ",5,"織田","織田家"],["10159","佐久間信盛",5,"織田","織田家"],["10048","柴田勝家",5,"織田","織田家"],["10164","妻木煕子",5,"織田","織田家"],["10172","福島正則",5,"豊臣","豊臣家"],["10072","加藤清正",5,"豊臣","豊臣家"],["10234","宮部継潤",5,"豊臣","豊臣家"],["10105","成田甲斐",5,"豊臣","豊臣家"],["10107","ねね",5,"豊臣","豊臣家"],["10118","お初",5,"豊臣","豊臣家"],["10096","竹中半兵衛",5,"豊臣","豊臣家"],["10188","石川数正",5,"徳川","徳川家"],["10182","松平信康",5,"徳川","徳川家"],["10119","お江",5,"徳川","徳川家"],["10075","榊原康政",5,"徳川","徳川家"],["10148","甘利虎泰",5,"武田","武田家"],["10037","馬場信春",5,"武田","武田家"],["10146","板垣信方",5,"武田","武田家"],["10086","内藤昌豊",5,"武田","武田家"],["10150","飯富虎昌",5,"武田","武田家"],["10079","山本勘助",5,"武田","武田家"],["10134","甘粕景持",5,"上杉","上杉家"],["10139","太田資正",5,"上杉","上杉家"],["10114","宇佐美定満",5,"上杉","上杉家"],["10008","北条氏康",5,"群雄","北条家"],["10233","真柄直隆",5,"群雄","朝倉家"],["10236","大内義隆",5,"群雄","大内家"],["10200","島津貴久",5,"群雄","島津家"],["10063","島津義久",5,"群雄","島津家"],["10057","高橋紹運",5,"群雄","大友家"],["10195","寿桂尼",5,"群雄","今川家"],["10199","浅井長政",5,"群雄","浅井家"],["10060","三好実休",5,"群雄","三好家"],["10067","伊達晴宗",5,"群雄","伊達家"],["10197","大祝鶴",5,"群雄","河野家"],["10210","鈴木佐大夫",5,"群雄","鈴木家"],["10166","堀直政",5,"織田","織田家"],["10160","稲葉一鉄",5,"織田","織田家"],["10163","森可成",5,"織田","織田家"],["10173","蜂須賀小六",5,"豊臣","豊臣家"],["10116","本多正信",5,"徳川","徳川家"],["10181","高力清長",5,"徳川","徳川家"],["10124","大久保長安",5,"徳川","徳川家"],["10151","原虎胤",5,"武田","武田家"],["10147","一条信龍",5,"武田","武田家"],["10149","岡部元信",5,"武田","武田家"],["10137","千坂景親",5,"上杉","上杉家"],["10138","樋口兼豊",5,"上杉","上杉家"],["10140","小島弥太郎",5,"上杉","上杉家"],["10135","仙桃院",5,"上杉","上杉家"],["10237","瑞渓院",5,"群雄","北条家"],["10099","毛利隆元",5,"群雄","毛利家"],["10070","安東愛季",5,"群雄","安東家"],["10196","南部晴政",5,"群雄","南部家"],["10192","尼子晴久",5,"群雄","尼子家"],["10238","安宅冬康",5,"群雄","三好家"],["10198","十河一存",5,"群雄","三好家"],["10239","伊達輝宗",5,"群雄","伊達家"],["10194","斎藤義龍",5,"群雄","斎藤家"],["10242","相良義陽",5,"群雄","相良家"],["10235","相馬盛胤",5,"群雄","相馬家"],["10240","藤林正保",5,"群雄","国衆"],["10232","津田算長",5,"群雄","国衆"],["10174","可児才蔵",5,"豊臣","豊臣家"],["10152","諏訪姫",5,"武田","武田家"],["10136","河田長親",5,"上杉","上杉家"],["10193","朝倉義景",5,"群雄","朝倉家"],["10243","種子島時堯",5,"群雄","島津家"],["10226","里見義堯",5,"群雄","里見家"],["10241","浦上宗景",5,"群雄","浦上家"],["10112","お市",5,"織田","織田家"],["10177","加藤嘉明",5,"豊臣","豊臣家"],["10244","吉岡妙林",5,"群雄","大友家"],["11039","池田輝政",4,"織田","織田家"],["11035","太田牛一",4,"織田","織田家"],["11017","斎藤利三",4,"織田","織田家"],["11024","下方貞清",4,"織田","織田家"],["11040","仙石権兵衛",4,"豊臣","豊臣家"],["11030","毛利輝元",4,"群雄","毛利家"],["11003","九戸政実",4,"群雄","南部家"],["11033","遠藤直経",4,"群雄","浅井家"],["11021","鬼庭左月斎",4,"群雄","伊達家"],["11019","福留親政",4,"群雄","長宗我部家"],["11007","鈴木重朝",4,"群雄","鈴木家"],["11009","安藤守就",4,"織田","織田家"],["11015","池田恒興",4,"織田","織田家"],["11008","坂井政尚",4,"織田","織田家"],["11010","佐久間盛政",4,"織田","織田家"],["11006","氏家卜全",4,"織田","織田家"],["11027","栗山善助",4,"豊臣","豊臣家"],["11041","小幡景憲",4,"徳川","徳川家"],["11014","鳥居元忠",4,"徳川","徳川家"],["11034","結城秀康",4,"徳川","徳川家"],["11002","保科正俊",4,"武田","武田家"],["11025","小山田信茂",4,"武田","武田家"],["11032","多田三八郎",4,"武田","武田家"],["11013","水原親憲",4,"上杉","上杉家"],["11036","新発田重家",4,"上杉","上杉家"],["11026","福原貞俊",4,"群雄","毛利家"],["11031","国司元相",4,"群雄","毛利家"],["11037","磯野員昌",4,"群雄","浅井家"],["11018","岩城親隆",4,"群雄","伊達家"],["11016","池田せん",4,"織田","織田家"],["11023","山内一豊",4,"織田","織田家"],["11020","蜂須賀家政",4,"豊臣","豊臣家"],["11038","横山喜内",4,"豊臣","豊臣家"],["11012","大久保忠世",4,"徳川","徳川家"],["11004","三枝昌貞",4,"武田","武田家"],["11022","武田義信",4,"武田","武田家"],["11011","吉川広家",4,"群雄","毛利家"],["11005","脇坂安治",4,"豊臣","豊臣家"],["11029","小山田茂誠",4,"武田","武田家"],["11001","甘粕景継",4,"上杉","上杉家"],["12004","長野業盛",3,"上杉","上杉家"],["12015","不破光治",3,"織田","織田家"],["12014","林秀貞",3,"織田","織田家"],["12012","河尻秀隆",3,"織田","織田家"],["12013","織田信雄",3,"織田","織田家"],["12001","小早川秀秋",3,"豊臣","豊臣家"],["12018","松平忠直",3,"徳川","徳川家"],["12002","内藤信成",3,"徳川","徳川家"],["12017","本願寺教如",3,"群雄","本願寺家"],["12010","金森長近",3,"織田","織田家"],["12011","筒井順慶",3,"織田","織田家"],["12019","真田大助",3,"豊臣","真田家"],["12007","本庄実乃",3,"上杉","上杉家"],["12003","色部勝長",3,"上杉","上杉家"],["12008","色部長実",3,"上杉","上杉家"],["12016","口羽通良",3,"群雄","毛利家"],["12006","杉浦玄任",3,"群雄","本願寺家"],["12009","遠藤基信",3,"群雄","伊達家"],["13004","成田長親",2,"群雄","北条家"],["13009","今川氏真",2,"群雄","今川家"],["13005","三好長逸",2,"群雄","三好家"],["13001","岩井信能",2,"上杉","上杉家"],["13007","井伊直親",2,"群雄","今川家"],["13003","尼子義久",2,"群雄","尼子家"],["13002","斎藤龍興",2,"群雄","斎藤家"],["13006","片桐且元",2,"豊臣","豊臣家"],["13008","中村一氏",2,"豊臣","豊臣家"]]);
 const CONSULTATION_INCIDENT_TACTICS = Object.freeze([{"id":1000,"incidentName":"信長誕生","name":"大器の萌芽","grade":"A","kind":"指揮","tacticIds":["22010"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"category","count":10,"labels":["織田・星4"],"filters":[{"star":4,"faction":"織田","family":""}]}]},{"id":1001,"incidentName":"鉄砲伝来","name":"破天の轟","grade":"A","kind":"能動","tacticIds":["22008"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"category","count":10,"labels":["群雄・星4"],"filters":[{"star":4,"faction":"群雄","family":""}]}]},{"id":1002,"incidentName":"元就と隆元","name":"自立の志","grade":"S","kind":"能動","tacticIds":["22003"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10099"],"labels":["毛利隆元"]},{"kind":"category","count":1,"labels":["毛利家・星5"],"filters":[{"star":5,"faction":"","family":"毛利家"}]}]},{"id":1003,"incidentName":"雷神を斬る","name":"雷神斬り","grade":"S","kind":"受動","tacticIds":["22006"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10021"],"labels":["立花道雪"]},{"kind":"category","count":1,"labels":["大友家・星5"],"filters":[{"star":5,"faction":"","family":"大友家"}]}]},{"id":1004,"incidentName":"松平家滅亡","name":"機に乗ず","grade":"S","kind":"突撃","tacticIds":["22007"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"category","count":1,"labels":["今川家・星5"],"filters":[{"star":5,"faction":"","family":"今川家"}]},{"kind":"category","count":1,"labels":["徳川家・星5"],"filters":[{"star":5,"faction":"","family":"徳川家"}]}]},{"id":1005,"incidentName":"大寧寺の変","name":"専横専断","grade":"S","kind":"能動","tacticIds":["22002"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"category","count":2,"labels":["大内家・星5"],"filters":[{"star":5,"faction":"","family":"大内家"}]}]},{"id":1006,"incidentName":"半兵衛の城盗り","name":"城盗り","grade":"S","kind":"能動","tacticIds":["22001"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10096"],"labels":["竹中半兵衛"]},{"kind":"category","count":1,"labels":["斎藤家・星5"],"filters":[{"star":5,"faction":"","family":"斎藤家"}]}]},{"id":1007,"incidentName":"お市の輿入れ","name":"姻戚同盟","grade":"S","kind":"能動","tacticIds":["22005"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10112"],"labels":["お市"]},{"kind":"category","count":1,"labels":["浅井家・星5"],"filters":[{"star":5,"faction":"","family":"浅井家"}]}]},{"id":1008,"incidentName":"美濃三人衆調略","name":"離心の計","grade":"S","kind":"能動","tacticIds":["22004"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10160"],"labels":["稲葉一鉄"]},{"kind":"category","count":10,"labels":["織田・星4"],"filters":[{"star":4,"faction":"織田","family":""}]}]},{"id":1009,"incidentName":"新宮党事件","name":"家中整序","grade":"A","kind":"能動","tacticIds":["22009"],"minSeason":2,"releaseAt":0,"requirements":[{"kind":"category","count":10,"labels":["群雄・星4"],"filters":[{"star":4,"faction":"群雄","family":""}]}]},{"id":1011,"incidentName":"善得寺の会盟","name":"会盟の陣","grade":"S","kind":"陣法","tacticIds":["22011"],"minSeason":3,"releaseAt":0,"requirements":[{"kind":"category","count":3,"labels":["今川家・星5","武田家・星5","北条家・星5"],"filters":[{"star":5,"faction":"","family":"今川家"},{"star":5,"faction":"","family":"武田家"},{"star":5,"faction":"","family":"北条家"}]}]},{"id":1012,"incidentName":"鬼美濃､信玄を諭す","name":"直諫敢行","grade":"S","kind":"能動","tacticIds":["22012"],"minSeason":3,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10037"],"labels":["馬場信春"]},{"kind":"category","count":1,"labels":["武田家・星5"],"filters":[{"star":5,"faction":"","family":"武田家"}]}]},{"id":1013,"incidentName":"鬼十河の最期","name":"疑心暗鬼","grade":"S","kind":"受動","tacticIds":["22013"],"minSeason":3,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10030"],"labels":["松永久秀"]},{"kind":"category","count":1,"labels":["三好家・星5"],"filters":[{"star":5,"faction":"","family":"三好家"}]}]},{"id":1014,"incidentName":"キリスト教伝来","name":"南蛮渡来","grade":"A","kind":"能動","tacticIds":["22014"],"minSeason":3,"releaseAt":0,"requirements":[{"kind":"category","count":10,"labels":["群雄・星4"],"filters":[{"star":4,"faction":"群雄","family":""}]}]},{"id":1015,"incidentName":"長尾景虎起つ","name":"越後先手組","grade":"S","kind":"兵種","tacticIds":["20192"],"minSeason":4,"releaseAt":0,"requirements":[{"kind":"category","count":3,"labels":["上杉家・星5"],"filters":[{"star":5,"faction":"","family":"上杉家"}]}]},{"id":1016,"incidentName":"松平家独立","name":"三河武士","grade":"S","kind":"兵種","tacticIds":["20193"],"minSeason":4,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10180","10075","10064"],"labels":["酒井忠次","榊原康政","本多忠勝"]}]},{"id":1017,"incidentName":"関東管領追放","name":"追い崩し","grade":"S","kind":"能動","tacticIds":["20187"],"minSeason":4,"releaseAt":0,"requirements":[{"kind":"category","count":2,"labels":["上杉家・星5","北条家・星5"],"filters":[{"star":5,"faction":"","family":"上杉家"},{"star":5,"faction":"","family":"北条家"}]}]},{"id":1018,"incidentName":"勘助の秘策","name":"奇策制勝","grade":"S","kind":"受動","tacticIds":["20188"],"minSeason":4,"releaseAt":0,"requirements":[{"kind":"heroes","count":1,"ids":["10079"],"labels":["山本勘助"]},{"kind":"category","count":1,"labels":["武田家・星5"],"filters":[{"star":5,"faction":"","family":"武田家"}]}]},{"id":1019,"incidentName":"耳川の戦い","name":"三方挟撃","grade":"S","kind":"能動","tacticIds":["20206"],"minSeason":5,"releaseAt":1791597300,"requirements":[{"kind":"category","count":1,"labels":["島津家・星5"],"filters":[{"star":5,"faction":"","family":"島津家"}]},{"kind":"category","count":1,"labels":["大友家・星5"],"filters":[{"star":5,"faction":"","family":"大友家"}]}]},{"id":1020,"incidentName":"今山の戦い","name":"以逸待労","grade":"S","kind":"能動","tacticIds":["20205"],"minSeason":5,"releaseAt":1791597300,"requirements":[{"kind":"category","count":1,"labels":["龍造寺家・星5"],"filters":[{"star":5,"faction":"","family":"龍造寺家"}]},{"kind":"category","count":1,"labels":["大友家・星5"],"filters":[{"star":5,"faction":"","family":"大友家"}]}]}]);
-const INTEL_TITLE_LEVELS = Object.freeze([
-  { threshold: 30, label: "斥候" },
-  { threshold: 80, label: "間者" },
-  { threshold: 180, label: "忍頭" },
-  { threshold: 350, label: "御庭番" },
-  { threshold: 600, label: "諜報奉行" },
-]);
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.2/+esm";
 
 const config = window.SHINSEN_DB_CONFIG ?? {};
@@ -86,9 +79,7 @@ const state = {
   usage: null,
   admin: null,
   currentSeason: "未設定",
-  intelSeason: "未設定",
   systemStatus: null,
-  intel: null,
   myInventory: null,
   myFormations: [],
   // マイ編成の一覧で開いている種類（共存編成・自由編成）
@@ -1282,54 +1273,6 @@ function hideLoading() {
   document.querySelectorAll("[data-loading-overlay]").forEach((node) => node.remove());
 }
 
-function showIntelSaveResult(intel, duplicate = false) {
-  document.querySelector("[data-intel-result-dialog]")?.remove();
-  const dialog = document.createElement("dialog");
-  dialog.className = "intel-result-dialog";
-  dialog.dataset.intelResultDialog = "true";
-  const linked = Boolean(intel?.linked);
-  const breakdown = Array.isArray(intel?.breakdown) ? intel.breakdown : [];
-  const awarded = Number(intel?.awardedPoints || 0);
-  const eligible = Number(intel?.eligiblePoints || 0);
-  const confirmation = intel?.confirmation ?? null;
-  const confidenceChanged = confirmation &&
-    confirmation.previousConfidence?.label !== confirmation.currentConfidence?.label;
-
-  dialog.innerHTML = `
-    <div class="intel-result-card">
-      <div class="intel-result-head">
-        <div>
-          <small>${duplicate ? "重複確認" : "登録結果"}</small>
-          <h2>${duplicate ? "同じ画像は登録済みです" : (awarded > 0 ? `+${awarded}pt` : "登録しました")}</h2>
-        </div>
-        <button type="button" class="icon-button" data-action="dismiss-intel-result" aria-label="閉じる">×</button>
-      </div>
-      ${duplicate
-        ? `<div class="notice info">同じ画像のため、ポイント・確認回数とも加算しません。</div>`
-        : ""}
-      ${!duplicate && !linked && eligible > 0
-        ? `<div class="notice warning">Discord未連携のため、今回の${eligible}pt相当は加算されません。登録データ自体は通常どおり保存されています。</div>`
-        : ""}
-      ${breakdown.length
-        ? `<div class="intel-result-breakdown">${breakdown.map((item) => `
-            <div><span>${escapeHtml(item.label || item.eventType || "")}</span><strong>+${linked ? Number(item.points || 0) : 0}pt</strong></div>`).join("")}</div>`
-        : ""}
-      ${confirmation
-        ? `<div class="intel-confirmation-result">
-            <div><span>確認回数</span><strong>${Number(confirmation.previousCount || 0)} → ${Number(confirmation.currentCount || 0)}</strong></div>
-            <div><span>信頼度</span><strong>${escapeHtml(confirmation.previousConfidence?.label || "暫定")} → ${escapeHtml(confirmation.currentConfidence?.label || "暫定")}</strong></div>
-          </div>`
-        : ""}
-      ${!duplicate && linked
-        ? `<div class="intel-season-total"><span>今期合計</span><strong>${Number(intel?.seasonPoints || 0)}pt</strong></div>`
-        : ""}
-      <button type="button" class="primary-button" style="width:100%" data-action="dismiss-intel-result">閉じる</button>
-    </div>`;
-  document.body.appendChild(dialog);
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.setAttribute("open", "");
-}
-
 function activeUpload() {
   return state.uploadQueue.find((item) => item.id === state.activeUploadId) ?? null;
 }
@@ -1670,8 +1613,6 @@ async function navigate(view) {
   else if (view === "upload") renderUpload();
   else if (view === "battle-results") await renderBattleResults();
   else if (view === "sim") await simulator.render();
-  // 諜報（ポイント・ランキング・称号）は v2.5.0 で停止。Discord連携は設定画面へ移した
-  else if (view === "intel") await navigate("settings");
   else if (view === "formations") await renderMyFormations();
   else if (view === "inventory") await renderMyInventory();
   else if (view === "formation-edit") renderFormationEditor();
@@ -1735,24 +1676,14 @@ function freshnessBadgeClass(freshness) {
   return "";
 }
 
-function confidenceBadgeClass(confidence) {
-  const code = confidence?.code || "";
-  if (code === "high") return "success";
-  if (code === "confirmed") return "info";
-  return "";
-}
-
 function renderEnemyTeamPreview(observation, index) {
   const generals = latestGenerals(observation);
-  const intel = observation?.intel ?? {};
-  const freshness = intel.freshness ?? null;
-  const confidence = intel.confidence ?? null;
+  const freshness = clientFreshnessInfo(observation?.observed_at);
   return `
     <div class="enemy-team-preview">
       <div class="enemy-team-preview-head">
-        <div class="enemy-team-intel-badges">
-          ${freshness?.label ? `<span class="badge ${freshnessBadgeClass(freshness)}">${escapeHtml(freshness.label)}</span>` : ""}
-          ${confidence?.label ? `<span class="badge ${confidenceBadgeClass(confidence)}">${escapeHtml(confidence.label)}</span>` : ""}
+        <div class="enemy-team-badges">
+          <span class="badge ${freshnessBadgeClass(freshness)}">${escapeHtml(freshness.label)}</span>
           ${observationTroopText(observation) ? `<span class="badge info">${escapeHtml(observationTroopText(observation))}</span>` : ""}
         </div>
         <span>${escapeHtml(relativeTime(observation?.observed_at))}</span>
@@ -2151,13 +2082,6 @@ function clientFreshnessInfo(observedAt) {
   return { code: "recheck", label: "要再確認", days };
 }
 
-function clientConfidenceInfo(countRaw) {
-  const count = Math.max(0, Number(countRaw ?? 0) || 0);
-  if (count >= 3) return { code: "high", label: "高信頼", count };
-  if (count >= 2) return { code: "confirmed", label: "確認済", count };
-  return { code: "provisional", label: "暫定", count };
-}
-
 function groupEnemyObservations(observations) {
   const groups = new Map();
   const sorted = [...(observations ?? [])].sort(
@@ -2179,12 +2103,6 @@ function groupEnemyObservations(observations) {
       latest: group.observations[0] ?? null,
       past: group.observations.slice(1),
       observationCount: group.observations.length,
-      intel: {
-        freshness: clientFreshnessInfo(group.observations[0]?.observed_at),
-        confidence: clientConfidenceInfo(group.observations.length),
-        discoveredAt: null,
-        discoveredByName: "匿名ユーザー",
-      },
     }))
     .sort(
       (a, b) => new Date(b.latest?.observed_at ?? 0).getTime() - new Date(a.latest?.observed_at ?? 0).getTime(),
@@ -2202,23 +2120,16 @@ function renderObservationTeam(group) {
   const latest = group?.latest;
   if (!latest) return "";
   const past = group.past ?? [];
-  const intel = group.intel ?? {};
-  const freshness = intel.freshness ?? clientFreshnessInfo(latest.observed_at);
-  const confidence = intel.confidence ?? clientConfidenceInfo(group.observationCount);
-  const discoveredBy = intel.discoveredByName || "匿名ユーザー";
-  const discoveredAt = intel.discoveredAt ? formatFullDateTime(intel.discoveredAt) : "記録なし";
+  const freshness = clientFreshnessInfo(latest.observed_at);
   return `
     <section class="enemy-detail-team">
       <div class="enemy-detail-team-head">
         <div>
           <small>${escapeHtml(group.seasonName || latest.season_name || state.currentSeason)}・最終観測 ${escapeHtml(relativeTime(latest.observed_at))}</small>
-          <div class="team-intel-summary">
-            <span class="badge ${freshnessBadgeClass(freshness)}">${escapeHtml(freshness.label || "不明")}</span>
-            <span class="badge ${confidenceBadgeClass(confidence)}">信頼度：${escapeHtml(confidence.label || "暫定")}</span>
+          <div class="enemy-detail-team-badges">
+            <span class="badge ${freshnessBadgeClass(freshness)}">${escapeHtml(freshness.label)}</span>
             ${observationTroopText(latest) ? `<span class="badge info">${escapeHtml(observationTroopText(latest))}</span>` : ""}
-            <span class="team-intel-text">確認 ${Number(confidence.count ?? group.observationCount ?? 0)}回</span>
           </div>
-          <div class="team-discovery-line">初発見：${escapeHtml(discoveredBy)}${intel.discoveredAt ? `・${escapeHtml(discoveredAt)}` : ""}</div>
         </div>
         <span>${group.observationCount}件</span>
       </div>
@@ -2243,7 +2154,6 @@ function observationCard(observation, options = {}) {
       <div class="observation-header">
         <div>
           <strong>${options.latest ? "最新観測・" : ""}${escapeHtml(formatFullDateTime(observation.observed_at))}</strong>
-          <small style="display:block;margin-top:3px">登録：${escapeHtml(observation.createdByName || "不明")}</small>
         </div>
         <div class="badge-row" style="justify-content:flex-end">
           <span class="badge info">${escapeHtml(observation.season_name || state.currentSeason)}</span>
@@ -2366,7 +2276,8 @@ function renderUpload() {
             <strong>戦報画像を選択</strong>
             <span class="muted">最大5枚。画像はOCR後に保存されません。</span>
           </label>
-          <button type="button" class="secondary-button" style="width:100%;margin-top:10px" data-action="open-battle-results">保存した戦闘結果を見る</button>
+          <button type="button" class="secondary-button" style="width:100%;margin-top:10px" data-action="navigate" data-view="enemies">登録した敵部隊の編成を見る</button>
+          <button type="button" class="text-button" style="width:100%;margin-top:6px" data-action="open-battle-results">戦闘結果を見る（管理者だけ）</button>
         </div>
 
         ${
@@ -3374,170 +3285,6 @@ async function sha256Text(value) {
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }
-
-function rankingHtml(title, rows, currentContributorId = "") {
-  const data = Array.isArray(rows) ? rows : [];
-  return `
-    <div class="card intel-ranking-card">
-      <div class="card-header"><div><h2>${escapeHtml(title)}</h2><small>Discord連携済みユーザー</small></div></div>
-      ${
-        data.length
-          ? `<div class="intel-ranking-list">${data.slice(0, 15).map((row) => `
-              <div class="intel-ranking-row ${row.contributorId === currentContributorId ? "is-me" : ""}">
-                <span class="intel-rank">${row.rank}</span>
-                <strong>${escapeHtml(row.displayName || "不明")}</strong>
-                <span>${Number(row.points || 0)}pt</span>
-              </div>`).join("")}</div>`
-          : `<p class="muted" style="margin:0">まだポイント獲得者はいません。</p>`
-      }
-    </div>`;
-}
-
-async function renderIntel() {
-  app.innerHTML = pageHtml({
-    title: "諜報",
-    subtitle: `対象：${state.intelSeason || "未設定"}`,
-    activeNav: "intel",
-    content: `<section class="page-content"><div class="card"><p class="muted" style="margin:0">諜報情報を読み込み中...</p></div></section>`,
-  });
-  try {
-    const response = await apiRequest("intel_dashboard");
-    state.intel = response.intel ?? null;
-    state.intelSeason = state.intel?.currentSeason ?? state.intelSeason;
-    const subtitle = document.querySelector(".page-header-title small");
-    if (subtitle) subtitle.textContent = `対象：${state.intelSeason || "未設定"}`;
-    renderIntelBody();
-  } catch (error) {
-    showToast(error.message, "error");
-    const content = document.querySelector(".page-content");
-    if (content) content.innerHTML = `<div class="notice danger">${escapeHtml(error.message)}</div>`;
-  }
-}
-
-function intelTitleProgress(pointsRaw) {
-  const points = Math.max(0, Number(pointsRaw ?? 0) || 0);
-  let current = null;
-  let next = null;
-  for (const level of INTEL_TITLE_LEVELS) {
-    if (points >= level.threshold) current = level;
-    else {
-      next = level;
-      break;
-    }
-  }
-  if (!next) {
-    return {
-      current,
-      next: null,
-      percent: 100,
-      remaining: 0,
-      label: "最高位到達",
-    };
-  }
-  const floor = current?.threshold ?? 0;
-  const span = Math.max(1, next.threshold - floor);
-  const percent = Math.max(0, Math.min(100, Math.round(((points - floor) / span) * 100)));
-  return {
-    current,
-    next,
-    percent,
-    remaining: Math.max(0, next.threshold - points),
-    label: `${next.label}まで ${Math.max(0, next.threshold - points)}pt`,
-  };
-}
-
-function renderIntelBody() {
-  const content = document.querySelector(".page-content");
-  if (!content) return;
-  const intel = state.intel ?? {};
-  const linked = Boolean(intel.linked);
-  const contributor = intel.contributor ?? null;
-  const title = intel.title?.label || "称号なし";
-  const achievements = Array.isArray(intel.achievements) ? intel.achievements : [];
-  const feed = Array.isArray(intel.feed) ? intel.feed : [];
-  const recentPoints = Array.isArray(intel.recentPoints) ? intel.recentPoints : [];
-  const titleProgress = intelTitleProgress(intel.seasonPoints || 0);
-
-  content.innerHTML = `
-    ${
-      linked
-        ? `<div class="card intel-profile-card">
-            <div class="intel-profile-top">
-              <div>
-                <small>Discord連携</small>
-                <h2>${escapeHtml(contributor?.displayName || "連携ユーザー")}</h2>
-              </div>
-              <span class="badge success">${escapeHtml(title)}</span>
-            </div>
-            <div class="intel-point-stats">
-              <div><strong>${Number(intel.seasonPoints || 0)}</strong><span>今期pt</span></div>
-              <div><strong>${Number(intel.weeklyPoints || 0)}</strong><span>今週pt</span></div>
-            </div>
-            <div class="intel-title-status">
-              <div class="intel-title-status-head">
-                <span>${titleProgress.next ? "次の称号" : "称号進行"}</span>
-                <strong>${escapeHtml(titleProgress.label)}</strong>
-              </div>
-              <div class="intel-title-track" aria-label="称号進捗"><i style="width:${titleProgress.percent}%"></i></div>
-              <div class="intel-title-scale">
-                <span>${titleProgress.current ? `${escapeHtml(titleProgress.current.label)} ${titleProgress.current.threshold}pt` : "開始 0pt"}</span>
-                <span>${titleProgress.next ? `${escapeHtml(titleProgress.next.label)} ${titleProgress.next.threshold}pt` : "600pt+"}</span>
-              </div>
-            </div>
-            <div class="intel-title-ladder" aria-label="称号基準">
-              ${INTEL_TITLE_LEVELS.map((level) => `<span class="${Number(intel.seasonPoints || 0) >= level.threshold ? "reached" : ""}">${escapeHtml(level.label)} <b>${level.threshold}</b></span>`).join("")}
-            </div>
-            <button type="button" class="secondary-button intel-small-button" data-action="discord-disconnect">この端末のDiscord連携を解除</button>
-          </div>`
-        : `<div class="card intel-connect-card">
-            <div class="card-header"><div><h2>Discord未連携</h2><small>連携しなくても閲覧・OCR・登録できます</small></div></div>
-            <p class="muted">ポイント・ランキング・称号を利用する場合だけDiscordと連携してください。未連携中の登録にはポイントを後から遡って付与しません。</p>
-            ${intel.discordOAuthConfigured
-              ? `<button type="button" class="primary-button" style="width:100%" data-action="discord-connect">Discordと連携</button>`
-              : `<div class="notice warning">管理者によるDiscord OAuth設定がまだ完了していません。</div>`}
-          </div>`
-    }
-
-    <div class="card intel-feed-card">
-      <div class="card-header"><div><h2>最近の発見</h2><small>価値のある発見・変更だけを表示</small></div></div>
-      ${feed.length
-        ? `<div class="intel-feed-list">${feed.map((item) => `
-            <div class="intel-feed-item">
-              <span>${escapeHtml(relativeTime(item.created_at))}</span>
-              <p>${escapeHtml(item.message || "")}</p>
-            </div>`).join("")}</div>`
-        : `<p class="muted" style="margin:0">まだ発見フィードはありません。</p>`}
-    </div>
-
-    ${rankingHtml("今週のランキング", intel.weeklyRanking, contributor?.id || "")}
-    ${rankingHtml("今期のランキング", intel.seasonRanking, contributor?.id || "")}
-
-    ${linked ? `<div class="card intel-achievement-card">
-      <div class="card-header"><div><h2>実績</h2><small>Web上だけで保持</small></div></div>
-      <div class="intel-achievement-list">
-        ${achievements.map((item) => {
-          const current = Number(item.current || 0);
-          const target = Math.max(1, Number(item.target || 1));
-          const percent = Math.max(0, Math.min(100, Math.round((current / target) * 100)));
-          return `<div class="intel-achievement ${item.unlocked ? "unlocked" : ""}">
-            <div><strong>${item.unlocked ? "✓ " : ""}${escapeHtml(item.label)}</strong><span>${escapeHtml(item.description)}</span></div>
-            <small>${current} / ${target}</small>
-            <div class="intel-progress"><i style="width:${percent}%"></i></div>
-          </div>`;
-        }).join("")}
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><div><h2>最近のポイント</h2><small>獲得理由の履歴</small></div></div>
-      ${recentPoints.length
-        ? `<div class="intel-point-history">${recentPoints.map((item) => `
-            <div><span>${escapeHtml(relativeTime(item.created_at))}</span><strong>${escapeHtml(item.description || item.event_type)}</strong><b>+${Number(item.points || 0)}pt</b></div>`).join("")}</div>`
-        : `<p class="muted" style="margin:0">まだポイント履歴はありません。</p>`}
-    </div>` : ""}
-  `;
-}
-
 
 function newFormationDraft(kind = "coexist") {
   return {
@@ -4778,7 +4525,7 @@ function supportSyncStatusHtml() {
   if (!context || context.key !== currentSupportWorkspaceKey() || context.loading) return `<span>端末に自動保存 · アカウントを確認中…</span>`;
   if (context.conflict) return `<div><strong>${context.conflict.accountChanged ? "Discord連携が変わりました" : context.conflict.remote?.deleted ? "別端末で削除されています" : "別端末で更新されています"}</strong><small>この端末の内容は残しています。保存する内容を選んでください。</small></div><div class="button-row"><button type="button" class="secondary-button compact-button" data-action="support-use-remote">アカウントの内容を開く</button><button type="button" class="secondary-button compact-button" data-action="support-use-local">この端末の内容を保存</button></div>`;
   if (context.error) return `<div><strong>端末の下書きは保持しています</strong><small>${escapeHtml(context.error)}</small></div><button type="button" class="secondary-button compact-button" data-action="support-retry-sync">再接続</button>`;
-  if (!context.linked) return `<div><span>この端末に自動保存</span><small>Discord連携すると別端末でも開けます。</small></div><button type="button" class="text-button" data-action="navigate" data-view="intel">Discord連携</button>`;
+  if (!context.linked) return `<div><span>この端末に自動保存</span><small>Discord連携すると別端末でも開けます。</small></div><button type="button" class="text-button" data-action="navigate" data-view="settings">Discord連携</button>`;
   const status = context.promise ? "アカウントへ保存中…" : context.pending ? "端末に保存済み · アカウントへの保存待ち" : context.updatedAt ? "Discordアカウントに保存済み" : "Discord連携済み · 入力すると自動保存";
   return `<div><span>${status}</span><small>${context.updatedAt ? `${escapeHtml(formatDateTime(context.updatedAt))} · 同じDiscordで別端末から再開できます` : "他人の編成を組む → アカウントに保存した編成から再開できます"}</small></div>`;
 }
@@ -4892,7 +4639,7 @@ async function deleteSavedSupportCloudDraft(key) {
 function supportCloudDraftListHtml() {
   if (state.supportCloudError) return `<div class="notice warning">${escapeHtml(state.supportCloudError)}<br><button type="button" class="text-button" data-action="refresh-support-cloud-list">再読み込み</button></div>`;
   if (state.supportCloudLinked === null) return `<p class="muted">アカウントの保存を確認中…</p>`;
-  if (!state.supportCloudLinked) return `<p class="muted">Discord連携すると、他人の編成の下書きを別端末でも参照できます。</p><button type="button" class="secondary-button compact-button" data-action="navigate" data-view="intel">Discord連携へ</button>`;
+  if (!state.supportCloudLinked) return `<p class="muted">Discord連携すると、他人の編成の下書きを別端末でも参照できます。</p><button type="button" class="secondary-button compact-button" data-action="navigate" data-view="settings">Discord連携へ</button>`;
   const drafts = state.supportCloudDrafts ?? [];
   return `<p class="muted">同じDiscordで連携した端末から開けます。この保存は自分だけに表示されます。</p>${drafts.length ? `<div class="support-cloud-draft-list">${drafts.map((draft) => `<div class="support-cloud-draft-row"><div><strong>${escapeHtml(draft.title || "他人の編成")}</strong><small>${draft.kind === "consultation" ? "編成相談URL" : "Qookkaからの編成支援"} · ${escapeHtml(formatDateTime(draft.updatedAt))}</small></div><div class="button-row"><button type="button" class="primary-button compact-button" data-action="open-support-cloud-draft" data-key="${escapeAttr(draft.workspaceKey)}">開く</button><button type="button" class="text-button" data-action="delete-support-cloud-draft" data-key="${escapeAttr(draft.workspaceKey)}">削除</button></div></div>`).join("")}</div>` : `<p class="muted">アカウントに保存した編成はまだありません。</p>`}<button type="button" class="text-button" data-action="refresh-support-cloud-list">一覧を更新</button>`;
 }
@@ -6751,7 +6498,7 @@ function renderMastersBody() {
 
   content.innerHTML = `
     <div class="notice info">
-      ここに登録された名称をOCRの補正辞書として使用します。表示される名称はゲーム内で実際に装着・使用されているという意味ではありません。誤った名称がある場合は管理者が修正または補正対象から除外してください。登録済みの戦報データ自体は、敵詳細の「この記録を編集」から修正します。
+      戦報の読み取りは、真戦データ帳の武将・戦法の一覧で補正します。ここには、データ帳にない名前だけを追加してください。登録済みの戦報は、敵詳細の「この記録を編集」から修正します。
     </div>
     <div class="form-grid-2">
       <button type="button" class="${type === "general" ? "primary-button" : "secondary-button"}" data-action="switch-master-type" data-master-type="general">武将マスタ (${state.masters.generals?.length ?? 0})</button>
@@ -6878,7 +6625,6 @@ async function renderSettings() {
     try {
       state.admin = await apiRequest("admin_list");
       state.currentSeason = state.admin.settings?.enemy_current_season ?? state.admin.settings?.current_season ?? state.currentSeason;
-      state.intelSeason = state.admin.settings?.intel_current_season ?? state.admin.settings?.current_season ?? state.intelSeason;
     } catch (error) {
       showToast(error.message, "error");
     }
@@ -6925,7 +6671,7 @@ function renderSettingsBody() {
       member?.role === "admin"
         ? `<div class="card">
             <div class="card-header"><div><h2>武将・戦法マスタ</h2><small>戦報の読み取りの補正辞書</small></div></div>
-            <p class="muted">戦報画像から読み取った名称を、登録済みの正しい武将名・戦法名に直すときに使います。</p>
+            <p class="muted">戦報の読み取りは、真戦データ帳の一覧で補正します。データ帳にない名前だけをここに追加します。</p>
             <button type="button" class="secondary-button" style="width:100%" data-action="navigate" data-view="masters">マスタを確認</button>
           </div>`
         : ""
@@ -6980,7 +6726,6 @@ function openImage(url) {
 async function refreshAdmin() {
   state.admin = await apiRequest("admin_list");
   state.currentSeason = state.admin.settings?.enemy_current_season ?? state.admin.settings?.current_season ?? state.currentSeason;
-  state.intelSeason = state.admin.settings?.intel_current_season ?? state.admin.settings?.current_season ?? state.intelSeason;
   renderSettingsBody();
 }
 
@@ -7746,26 +7491,6 @@ document.addEventListener("submit", async (event) => {
     return;
   }
 
-  if (form.dataset.form === "reset-intel-season") {
-    const newSeason = String(formData.get("newSeason") ?? "").trim();
-    if (!newSeason) return;
-    const fromSeason = state.admin?.settings?.intel_current_season ?? state.intelSeason ?? "未設定";
-    if (!window.confirm(`諜報を「${fromSeason}」から「${newSeason}」へ切り替えます。\n${fromSeason}のポイント・ランキング・フィードは削除せず履歴として残ります。実行しますか？`)) return;
-    showLoading("諜報を新シーズンへ切替中...");
-    try {
-      const response = await apiRequest("admin_reset_intel_season", { newSeason });
-      state.intelSeason = response.settings?.intel_current_season ?? newSeason;
-      state.intel = null;
-      showToast(`諜報を${state.intelSeason}へ切り替えました。旧シーズンの${response.preservedPointEvents ?? 0}件のポイント記録は保持しています。`, "success");
-      await refreshAdmin();
-    } catch (error) {
-      showToast(error.message, "error");
-    } finally {
-      hideLoading();
-    }
-    return;
-  }
-
   if (form.dataset.form === "update-limits") {
     showLoading("上限を更新中...");
     try {
@@ -7774,26 +7499,6 @@ document.addEventListener("submit", async (event) => {
         globalMonthly: Number(formData.get("globalMonthly")),
       });
       showToast("設定を更新しました。", "success");
-      await refreshAdmin();
-    } catch (error) {
-      showToast(error.message, "error");
-    } finally {
-      hideLoading();
-    }
-  }
-
-  if (form.dataset.form === "discord-config") {
-    showLoading("Discord設定を保存中...");
-    try {
-      await apiRequest("admin_discord_config_save", {
-        guildId: formData.get("guildId"),
-        roleScoutId: formData.get("roleScoutId"),
-        roleSpyId: formData.get("roleSpyId"),
-        roleNinjaHeadId: formData.get("roleNinjaHeadId"),
-        roleOniwabanId: formData.get("roleOniwabanId"),
-        roleIntelCommissionerId: formData.get("roleIntelCommissionerId"),
-      });
-      showToast("Discord設定を保存しました。", "success");
       await refreshAdmin();
     } catch (error) {
       showToast(error.message, "error");
@@ -8843,11 +8548,6 @@ document.addEventListener("click", async (event) => {
     await navigate("formations");
   }
 
-  if (action === "dismiss-intel-result") {
-    const dialog = button.closest("dialog");
-    if (dialog?.close) dialog.close();
-    dialog?.remove();
-  }
   if (action === "discord-connect") {
     showLoading("Discordへ移動中...");
     try {
@@ -8875,14 +8575,13 @@ document.addEventListener("click", async (event) => {
         state.supportSync.linked = false; state.supportSync.pending = null;
       }
       state.supportCloudLinked = false; state.supportCloudAccountId = null; state.supportCloudDrafts = [];
-      state.intel = null;
       showToast("この端末のDiscord連携を解除しました。", "success");
       if (losesMember) {
         // 管理者ではなくなったので、読み込み直して一般の利用者の画面にする
         window.location.reload();
         return;
       }
-      await renderIntel();
+      await renderSettings();
     } catch (error) {
       showToast(error.message, "error");
     } finally {
@@ -8907,21 +8606,6 @@ document.addEventListener("click", async (event) => {
       hideLoading();
     }
     return;
-  }
-  if (action === "create-discord-roles") {
-    const guildInput = document.querySelector('[data-form="discord-config"] [name="guildId"]');
-    const guildId = guildInput?.value?.trim() || "";
-    if (!guildId) { showToast("DiscordサーバーIDを入力してください。", "error"); return; }
-    showLoading("Discord称号ロールを作成中...");
-    try {
-      await apiRequest("admin_discord_create_roles", { guildId });
-      showToast("称号ロールを作成・設定しました。", "success");
-      await refreshAdmin();
-    } catch (error) {
-      showToast(error.message, "error");
-    } finally {
-      hideLoading();
-    }
   }
   if (action === "switch-master-type") {
     state.masterType = button.dataset.masterType === "tactic" ? "tactic" : "general";
