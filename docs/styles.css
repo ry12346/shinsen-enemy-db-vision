@@ -1426,8 +1426,8 @@ dialog::backdrop {
   background: rgba(246, 243, 238, 0.65);
 }
 
-/* v1.7.0: 諜報ポイント / 鮮度・信頼度 / Discord連携 */
-.enemy-team-intel-badges {
+/* v1.7.0: 鮮度 / Discord連携 */
+.enemy-team-badges {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1435,12 +1435,12 @@ dialog::backdrop {
   min-width: 0;
 }
 
-.enemy-team-intel-badges .badge {
+.enemy-team-badges .badge {
   font-size: 0.64rem;
   padding: 3px 6px;
 }
 
-.team-intel-summary {
+.enemy-detail-team-badges {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1448,217 +1448,8 @@ dialog::backdrop {
   margin-top: 7px;
 }
 
-.team-intel-summary .badge {
+.enemy-detail-team-badges .badge {
   font-size: 0.68rem;
-}
-
-.team-intel-text,
-.team-discovery-line {
-  color: var(--muted);
-  font-size: 0.73rem;
-  font-weight: 700;
-}
-
-.team-discovery-line {
-  margin-top: 6px;
-  line-height: 1.45;
-}
-
-.intel-profile-card,
-.intel-connect-card,
-.intel-ranking-card,
-.intel-feed-card,
-.intel-achievement-card {
-  overflow: hidden;
-}
-
-.intel-profile-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.intel-profile-top small {
-  display: block;
-  color: var(--muted);
-  font-size: 0.72rem;
-  margin-bottom: 4px;
-}
-
-.intel-profile-top h2 {
-  margin: 0;
-}
-
-.intel-point-stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin: 16px 0 12px;
-}
-
-.intel-point-stats > div {
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: rgba(37, 45, 48, 0.025);
-  text-align: center;
-}
-
-.intel-point-stats strong {
-  display: block;
-  font-size: 1.45rem;
-  line-height: 1.1;
-}
-
-.intel-point-stats span {
-  display: block;
-  margin-top: 5px;
-  color: var(--muted);
-  font-size: 0.72rem;
-}
-
-.intel-small-button {
-  width: 100%;
-  min-height: 42px;
-}
-
-.intel-feed-list,
-.intel-ranking-list,
-.intel-achievement-list,
-.intel-point-history {
-  display: grid;
-  gap: 8px;
-}
-
-.intel-feed-item {
-  padding: 10px 0;
-  border-top: 1px solid rgba(37, 45, 48, 0.07);
-}
-
-.intel-feed-item:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.intel-feed-item > span {
-  color: var(--muted);
-  font-size: 0.68rem;
-}
-
-.intel-feed-item p {
-  margin: 4px 0 0;
-  line-height: 1.55;
-  font-size: 0.84rem;
-}
-
-.intel-ranking-row {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 7px 9px;
-  border-radius: 11px;
-  background: rgba(37, 45, 48, 0.025);
-}
-
-.intel-ranking-row.is-me {
-  border: 1px solid rgba(107, 82, 16, 0.36);
-  background: rgba(107, 82, 16, 0.08);
-}
-
-.intel-rank {
-  color: var(--muted);
-  font-size: .78rem;
-  font-weight: 800;
-  text-align: center;
-}
-
-.intel-ranking-row > strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.intel-ranking-row > span:last-child {
-  font-size: .82rem;
-  font-weight: 800;
-}
-
-.intel-achievement {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 5px 10px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  opacity: .72;
-}
-
-.intel-achievement.unlocked {
-  opacity: 1;
-  border-color: rgba(12, 108, 71, 0.32);
-}
-
-.intel-achievement > div:first-child strong,
-.intel-achievement > div:first-child span {
-  display: block;
-}
-
-.intel-achievement > div:first-child span {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: .72rem;
-}
-
-.intel-achievement > small {
-  align-self: start;
-  color: var(--muted);
-  font-weight: 700;
-}
-
-.intel-progress {
-  grid-column: 1 / -1;
-  height: 5px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(37, 45, 48, 0.08);
-}
-
-.intel-progress i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: currentColor;
-  color: var(--accent-strong);
-}
-
-.intel-point-history > div {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  padding: 9px 0;
-  border-top: 1px solid rgba(37, 45, 48, 0.07);
-}
-
-.intel-point-history > div:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
-
-.intel-point-history span {
-  color: var(--muted);
-  font-size: .68rem;
-}
-
-.intel-point-history strong {
-  min-width: 0;
-  font-size: .8rem;
-}
-
-.intel-point-history b {
-  font-size: .78rem;
 }
 
 .discord-redirect-box {
@@ -1680,86 +1471,12 @@ dialog::backdrop {
   font-size: .7rem;
 }
 
-.intel-result-dialog {
-  width: min(calc(100% - 28px), 460px);
-  max-height: calc(100dvh - 36px);
-  margin: auto;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 28px 80px rgba(24, 39, 48, 0.12);
-}
-
-.intel-result-dialog::backdrop {
-  background: rgba(245, 242, 237, 0.68);
-  backdrop-filter: blur(3px);
-}
-
-.intel-result-card {
-  display: grid;
-  gap: 13px;
-  padding: 18px;
-  overflow-y: auto;
-  max-height: calc(100dvh - 38px);
-}
-
-.intel-result-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.intel-result-head small {
-  color: var(--muted);
-}
-
-.intel-result-head h2 {
-  margin: 3px 0 0;
-  font-size: 1.35rem;
-}
-
-.intel-result-breakdown,
-.intel-confirmation-result {
-  display: grid;
-  gap: 7px;
-}
-
-.intel-result-breakdown > div,
-.intel-confirmation-result > div,
-.intel-season-total {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 0;
-  border-bottom: 1px solid rgba(37, 45, 48, 0.07);
-}
-
-.intel-result-breakdown span,
-.intel-confirmation-result span,
-.intel-season-total span {
-  color: var(--muted);
-  font-size: .8rem;
-}
-
-.intel-result-breakdown strong,
-.intel-confirmation-result strong,
-.intel-season-total strong {
-  text-align: right;
-}
-
 @media (max-width: 390px) {
   .nav-button {
     font-size: .66rem;
   }
   .nav-button .nav-icon {
     font-size: 1.15rem;
-  }
-  .intel-point-history > div {
-    grid-template-columns: 54px minmax(0, 1fr) auto;
   }
 }
 
@@ -2024,9 +1741,7 @@ textarea:focus {
   box-shadow: 0 5px 14px rgba(167, 126, 42, 0.084);
 }
 
-.progress-track,
-.intel-progress,
-.intel-title-track {
+.progress-track {
   background: rgba(245, 242, 237, 0.72);
   border: 1px solid rgba(47, 63, 71, 0.08);
 }
@@ -2062,196 +1777,7 @@ textarea:focus {
   box-shadow: inset 0 0 0 1px rgba(240, 211, 139, 0.06);
 }
 
-.intel-profile-card {
-  position: relative;
-  isolation: isolate;
-  background:
-    radial-gradient(circle at 95% 0%, rgba(82, 64, 7, 0.13), transparent 16rem),
-    linear-gradient(145deg, rgba(255, 255, 255, 0.98), rgba(247, 244, 240, 0.98));
-  border-color: rgba(82, 64, 7, 0.16);
-}
-
-.intel-profile-card::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  border-radius: 20px 0 0 20px;
-  background: linear-gradient(180deg, #334e61, rgba(116, 87, 7, 0.15));
-  opacity: .72;
-}
-
-.intel-profile-top h2 {
-  margin-top: 2px;
-  font-size: 1.26rem;
-}
-
-.intel-point-stats {
-  gap: 9px;
-}
-
-.intel-point-stats > div {
-  border: 1px solid rgba(47, 63, 71, 0.085);
-  border-radius: 16px;
-  background: rgba(24, 39, 48, 0.088);
-}
-
-.intel-point-stats strong {
-  color: #4e3c04;
-  font-size: 1.55rem;
-}
-
-.intel-title-status {
-  display: grid;
-  gap: 8px;
-  padding: 12px 0 2px;
-}
-
-.intel-title-status-head,
-.intel-title-scale {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.intel-title-status-head span,
-.intel-title-scale {
-  color: var(--muted);
-  font-size: .72rem;
-}
-
-.intel-title-status-head strong {
-  font-size: .8rem;
-  color: #2f363a;
-}
-
-.intel-title-track {
-  height: 8px;
-  overflow: hidden;
-  border-radius: 999px;
-}
-
-.intel-title-track i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #1e384a, #334e61);
-  box-shadow: 0 0 15px rgba(240, 211, 139, 0.096);
-}
-
-.intel-title-ladder {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 4px 0 2px;
-  scrollbar-width: none;
-}
-
-.intel-title-ladder::-webkit-scrollbar {
-  display: none;
-}
-
-.intel-title-ladder span {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid rgba(47, 63, 71, 0.08);
-  border-radius: 999px;
-  background: rgba(24, 39, 48, 0.092);
-  color: #6e8089;
-  font-size: .67rem;
-}
-
-.intel-title-ladder span.reached {
-  border-color: rgba(82, 64, 7, 0.18);
-  color: #524008;
-  background: rgba(116, 87, 7, 0.075);
-}
-
-.intel-title-ladder b {
-  font-size: .64rem;
-  font-weight: 700;
-}
-
-.intel-feed-item {
-  position: relative;
-  padding: 12px 0 12px 16px;
-}
-
-.intel-feed-item::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 18px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #264153;
-  box-shadow: 0 0 0 4px rgba(207, 169, 86, 0.054);
-}
-
-.intel-ranking-row {
-  border-radius: 12px;
-}
-
-.intel-ranking-row.is-me {
-  background: rgba(116, 87, 7, 0.075);
-  box-shadow: inset 2px 0 0 rgba(240, 211, 139, 0.33);
-}
-
-.intel-achievement {
-  border-radius: 14px;
-  background: rgba(24, 39, 48, 0.077);
-}
-
-.intel-achievement.unlocked {
-  border-color: rgba(20, 105, 71, 0.2);
-  background: rgba(20, 105, 71, 0.045);
-}
-
-.intel-result-card {
-  border-radius: 24px;
-  background:
-    radial-gradient(circle at 90% 0%, rgba(82, 64, 7, 0.11), transparent 16rem),
-    #fbf9f7;
-  border: 1px solid rgba(82, 64, 7, 0.14);
-  box-shadow: 0 30px 80px rgba(24, 39, 48, 0.12);
-}
-
-.title-threshold-note {
-  display: grid;
-  gap: 8px;
-  padding: 11px 12px;
-  border: 1px solid rgba(47, 63, 71, 0.09);
-  border-radius: 14px;
-  background: rgba(24, 39, 48, 0.084);
-}
-
-.title-threshold-note > span {
-  color: var(--muted);
-  font-size: .72rem;
-}
-
-.title-threshold-note > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.title-threshold-note b {
-  padding: 4px 7px;
-  border-radius: 999px;
-  background: rgba(116, 87, 7, 0.075);
-  color: #524008;
-  font-size: .67rem;
-  font-weight: 700;
-}
-
-.image-dialog,
-.intel-result-dialog {
+.image-dialog {
   backdrop-filter: blur(10px);
 }
 
@@ -2281,9 +1807,6 @@ textarea:focus {
   .nav-button {
     min-height: 55px;
     font-size: .64rem;
-  }
-  .intel-title-scale {
-    font-size: .67rem;
   }
 }
 
