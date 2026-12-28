@@ -1,7 +1,7 @@
-import { createSimulator } from "./sim.js?v=2.10.68";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.68";
+import { createSimulator } from "./sim.js?v=2.10.69";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.69";
 
-const APP_VERSION = "2.10.68";
+const APP_VERSION = "2.10.69";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
@@ -5757,39 +5757,61 @@ function mountConsultationMobileTacticPicker() {
   app.insertAdjacentHTML("beforeend", html);
 }
 
+// 戦法の一覧で、見えている行とその位置を覚える。先頭まで戻しているときは先頭のままにする。
+function captureTacticListPosition(listId) {
+  const list = document.getElementById(listId);
+  if (!list) return null;
+  const listTop = list.getBoundingClientRect().top;
+  const rows = [];
+  for (const row of list.querySelectorAll("[data-tactic-name]")) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom <= listTop) continue;
+    if (rect.top >= listTop + list.clientHeight) break;
+    rows.push({ name: row.dataset.tacticName, top: rect.top - listTop });
+  }
+  return { listId, scrollTop: list.scrollTop, rows };
+}
+
+function restoreTacticListPosition(saved) {
+  const list = saved ? document.getElementById(saved.listId) : null;
+  if (!list) return;
+  list.scrollTop = saved.scrollTop;
+  if (!saved.scrollTop) return;
+  // 「使用戦法は表示しない」では付け外しで行が増減するので、見えていた行を同じ高さに合わせる
+  const rows = new Map([...list.querySelectorAll("[data-tactic-name]")].map((row) => [row.dataset.tacticName, row]));
+  const anchor = saved.rows.find((row) => rows.has(row.name));
+  if (anchor) list.scrollTop += rows.get(anchor.name).getBoundingClientRect().top - list.getBoundingClientRect().top - anchor.top;
+}
+
 function captureConsultationScrollState() {
   const teams = document.querySelector(".consultation-builder-teams");
-  const palette = document.getElementById("consultation-tactic-palette-list");
+  if (!teams) return null;
   return {
     windowX: window.scrollX,
     windowY: window.scrollY,
-    teamsTop: teams ? teams.scrollTop : 0,
-    paletteTop: palette ? palette.scrollTop : 0,
+    teamsTop: teams.scrollTop,
+    palette: captureTacticListPosition("consultation-tactic-palette-list"),
+    filtersOpen: Boolean(document.querySelector("#consultation-tactic-palette .consultation-palette-filters")?.open),
   };
 }
 
 function restoreConsultationScrollState(saved) {
-  if (!saved) return;
-  window.requestAnimationFrame(() => {
-    window.scrollTo(saved.windowX || 0, saved.windowY || 0);
-    const teams = document.querySelector(".consultation-builder-teams");
-    const palette = document.getElementById("consultation-tactic-palette-list");
-    if (teams) teams.scrollTop = saved.teamsTop || 0;
-    if (palette) palette.scrollTop = saved.paletteTop || 0;
-  });
+  const teams = document.querySelector(".consultation-builder-teams");
+  if (!saved || !teams) return;
+  const filters = document.querySelector("#consultation-tactic-palette .consultation-palette-filters");
+  if (filters) filters.open = saved.filtersOpen;
+  teams.scrollTop = saved.teamsTop;
+  restoreTacticListPosition(saved.palette);
+  window.scrollTo(saved.windowX, saved.windowY);
 }
 
-function rerenderFormationConsultationPreserveScroll() {
-  const saved = captureConsultationScrollState();
+// スマホの戦法選択を開いたまま続けるときは、その一覧の位置も保つ
+function renderFormationConsultationBodyWithTacticPicker() {
+  const tactics = captureTacticListPosition("consultation-mobile-tactic-list");
   renderFormationConsultationBody();
-  if (state.consultationMobileTacticTarget) mountConsultationMobileTacticPicker();
-  restoreConsultationScrollState(saved);
-}
-
-function renderFormationConsultationBodyPreserveScroll() {
-  const saved = captureConsultationScrollState();
-  renderFormationConsultationBody();
-  restoreConsultationScrollState(saved);
+  if (!state.consultationMobileTacticTarget) return;
+  mountConsultationMobileTacticPicker();
+  restoreTacticListPosition(tactics);
 }
 
 function refreshConsultationTacticPaletteList() {
@@ -6098,12 +6120,16 @@ function startNewConsultationProposal() {
   return true;
 }
 
+// 編成を組む画面の作り直しは、必ずここを通す。戦法の付け外しなどで作り直しても、見ている場所を動かさない（2.10.69 から）
 function renderFormationConsultationBody() {
+  const scroll = captureConsultationScrollState();
   captureConsultationInventoryState();
-  if (state.formationSupportMode) {
-    renderFormationSupportDirectBody();
-    return;
-  }
+  if (state.formationSupportMode) renderFormationSupportDirectBody();
+  else renderFormationConsultationPageBody();
+  restoreConsultationScrollState(scroll);
+}
+
+function renderFormationConsultationPageBody() {
   const consultation = state.sharedConsultation;
   if (!consultation) return;
   const answers = `<section id="consultation-public-answers" class="consultation-public-answers" aria-label="参考回答">${consultationPublicAnswersHtml()}</section>`;
@@ -7630,7 +7656,7 @@ document.addEventListener("click", async (event) => {
     const nextValue = value > 0 && Number(general.dupeCount) === value ? 0 : value;
     general.dupeCount = nextValue;
     persistFormationSupportLocal();
-    renderFormationSupportDirectBody();
+    renderFormationConsultationBody();
     return;
   }
 
@@ -7776,11 +7802,11 @@ document.addEventListener("click", async (event) => {
     if (target.field === "tactic1" && entry?.member?.generalQookkaId && !entry.member.tactic2Name) {
       state.consultationMobileTacticFiltersOpen = false;
       state.consultationMobileTacticTarget = { ...target, field:"tactic2" };
-      rerenderFormationConsultationPreserveScroll();
+      renderFormationConsultationBodyWithTacticPicker();
       showToast("第1戦法に設定しました。続けて第2戦法を選べます。", "success");
     } else {
       state.consultationMobileTacticTarget = null;
-      rerenderFormationConsultationPreserveScroll();
+      renderFormationConsultationBodyWithTacticPicker();
     }
     return;
   }
@@ -7798,10 +7824,10 @@ document.addEventListener("click", async (event) => {
     persistConsultationWorkspaceLocal();
     if (target.field === "tactic1" && !entry.member.tactic2Name) {
       state.consultationMobileTacticTarget = { ...target, field:"tactic2" };
-      rerenderFormationConsultationPreserveScroll();
+      renderFormationConsultationBodyWithTacticPicker();
     } else {
       state.consultationMobileTacticTarget = null;
-      rerenderFormationConsultationPreserveScroll();
+      renderFormationConsultationBodyWithTacticPicker();
     }
     return;
   }
@@ -7828,8 +7854,7 @@ document.addEventListener("click", async (event) => {
       entry.member[`${field}QookkaId`] = "";
       entry.member[`${field}Name`] = "";
       persistConsultationWorkspaceLocal();
-      if (isConsultationMobileViewport()) rerenderFormationConsultationPreserveScroll();
-      else renderFormationConsultationBody();
+      renderFormationConsultationBodyWithTacticPicker();
     }
     return;
   }
@@ -8151,7 +8176,7 @@ document.addEventListener("click", async (event) => {
     state.consultationDraft.formations.push(newConsultationProposalFormation(state.consultationDraft.formations.length));
     normalizeConsultationProposalDraftForBuilder();
     persistConsultationWorkspaceLocal();
-    renderFormationConsultationBodyPreserveScroll();
+    renderFormationConsultationBody();
   }
   if (action === "remove-consultation-formation") {
     if (!state.consultationDraft || state.consultationDraft.formations.length <= 1) return;
@@ -8161,7 +8186,7 @@ document.addEventListener("click", async (event) => {
     state.consultationSwap = null;
     state.consultationExpandedTacticSlots = {};
     persistConsultationWorkspaceLocal();
-    renderFormationConsultationBodyPreserveScroll();
+    renderFormationConsultationBody();
   }
   if (action === "open-consultation-picker") {
     state.consultationSwap = null;
@@ -8184,11 +8209,11 @@ document.addEventListener("click", async (event) => {
       gradeFilters: kind === "tactic" ? [...(state.consultationTacticPickerGrades ?? ["S"])] : [],
       effectFilters: kind === "tactic" ? [...(state.consultationTacticPickerEffects ?? [])] : [],
     };
-    renderFormationConsultationBodyPreserveScroll();
+    renderFormationConsultationBody();
   }
   if (action === "close-consultation-picker") {
     state.consultationPicker = null;
-    renderFormationConsultationBodyPreserveScroll();
+    renderFormationConsultationBody();
   }
   if (action === "clear-consultation-multi-choice") {
     if (!state.consultationPicker) return;
@@ -8236,7 +8261,7 @@ document.addEventListener("click", async (event) => {
     }
     state.consultationPicker = null;
     persistConsultationWorkspaceLocal();
-    renderFormationConsultationBodyPreserveScroll();
+    renderFormationConsultationBody();
   }
   if (action === "start-consultation-swap") {
     state.consultationSwap = { kind: button.dataset.kind === "tactic" ? "tactic" : "general", formationIndex: Number(button.dataset.formationIndex), first: null };
