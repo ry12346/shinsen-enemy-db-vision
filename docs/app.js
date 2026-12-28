@@ -1,9 +1,10 @@
-import { createSimulator } from "./sim.js?v=2.10.69";
-import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.69";
+import { createSimulator } from "./sim.js?v=2.10.70";
+import { loadRiHeroes, riHeroesReady, bingxueOptionsFor, cleanBingxue, bingxueText, bingxueEditorHtml, updateBingxue } from "./bingxue.js?v=2.10.70";
 
-const APP_VERSION = "2.10.69";
+const APP_VERSION = "2.10.70";
 const FORMATION_SUPPORT_STORAGE_KEY = "shinsen-formation-support-v1";
 const FORMATION_LIST_KIND_KEY = "shinsen-formation-list-kind-v1";
+const MY_FORMATION_DATA_KEY = "shinsen-my-formation-data-v1";
 // 部隊の兵種Lvの上限。通常は10、兵種大将の特性（部隊の○○レベル+3、レベル上限+1）を持つ武将がいれば11。
 const TROOP_LEVEL_MAX = 11;
 const FORMATION_CONSULTATION_DRAFT_PREFIX = "shinsen-formation-consultation-draft-v1:";
@@ -1343,7 +1344,25 @@ function pageHtml({
     </main>`;
 }
 
-async function apiRequest(action, payload = {}, { auth = true } = {}) {
+// マイ編成・所持情報を変える通信か（読むだけのものは除く）
+const MY_DATA_READS = new Set(["my_inventory", "my_formations", "my_formation_share_sets", "my_formation_consultations", "my_formation_draft_get", "my_formation_consultation_detail"]);
+// 変えても、マイ編成を読み直してから出すほどではないもの（画面側でも同じ内容に直している）
+const MY_DATA_MINOR = new Set(["my_formation_draft_save", "my_formation_draft_delete", "my_formation_favorite"]);
+let myDataVersion = 0; // 変えるたびに増やす。裏の読み直しの途中で変わったら、その結果は使わない
+let myDataOutdated = false; // 変えた内容が、手元の一覧にまだ入っていない
+
+async function apiRequest(action, payload = {}, options = {}) {
+  if (!action.startsWith("my_") || MY_DATA_READS.has(action)) return sendApiRequest(action, payload, options);
+  myDataVersion += 1;
+  if (!MY_DATA_MINOR.has(action)) myDataOutdated = true;
+  try {
+    return await sendApiRequest(action, payload, options);
+  } finally {
+    myDataVersion += 1;
+  }
+}
+
+async function sendApiRequest(action, payload = {}, { auth = true } = {}) {
   if (!isConfigured) {
     throw new AppError("config.jsが未設定です。", "NOT_CONFIGURED");
   }
@@ -1565,6 +1584,8 @@ function recordPage() {
   window.history.pushState({ page, scrollY: 0 }, "", pageUrl());
 }
 
+// 「戻る」で見ていた位置へ戻すのは、下の popstate で行う。ブラウザの位置戻しがあとから働いて、先頭に戻ってしまうのを防ぐ（2.10.70 から）
+if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
 window.addEventListener("popstate", async (event) => {
   const page = event.state?.page;
   if (!page) return;
@@ -3396,8 +3417,7 @@ function cloneFormationForEdit(formation) {
   return draft;
 }
 
-async function loadMyFormationData({ force = false } = {}) {
-  if (!force && state.myInventory && Array.isArray(state.myFormations) && Array.isArray(state.myFormationShareSets) && Array.isArray(state.myFormationConsultations)) return;
+async function fetchMyFormationData() {
   const [inventoryResponse, formationsResponse, shareSetsResponse, consultationsResponse, draftResponse] = await Promise.all([
     apiRequest("my_inventory"),
     apiRequest("my_formations"),
@@ -3405,11 +3425,125 @@ async function loadMyFormationData({ force = false } = {}) {
     apiRequest("my_formation_consultations"),
     apiRequest("my_formation_draft_get").catch(() => ({ draft: null })),
   ]);
-  state.myInventory = inventoryResponse.inventory ?? { generals: [], tactics: [], lastImport: null };
-  state.myFormations = formationsResponse.formations ?? [];
-  state.myFormationShareSets = shareSetsResponse.shareSets ?? [];
-  state.myFormationConsultations = consultationsResponse.consultations ?? [];
-  state.formationDraftRemote = draftResponse.draft ?? null;
+  return {
+    inventory: inventoryResponse.inventory ?? { generals: [], tactics: [], lastImport: null },
+    formations: formationsResponse.formations ?? [],
+    shareSets: shareSetsResponse.shareSets ?? [],
+    consultations: consultationsResponse.consultations ?? [],
+    draft: draftResponse.draft ?? null,
+  };
+}
+
+let myDataLoaded = false;
+
+const currentMyFormationData = () => ({
+  inventory: state.myInventory,
+  formations: state.myFormations,
+  shareSets: state.myFormationShareSets,
+  consultations: state.myFormationConsultations,
+  draft: state.formationDraftRemote ?? null,
+});
+
+function applyMyFormationData(data) {
+  state.myInventory = data.inventory;
+  state.myFormations = data.formations;
+  state.myFormationShareSets = data.shareSets;
+  state.myFormationConsultations = data.consultations;
+  state.formationDraftRemote = data.draft;
+  myDataLoaded = true;
+}
+
+async function loadMyFormationData({ force = false } = {}) {
+  if (!force && state.myInventory && Array.isArray(state.myFormations) && Array.isArray(state.myFormationShareSets) && Array.isArray(state.myFormationConsultations)) return;
+  const version = myDataVersion;
+  applyMyFormationData(await fetchMyFormationData());
+  if (version === myDataVersion) myDataOutdated = false;
+  keepMyFormationData();
+}
+
+// 前回のマイ編成の内容を、この端末に残す（2.10.70 から）。次に開いたとき、通信を待たずに先に出すため。
+// 別の利用者の内容を出さないよう、利用者の番号と一緒に残す
+function keepMyFormationData() {
+  const userId = state.session?.user?.id;
+  if (!userId || !myDataLoaded) return;
+  try {
+    window.localStorage.setItem(MY_FORMATION_DATA_KEY, JSON.stringify({ userId, data: currentMyFormationData() }));
+  } catch {
+    forgetMyFormationData(); // 容量が足りないときは残さない（次は、これまでどおり読み込んでから出す）
+  }
+}
+
+function forgetMyFormationData() {
+  try { window.localStorage.removeItem(MY_FORMATION_DATA_KEY); } catch {}
+}
+
+function restoreMyFormationData() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(MY_FORMATION_DATA_KEY) || "null");
+    const data = saved?.data;
+    if (!saved?.userId || saved.userId !== state.session?.user?.id) return false;
+    if (!data?.inventory || ![data.formations, data.shareSets, data.consultations].every(Array.isArray)) return false;
+    applyMyFormationData({ ...data, draft: data.draft ?? null });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 前回の内容を出したあと、裏で最新の内容を読む。終わると「内容が変わったか」を返す
+let myFormationRefresh = null;
+function refreshMyFormations() {
+  myFormationRefresh ??= (async () => {
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const version = myDataVersion;
+        const data = await fetchMyFormationData();
+        if (version !== myDataVersion) {
+          if (leftView("formations")) return false;
+          continue;
+        }
+        const changed = JSON.stringify(data) !== JSON.stringify(currentMyFormationData());
+        applyMyFormationData(data);
+        myDataOutdated = false;
+        keepMyFormationData();
+        if (changed && !leftView("formations")) redrawMyFormations();
+        return changed;
+      }
+    } catch {
+      if (!leftView("formations")) showToast("最新の内容を読み込めませんでした。前回の内容を表示しています。", "error");
+    } finally {
+      myFormationRefresh = null;
+    }
+    return false;
+  })();
+  return myFormationRefresh;
+}
+
+// 最新の内容に入れ替える。見ている編成の位置と、開いている「変更履歴」などはそのままにする
+function redrawMyFormations() {
+  const cardId = (node) => node?.querySelector("[data-id]")?.dataset.id ?? "";
+  const detailKey = (node) => `${node.className}|${cardId(node.closest(".formation-card"))}`;
+  const opened = new Set([...app.querySelectorAll("details[open]")].map(detailKey));
+  const seen = window.scrollY > 0
+    ? [...app.querySelectorAll(".formation-card")].find((card) => card.getBoundingClientRect().bottom > 80)
+    : null;
+  const seenId = cardId(seen);
+  const seenTop = seen?.getBoundingClientRect().top ?? 0;
+  renderMyFormationsBody();
+  app.querySelectorAll("details").forEach((node) => { if (opened.has(detailKey(node))) node.open = true; });
+  const same = seenId ? [...app.querySelectorAll(".formation-card")].find((card) => cardId(card) === seenId) : null;
+  if (same) window.scrollBy({ top: same.getBoundingClientRect().top - seenTop, behavior: "auto" });
+}
+
+// 保存した編成を、読み直しを待たずに一覧へ入れる（新しい編成は最後）
+function applySavedFormation(formation) {
+  if (!formation?.id || !myDataLoaded) return;
+  const index = state.myFormations.findIndex((row) => row.id === formation.id);
+  state.myFormations = index < 0
+    ? [...state.myFormations, { ...formation, history: [] }]
+    : state.myFormations.map((row, i) => (i === index ? { ...formation, history: row.history ?? [] } : row));
+  myDataOutdated = false;
+  keepMyFormationData();
 }
 
 // Qookka共有URLの入力。ゲームの共有で付く「私の所持武将を共有します。」などの文ごと貼り付けても、
@@ -3468,6 +3602,12 @@ function formationSummaryMembers(formation) {
 }
 
 async function renderMyFormations() {
+  // 前回の内容があれば先に出して、裏で最新の内容に入れ替える（2.10.70 から）
+  if (!myDataOutdated && (myDataLoaded || restoreMyFormationData())) {
+    renderMyFormationsBody();
+    refreshMyFormations();
+    return;
+  }
   app.innerHTML = pageHtml({
     title: "マイ編成",
     subtitle: "非公開で保存・必要な編成だけ共有",
@@ -7463,10 +7603,11 @@ document.addEventListener("submit", async (event) => {
       state.formationDraft.note = String(formData.get("note") ?? "").trim();
       state.formationDraft.troopType = String(formData.get("troopType") ?? "");
       state.formationDraft.troopLevel = formData.get("troopLevel") ? Number(formData.get("troopLevel")) : null;
-      await apiRequest("my_formation_save", { formation: state.formationDraft });
+      const response = await apiRequest("my_formation_save", { formation: state.formationDraft });
       state.formationDraft = null;
       state.formationPicker = null;
       state.formationDraftRemote = null;
+      applySavedFormation(response.formation);
       state.formationCopyMissing = null;
       showToast("編成を保存しました。", "success");
       await navigate("formations");
@@ -7540,6 +7681,16 @@ document.addEventListener("click", async (event) => {
   const action = button.dataset.action;
   if (state.consultationSubmitting && state.view === "formation-consultation"
       && action.includes("consultation") && action !== "refresh-consultation-answers") return;
+
+  // 裏で読み直している間に押されたら、最新の内容がそろってから進める（前回の内容をもとに、編集や並び替えを始めない）
+  if (state.view === "formations" && myFormationRefresh
+      && ["edit-my-formation", "move-formation", "resume-formation-draft", "discard-formation-draft", "begin-share-formations"].includes(action)) {
+    showLoading("最新の内容を確認中...");
+    const changed = await myFormationRefresh;
+    hideLoading();
+    if (state.view !== "formations") return;
+    if (changed && action === "discard-formation-draft") return; // 見ていたものと違う下書きは消さない
+  }
 
   if (action === "sim-vs-observation") {
     const id = button.dataset.observationId;
@@ -8010,6 +8161,8 @@ document.addEventListener("click", async (event) => {
     try {
       const response = await apiRequest("my_formation_reorder", { formationIds: next.map((row) => row.id) });
       state.myFormations = response.formations ?? next;
+      myDataOutdated = false;
+      keepMyFormationData();
     } catch (error) { showToast(error.message, "error"); await loadMyFormationData({ force: true }); }
     finally { state.formationReorderBusy = false; renderMyFormationsBody(); }
     return;
@@ -8579,6 +8732,7 @@ document.addEventListener("click", async (event) => {
       const returnUrl = `${window.location.origin}${window.location.pathname}`;
       const response = await apiRequest("discord_oauth_start", { returnUrl });
       if (!response.authorizeUrl) throw new AppError("Discord認証URLを取得できませんでした。", "DISCORD_URL_MISSING");
+      forgetMyFormationData();
       window.location.assign(response.authorizeUrl);
       return;
     } catch (error) {
@@ -8595,6 +8749,8 @@ document.addEventListener("click", async (event) => {
     showLoading("Discord連携を解除中...");
     try {
       await apiRequest("discord_disconnect");
+      forgetMyFormationData();
+      myDataOutdated = true;
       if (state.supportSync) {
         if (state.supportSync.timer) window.clearTimeout(state.supportSync.timer);
         state.supportSync.linked = false; state.supportSync.pending = null;
